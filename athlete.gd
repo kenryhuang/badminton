@@ -26,6 +26,8 @@ var hit:=Vector3.ZERO
 var struck_hand:=1
 var struck_kind:=F.CLEAR
 var struck_power:=.5
+var planned_direction:=Vector3.ZERO
+var struck_direction:=Vector3.ZERO
 var strike_age:=10.0
 var knee_bend:=0.0
 var sweet_spot:=Vector3.ZERO
@@ -61,6 +63,8 @@ func reset_motion():
 	effort=.5
 	kind=F.CLEAR
 	hit=Vector3.ZERO
+	planned_direction=Vector3.ZERO
+	struck_direction=Vector3.ZERO
 	prep=0
 	run=0
 	hand=1
@@ -76,7 +80,8 @@ func move_to(mark:Vector3,speed:float,dt:float):
 	gait+=position.distance_to(next)*4.8
 	position=next
 
-func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool):
+func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool,outgoing:=Vector3.ZERO):
+	planned_direction=global_basis.inverse()*outgoing.normalized()
 	hand=h
 	approaching=true
 	target=to_local(point)
@@ -87,7 +92,8 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 	prep=smoothstep(0,1,clampf((.59-time_to)/.35,0,1))
 	if committed: prep=maxf(prep,.42+.25*effort)
 
-func strike(point:Vector3,h:int,shot:int,strength:float):
+func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
+	struck_direction=global_basis.inverse()*outgoing.normalized()
 	strike_age=0
 	hand=h
 	struck_hand=h
@@ -222,6 +228,16 @@ func pose(dt:float):
 	balance=balance.lerp(guide.lerp(retract,release),weight if not service else maxf(weight,1.0-release))
 	arm(-1,left,balance,Vector3(-.78,-.88,.56),0)
 	var impact:=Stroke.impact(right,point,h,style)
+	# Turn the strings about the shaft during the strike. Leave both the
+	# sweet spot and the shoulder-relative guard exactly where they are.
+	var outgoing:=struck_direction if follow else planned_direction
+	if t>-.19 and t<.26 and not outgoing.is_zero_approx():
+		var shaft:Vector3=impact[1]
+		var face:=(-outgoing).slide(shaft)
+		var rest_face:=Vector3.BACK.slide(shaft)
+		if face.length_squared()>.04 and rest_face.length_squared()>.04:
+			if face.dot(rest_face)<0.: face=-face
+			impact[2]=clampf(rest_face.signed_angle_to(face,shaft),-.78,.78)
 	var load_weight:=weight if t<0 else 0.0
 	var frame:=Stroke.guard_frame(style,h,load_weight)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)

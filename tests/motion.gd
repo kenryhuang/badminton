@@ -38,6 +38,7 @@ func run_test():
 				var point:=Vector3(h*.47,height,-.51 if height>1.8 else -.92)
 				if shot>=F.SERVE: point=Vector3(.206,1.09,-.575)
 				var world:Vector3=player.to_global(point)
+				var outgoing:=F.direction(world,shot,team,.6,-.4)
 				player.reset_motion()
 				player.serving=shot>=F.SERVE
 				var path:=0.0
@@ -45,8 +46,8 @@ func run_test():
 				var last:=Vector3.ZERO
 				var largest:=0.0
 				for j in range(-65,70):
-					if j<0: player.prepare(world,h,-STEP*j,shot,.78,true)
-					if j==0: player.strike(world,h,shot,.78)
+					if j<0: player.prepare(world,h,-STEP*j,shot,.78,true,outgoing)
+					if j==0: player.strike(world,h,shot,.78,outgoing)
 					player.pose(STEP)
 					var socket:=rig.get_bone_global_pose(rig.find_bone("Grip"))
 					var tip:=socket*Vector3(0,.535,0)
