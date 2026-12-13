@@ -44,7 +44,7 @@ func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
 	var y0:=0.0
 	for i in 580:
 		if g.phase!=g.PLAY or g.receiver==1: break
-		if i==42 and direction: key(direction,false)
+		if i==55 and direction: key(direction,false)
 		g.tick(DT,DT)
 		check(absf(a.position.y-y0)<.036,"vertical pop")
 		y0=a.position.y

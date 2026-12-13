@@ -37,7 +37,11 @@ var elbow_position:=Vector3.ZERO
 var current_style:=0
 var readiness:=0.0
 var path:Array[Vector3]=[]
-var arm_error:=0.0
+var upper_frame:=Basis.IDENTITY
+var fore_frame:=Basis.IDENTITY
+var last_twist:=0.
+var stroke_time:=-1.
+var stroke_hand:=1
 
 func _init(team:int):
 	side=team
@@ -125,7 +129,7 @@ func joint(a:Vector3,b:Vector3,bend:Vector3,upper:float,lower:float)->Vector3:
 	if normal.length_squared()<.00001: normal=Vector3.BACK.slide(dir)
 	return a+dir*along+normal.normalized()*sqrt(maxf(0,upper*upper-along*along))
 
-func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float):
+func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:Vector3):
 	var key:="R" if s>0 else "L"
 	var step_weight:=run*(1-.75*stance)*(1.0-smoothstep(0,.15,position.y))
 	var foot:=Vector3(s*(.222+.069*stance),.11+jump,.13*s)
@@ -133,6 +137,9 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float):
 	foot.y+=maxf(0,s*sin(gait))*.147*step_weight
 	foot.y+=(jump+position.y)*(.36 if s>0 else .08)
 	foot.x+=.105*twist*s
+	# Plant the leading foot under a long reach, leaving the other as support.
+	var leading:=s*signf(lunge.x if absf(lunge.x)>.16 else 1.)>0
+	foot+=lunge*(1.28 if leading else .42)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	if top.distance_to(foot)>.839:
 		foot=top+(foot-top).normalized()*.839
@@ -141,20 +148,19 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float):
 	orient("Calf"+key,down_axis(foot-knee))
 	orient("Shoe"+key,Basis(Vector3.UP,-s*.21+twist*.36)*Basis(Vector3.RIGHT,-minf(.52,1.35*(foot.y-.11))))
 
-func arm(s:int,shoulder:Vector3,goal:Vector3,pole:Vector3,roll:float)->Vector3:
-	var key:="R" if s>0 else "L"
+func free_arm(shoulder:Vector3,goal:Vector3):
 	var grip:=shoulder+(goal-shoulder).limit_length(Stroke.ARM-.001)
-	var elbow:=joint(shoulder,grip,pole,Stroke.UPPER,Stroke.FOREARM)
-	var direction:=(grip-elbow).normalized()
-	var forearm:=Basis(direction,roll)*down_axis(direction)
-	orient("Arm"+key,down_axis(elbow-shoulder))
-	orient("Wrist"+key,forearm)
-	orient("Hand"+key,forearm)
-	if s>0:
-		shoulder_position=shoulder
-		elbow_position=elbow
-		arm_error=goal.distance_to(grip)
-	return grip
+	var elbow:=joint(shoulder,grip,Vector3(-.78,-.88,.56),Stroke.UPPER,Stroke.FOREARM)
+	var forearm:=down_axis(grip-elbow)
+	orient("ArmL",down_axis(elbow-shoulder))
+	orient("WristL",forearm)
+	orient("HandL",forearm)
+
+# Parallel transport instead of rebuilding a rotation from DOWN to a
+# nearly vertical UP each frame. This removes the half-turn singularity.
+func transport(previous:Basis,direction:Vector3,spin:float)->Basis:
+	var swing:=Basis(Quaternion(-previous.y,direction))
+	return (Basis(direction,spin)*swing*previous).orthonormalized()
 
 func pose(dt:float):
 	clock+=dt
@@ -162,6 +168,8 @@ func pose(dt:float):
 	var follow:=strike_age<.515 and not (approaching and time_to<.22)
 	var t:float=strike_age if follow else (-time_to if approaching else -1.0)
 	var h:=struck_hand if follow else hand
+	stroke_time=t
+	stroke_hand=h
 	var point:=hit if follow else target
 	var shot:=struck_kind if follow else (F.SERVE if serving else kind)
 	var power:=struck_power if follow else effort
@@ -172,27 +180,42 @@ func pose(dt:float):
 	var service:=style==Stroke.SERVICE
 	readiness=move_toward(readiness,prep,dt*5.4)
 	var weight:=1.0-smoothstep(.16,.46,t) if follow else readiness
-	var release:=smoothstep(-.146,.049,t)
-	var drive:=smoothstep(-.17,-.014,t)*(1.0-smoothstep(.02,.225,t))
-	var strength:=.77+.23*power
+	# Hip leads the shoulder. Settle the torso before the forearm release.
+	var release:=.72*smoothstep(-.173,-.051,t)+.28*smoothstep(.02,.145,t)
+	var drive:=smoothstep(-.17,-.052,t)*(1.0-smoothstep(.02,.225,t))
 	var twist:=(-1.03 if h==1 else 1.83) if overhead else (-.57 if h==1 else 1.12)
 	if service: twist=-.46
 	var final_yaw:=.77 if h==1 else .83
 	if under: final_yaw=.33 if h==1 else 1.16
 	var yaw:=lerpf(twist,final_yaw,release)*weight
-	var pelvis_yaw:=lerpf(twist*.52,final_yaw*.64,smoothstep(-.215,.012,t))*weight
+	var pelvis_yaw:=lerpf(twist*.52,final_yaw*.64,smoothstep(-.215,-.062,t))*weight
 	var roll:=(-.115*weight+.43*drive) if overhead else -.07*weight
 	var lean:=lerpf(-.15,.095-.31*release,weight) if overhead else -.16-.24*weight
+	var rear:=smoothstep(.02,1.15,point.z)*drive if not service else 0.
+	var stretch:=smoothstep(.82,1.5,Vector2(point.x,point.z).length())*drive if not service else 0.
+	var reach_weight:=maxf(rear,stretch)
+	if reach_weight>0:
+		# Rotate the hitting shoulder toward a wide ball. Positive pitch
+		# brings the chest back for a late overhead contact.
+		var turn:=atan2(-point.z,point.x)
+		yaw=lerp_angle(yaw,turn,reach_weight*.71)
+		roll=lerpf(roll,-.31*point.x,stretch)
+		lean=lerpf(lean,clampf(.53*point.z,-.74,.65),reach_weight)
 	if service: lean=-.14
 	var low:=clampf(1.1-point.y,0,.91)*drive if under else 0.0
-	lean-=low*.43
+	lean-=low*.43*(1.-rear)
 	var jump:=maxf(0,point.y-2.24)*drive if overhead and side<0 else 0.0
 	var hip:=Vector3(.064*h*weight,.808+.013*sin(3.9*clock)+.036*run*absf(cos(gait)),0)
 	hip.y+=jump-knee_bend+.099*drive-.078*weight-.285*low
-	hip.z+=weight*(.072-.176*release)
+	hip.z+=weight*(.072-.134*release)
 	hip.x+=drive*clampf(point.x*.21,-.23,.23)
-	if overhead: hip.y+=.049*drive
-	if under: hip.z-=.098*drive
+	if overhead: hip.y+=.014*drive
+	if overhead and not service: hip.z+=.035*drive
+	if under and not service: hip.z+=.048*drive*(1.-stretch)
+	# Extend the racket arm first, then step to cover the remaining gap.
+	var lunge:=Vector3(point.x,0,point.z)*(.10*stretch)
+	hip+=lunge
+	hip.y-=.075*stretch
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	var spine:=Basis.from_euler(Vector3(lean*.57,lerpf(pelvis_yaw,yaw,.3),roll*.46))
 	var chest:=Basis.from_euler(Vector3(lean,yaw,roll))
@@ -203,7 +226,8 @@ func pose(dt:float):
 	if drive>.01:
 		# Shift weight into a lunge instead of stretching the arm.
 		var extra:=(point-right)
-		var shift:=extra.normalized()*clampf(extra.length()-1.208,0,.23)*drive
+		var shift:=extra.normalized()*clampf(extra.length()-1.208,0,.23+.65*reach_weight)*drive
+		lunge+=Vector3(shift.x,0,shift.z)*reach_weight
 		hip+=shift
 		shoulders+=shift
 		right+=shift
@@ -214,10 +238,15 @@ func pose(dt:float):
 	orient("CollarR",collar)
 	orient("CollarL",chest)
 	var gaze:=Basis.from_euler(Vector3(.37*weight if overhead else -.16*weight,-h*.29*weight,roll*.12))
+	if reach_weight>0:
+		var toward:=point-shoulders
+		var look_pitch:=clampf(atan2(toward.y,Vector2(toward.x,toward.z).length()),-.65,.85)
+		var look_yaw:=yaw+clampf(wrapf(atan2(-toward.x,-toward.z)-yaw,-PI,PI),-1.1,1.1)
+		gaze=gaze.slerp(Basis.from_euler(Vector3(look_pitch,look_yaw,roll*.24)),reach_weight)
 	orient("Neck",chest.slerp(gaze,.52))
 	orient("Head",gaze)
 	var lead:=weight*(.98 if h<0 or under else lerpf(-.49,1.0,release))
-	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,pelvis_yaw)
+	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,pelvis_yaw,lunge)
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-chest.x*.231
 	var balance:=Vector3(-.39,.99,-.43+cos(gait)*run*.18)
@@ -226,37 +255,35 @@ func pose(dt:float):
 	if service: guide=Vector3(.206,1.09,-.575)
 	var retract:=Vector3(-.38,1.03,-.21) if h>0 else Vector3(.52,1.14,.18)
 	balance=balance.lerp(guide.lerp(retract,release),weight if not service else maxf(weight,1.0-release))
-	arm(-1,left,balance,Vector3(-.78,-.88,.56),0)
-	var impact:=Stroke.impact(right,point,h,style)
-	# Turn the strings about the shaft during the strike. Leave both the
-	# sweet spot and the shoulder-relative guard exactly where they are.
-	var outgoing:=struck_direction if follow else planned_direction
-	if t>-.19 and t<.26 and not outgoing.is_zero_approx():
-		var shaft:Vector3=impact[1]
-		var face:=(-outgoing).slide(shaft)
-		var rest_face:=Vector3.BACK.slide(shaft)
-		if face.length_squared()>.04 and rest_face.length_squared()>.04:
-			if face.dot(rest_face)<0.: face=-face
-			impact[2]=clampf(rest_face.signed_angle_to(face,shaft),-.78,.78)
+	free_arm(left,balance)
 	var load_weight:=weight if t<0 else 0.0
 	var frame:=Stroke.guard_frame(style,h,load_weight)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
-	var ready:=Stroke.guard_pose(right,frame,service and t<0,wrist_roll)
-	var pose_key:=Stroke.sample(style,h,t,ready,impact,power,shot)
-	var axis:Vector3=pose_key[1].normalized()
-	var pole:=Vector3(.78,-1,.48)
-	if overhead:
-		var cocked:=Vector3(1,.02,.25) if h>0 else Vector3(-.97,.46,-.42)
-		pole=pole.lerp(cocked,weight*(1.0-smoothstep(-.04,.15,t)))
-	elif h<0: pole=Vector3(.02,-1,-.28)
-	# Use the same elbow plane as the shoulder-relative guard. Release
-	# into the stroke-specific IK target as the player turns to hit.
-	var guard:=1.0-smoothstep(-.19,-.11,t) if t<0 else smoothstep(.24,.49,t)
-	pole=pole.lerp(frame*Stroke.GUARD_UPPER,guard)
-	grip_position=arm(1,right,pose_key[0],pole,pose_key[2])
-	var normal:=Vector3.BACK.slide(axis)
-	if normal.length_squared()<.001: normal=Vector3.UP.slide(axis)
-	normal=normal.normalized().rotated(axis,pose_key[2])
+	var ready:=Stroke.guard(frame,service and t<0,wrist_roll)
+	var key:=ready
+	if t>-.19 and t<.49:
+		var outgoing:=struck_direction if follow else planned_direction
+		var impact:=Stroke.impact(point-right,h,style,outgoing)
+		key=Stroke.sample(style,h,t,ready,impact,power,shot)
+	shoulder_position=right
+	elbow_position=right+key.upper*Stroke.UPPER
+	grip_position=elbow_position+key.fore*Stroke.FOREARM
+	if t<=-.19:
+		upper_frame=down_axis(key.upper)
+		fore_frame=Basis(key.fore,key.twist)*down_axis(key.fore)
+	else:
+		upper_frame=transport(upper_frame,key.upper,0.)
+		fore_frame=transport(fore_frame,key.fore,key.twist-last_twist)
+		if t>.25:
+			var reset:=smoothstep(.25,.49,t)
+			upper_frame=upper_frame.slerp(down_axis(key.upper),reset)
+			fore_frame=fore_frame.slerp(Basis(key.fore,key.twist)*down_axis(key.fore),reset)
+	last_twist=key.twist
+	orient("ArmR",upper_frame)
+	orient("WristR",fore_frame)
+	orient("HandR",fore_frame)
+	var axis:=key.shaft
+	var normal:=key.normal
 	var racket_basis:=Basis(axis.cross(normal).normalized(),axis,normal)
 	orient("Grip",racket_basis*rest[bones["Grip"]].transposed())
 	# The attachment otherwise retains the imported rest pose until the

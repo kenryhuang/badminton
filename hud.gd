@@ -1,4 +1,5 @@
 extends Node2D
+const Court=preload("res://court.gd")
 const F=preload("res://flight.gd")
 const WHITE=Color("f5faff")
 const PALE=Color("acc7e1")
@@ -42,6 +43,9 @@ func stripe(x:float,y:float,c:Color):
 func _draw():
 	if game==null or game.ball==null: return
 	var g=game
+	if g.replay.active:
+		draw_replay()
+		return
 	var ready:bool=g.phase==0
 	var live:bool=g.phase==1
 	var incoming:bool=live and g.receiver==0
@@ -114,6 +118,8 @@ func _draw():
 			panel(1172,row_y,238,38)
 			txt(1192,row_y+26,"出拍蓄力",16,PALE)
 			txt(1330,row_y+27,"%d%%"%roundi(g.last_power*100),22,LIME,true)
+	if live and g.review_swing and g.players[0].stroke_time>=-.51 and g.players[0].stroke_time<.49:
+		stroke_readout(g.players[0])
 	var front:bool=incoming and absf(g.intercept.z)<2.18
 	var names=FRONT if front else MID
 	if incoming:
@@ -181,14 +187,39 @@ func _draw():
 		panel(535,711,370,5,INK,2)
 		panel(535,711,370*clampf(g.ball.elapsed/minf(g.meet,3.0),0,1),5,LIME,2)
 	elif not live:
-		panel(537,250,366,129,INK,16)
+		var can_watch:bool=g.winner==0 and g.replay.frames.size()>1
+		panel(520,250,400,177 if can_watch else 129,INK,16)
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
-		txt(720,351,"按空格准备下一球",20,WHITE,false,true)
+		if can_watch:
+			key(605,327,"R",true,38)
+			txt(660,349,"侧面慢动作回放",21,WHITE)
+		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
 	if g.pause: help_screen()
 	if not g.aiming() and (g.audio_hint>0 or (ready and g.serve_clock<0 and not g.pause)):
 		panel(30,299,242,65)
 		txt(47,325,"击球声提前  %d ms"%g.audio_lead_ms,17,CYAN)
 		txt(47,350,"F3 更早   F4 更晚   F5 自动",15,PALE)
+
+func stroke_readout(a):
+	var t:float=a.stroke_time
+	var stage:="架拍"
+	if t>-.19: stage="倒拍" if a.current_style==a.Stroke.OVERHEAD else "引拍"
+	if t>=-.105: stage="提肘"
+	if t>=-.052: stage="挥拍"
+	if t>=0.: stage="触球"
+	if t>.008: stage="随挥"
+	if t>.18: stage="收拍"
+	if t>.33: stage="回位"
+	var s:Vector3=a.shoulder_position
+	var e:Vector3=a.elbow_position
+	var w:Vector3=a.grip_position
+	var r:Vector3=a.sweet_spot
+	panel(1172,421,238,114)
+	txt(1192,451,("正手  ·  " if a.stroke_hand==1 else "反手  ·  ")+stage,19,LIME)
+	txt(1192,484,"大臂与小臂",17,PALE)
+	txt(1192,516,"小臂与拍杆",17,PALE)
+	txt(1330,484,"%.0f°"%rad_to_deg((s-e).angle_to(w-e)),19,WHITE)
+	txt(1330,516,"%.0f°"%rad_to_deg((e-w).angle_to(r-w)),19,WHITE)
 
 func aim_overlay():
 	var g=game
@@ -279,8 +310,8 @@ func help_screen():
 		txt(816,y,["高弧线压后场","轻放网前","低弧度快速回球","高点下压，低点改抽挡","网前斜线变向"][i],18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 4:
-		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  F11"][j],18,CYAN)
-		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后也可调角度。手动模式下仍跑位。退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","重置比分和回合，切换全屏。Esc 或 F1 暂停和继续。"][j],18)
+		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
+		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后也可调角度。手动模式下仍跑位。退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，Shift + R 清零。F11 切换全屏。"][j],18)
 	txt(356,714,"选招后遇高球，按空格起跳。未选招时空格智能回击，发球时空格发高球。",17,LIME)
 
 func profile(p:Vector3)->Vector2:
@@ -288,8 +319,8 @@ func profile(p:Vector3)->Vector2:
 
 func side_view():
 	panel(1172,231,238,134)
-	draw_line(profile(Vector3(0,0,-6.7)),profile(Vector3(0,0,6.7)),PALE,1.5)
-	draw_line(profile(Vector3(0,0,0)),profile(Vector3(0,1.524,0)),WHITE,3)
+	draw_line(profile(Vector3(0,0,-Court.HALF_LENGTH)),profile(Vector3(0,0,Court.HALF_LENGTH)),PALE,1.5)
+	draw_line(profile(Vector3(0,0,0)),profile(Vector3(0,Court.CENTER,0)),WHITE,3)
 	var last:=profile(game.start)
 	for p in game.prediction+[game.landing]:
 		draw_line(last,profile(p),CYAN,2,true)
@@ -297,3 +328,56 @@ func side_view():
 	draw_circle(profile(game.ball.p),4.8,LIME)
 	txt(1192,348,"仰角 %+.0f°"%game.pitch,16,WHITE)
 	txt(1295,348,"顶点 %.1f m"%game.apex,16,WHITE)
+
+func draw_replay():
+	var r=game.replay
+	var cam:Camera3D=game.arena.cam
+	# Draw only the path the shuttle has travelled, never a prediction.
+	var ball_pos:=cam.unproject_position(r.point)
+	var prev:=ball_pos
+	for i in range(r.cursor,maxi(-1,r.cursor-42),-1):
+		var f=r.frames[i]
+		var weight:float=1.-(r.time+float(r.frames[0].time)-f.time)/.21
+		if weight<=0: break
+		var q:=cam.unproject_position(f.point)
+		draw_line(prev,q,Color(LIME,weight*.85),1.+3.*weight,true)
+		prev=q
+		if f.clip>=0: break
+	draw_arc(ball_pos,12,0,TAU,40,INK,4,true)
+	draw_arc(ball_pos,12,0,TAU,40,LIME,2,true)
+	panel(36,30,289,64,NAVY,10)
+	stripe(56,71,LIME)
+	txt(101,71,"得分回放",25,WHITE)
+	txt(239,71,"%.1f×"%r.RATE,25,LIME,true)
+	panel(562,30,316,64,NAVY,10)
+	txt(591,70,"玩家",21,CYAN)
+	txt(720,72,"%d    :    %d"%game.scores,29,WHITE,true,true)
+	txt(804,70,"对手",21,RED)
+	panel(1111,30,293,64,NAVY,10)
+	txt(1133,69,"实时球速" if r.time<r.duration else "末速",18,PALE)
+	txt(1280,72,"%03d"%roundi(r.velocity.length()*3.6),32,WHITE,true,true)
+	txt(1330,69,"km/h",18,CYAN,true)
+	panel(36,700,1368,83,NAVY,12)
+	var done:bool=r.time>=r.duration
+	if done:
+		txt(60,737,"玩家得分  ·  "+game.result,21,LIME)
+	elif r.shot!="":
+		txt(60,737,"玩家" if r.player else "对手",20,CYAN if r.player else RED)
+		txt(120,737,r.shot,21)
+		txt(280,737,"初速  %.0f km/h"%r.initial_speed,18,PALE)
+	else:
+		txt(60,737,"击球准备",20,PALE)
+	txt(720,737,"%.2f  /  %.2f s"%[minf(r.time,r.duration),r.duration],20,WHITE,true,true)
+	key(1058,714,"R")
+	txt(1100,736,"重播",18)
+	key(1171,714,"SPACE",false,76)
+	txt(1262,736,"返回比分",18)
+	var a:=Vector2(60,762)
+	var b:=Vector2(1380,762)
+	draw_line(a,b,Color("385574"),4)
+	var here:=a.lerp(b,minf(1.,r.time/r.duration))
+	draw_line(a,here,LIME,4)
+	for index in r.markers:
+		var f=r.frames[index]
+		draw_circle(a.lerp(b,(f.time-r.frames[0].time)/r.duration),5,CYAN if f.player else RED)
+	draw_circle(here,6,WHITE)

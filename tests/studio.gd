@@ -47,6 +47,7 @@ func start():
 		var aim:Vector3=a.position+Vector3(0,1.29,0)
 		hall.cam.position=aim+Vector3(sin(angle)*4.72,.67,cos(angle)*4.72)
 		hall.cam.look_at(aim)
+		var outgoing:=F.direction(point,c[1],1,-.4*h,0)
 		var approach=F.new(point,Vector3(.24*h,-5.7 if height>1.8 else -1.2,2.5 if height>1.8 else 5.9))
 		var incoming=[point]
 		# Reverse from impact to obtain the incoming section for the close-up.
@@ -61,14 +62,14 @@ func start():
 			frame=j+k*STEPS
 			var t:float=(j-CONTACT)/120.0
 			if j<CONTACT:
-				a.prepare(point,h,-t,c[1],.84,smoothstep(.0,.5,j/120.0)>.38)
+				a.prepare(point,h,-t,c[1],.84,smoothstep(.0,.5,j/120.0)>.38,outgoing)
 				hall.bird.visible=2*(CONTACT-j)<incoming.size()
 				if hall.bird.visible:
 					hall.bird.position=incoming[2*(CONTACT-j)]
 					hall.bird.quaternion=Quaternion(Vector3.UP,(hall.bird.position-incoming[2*(CONTACT-j)-1]).normalized())
 			else:
 				if j==CONTACT:
-					a.strike(point,h,c[1],.84)
+					a.strike(point,h,c[1],.84,outgoing)
 					bird=F.shot(point,c[1],1,-.4*h,0,.84)
 				else:
 					bird.step()
@@ -96,11 +97,13 @@ func draw_labels():
 	var j:=frame%STEPS
 	var stage:="准备"
 	if j>=26: stage="架拍"
-	if j>=67: stage="引拍"
-	if j>=79: stage="加速"
-	if j>=89: stage="触球"
+	if j>=68: stage="倒拍"
+	if j>=78: stage="提肘"
+	if j>=84: stage="挥拍"
+	if j>=90: stage="触球"
 	if j>=93: stage="随挥"
-	if j>=119: stage="回位"
+	if j>=111: stage="收拍"
+	if j>=130: stage="回位"
 	var lime:=Color("c4ff4e")
 	hud.draw_rect(Rect2(38,34,300,90),Color("071a30ed"))
 	hud.draw_rect(Rect2(38,34,6,90),lime)

@@ -39,7 +39,7 @@ func take_shot(direction:int)->Vector3:
 	key(KEY_J,false)
 	if direction:
 		key(direction)
-		for i in 40: g.tick(DT,DT)
+		for i in 56: g.tick(DT,DT)
 		key(direction,false)
 	g.update_aim_preview(1)
 	check(g.aim_path.size()>2,"missing prediction")
@@ -74,7 +74,7 @@ func run():
 	var hand:int=g.locked_hand
 	tap(KEY_D)
 	tap(KEY_W)
-	check(g.aim>0 and g.depth_aim>0,"sub-frame diagonal tap")
+	check(is_equal_approx(g.aim,.08) and is_equal_approx(g.depth_aim,.08),"fine diagonal tap")
 	var first:float=g.aim
 	key(KEY_D)
 	for i in 26: g.tick(DT,DT)
@@ -89,7 +89,7 @@ func run():
 	var before:Vector3=g.players[0].position
 	key(KEY_L)
 	for i in 24: g.tick(DT,DT)
-	check(g.players[0].position==before and g.aim>.36 and g.depth_aim>.32,"held keys did not transfer to aim")
+	check(g.players[0].position==before and g.aim>.25 and g.depth_aim>.25,"held keys did not transfer to aim")
 	key(KEY_L,false)
 	key(KEY_D,false)
 	key(KEY_W,false)
@@ -106,6 +106,16 @@ func run():
 	check(g.aim==line and g.players[0].position.z<before.z,"arrow keys must still move while aiming")
 	tap(KEY_BACKSPACE)
 	g.assist=true
+	incoming()
+	tap(KEY_J)
+	tap(KEY_RIGHT)
+	tap(KEY_DOWN)
+	check(is_equal_approx(g.aim,.08) and is_equal_approx(g.depth_aim,-.08),"arrow tap too coarse")
+	g.update_aim_preview(1.)
+	check(is_equal_approx(rad_to_deg(atan2(g.aim_velocity.x,-g.aim_velocity.z)),1.28),"clear tap yaw")
+	tap(KEY_LEFT)
+	tap(KEY_UP)
+	check(is_zero_approx(g.aim) and is_zero_approx(g.depth_aim),"tap recovery")
 	var center:=take_shot(0)
 	var left:=take_shot(KEY_A)
 	var right:=take_shot(KEY_D)

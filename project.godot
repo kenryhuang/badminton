@@ -1,8 +1,8 @@
 config_version=5
 
 [application]
-config/name="AERO 羽球练习赛 · 出拍控制版"
-config/version="0.16"
+config/name="AERO 羽球练习赛 · 挥拍动作版"
+config/version="0.19"
 run/main_scene="res://main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="AeroBadminton"
