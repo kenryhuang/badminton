@@ -5,6 +5,7 @@ var side:int
 var model:Node3D
 var rig:Skeleton3D
 var racket:Node3D
+var grip_socket:=BoneAttachment3D.new()
 var bones:Dictionary={}
 var rest:Array[Basis]=[]
 var absolute:Array[Basis]=[]
@@ -26,6 +27,7 @@ var struck_hand:=1
 var struck_kind:=F.CLEAR
 var struck_power:=.5
 var strike_age:=10.0
+var knee_bend:=0.0
 var sweet_spot:=Vector3.ZERO
 var grip_position:=Vector3.ZERO
 var shoulder_position:=Vector3.ZERO
@@ -45,13 +47,14 @@ func _init(team:int):
 		bones[rig.get_bone_name(i)]=i
 		rest.append(rig.get_bone_global_rest(i).basis.orthonormalized())
 		absolute.append(rest[i])
-	var socket=BoneAttachment3D.new()
-	rig.add_child(socket)
-	socket.bone_name="Grip"
+	rig.add_child(grip_socket)
+	grip_socket.bone_name="Grip"
 	racket=preload("res://models/racket.glb").instantiate()
-	socket.add_child(racket)
+	grip_socket.add_child(racket)
 
 func reset_motion():
+	knee_bend=0
+	position.y=0
 	approaching=false
 	strike_age=10.0
 	time_to=1.0
@@ -67,6 +70,7 @@ func reset_motion():
 	path.clear()
 
 func move_to(mark:Vector3,speed:float,dt:float):
+	mark.y=position.y
 	var next:=position.move_toward(mark,speed*dt)
 	run=lerpf(run,clampf(position.distance_to(next)/maxf(dt*4,.0001),0,1),minf(dt*18,1))
 	gait+=position.distance_to(next)*4.8
@@ -117,11 +121,11 @@ func joint(a:Vector3,b:Vector3,bend:Vector3,upper:float,lower:float)->Vector3:
 
 func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float):
 	var key:="R" if s>0 else "L"
-	var step_weight:=run*(1-.75*stance)
+	var step_weight:=run*(1-.75*stance)*(1.0-smoothstep(0,.15,position.y))
 	var foot:=Vector3(s*(.222+.069*stance),.11+jump,.13*s)
 	foot.z+=s*step_weight*cos(gait)*.305-s*lead*.32
 	foot.y+=maxf(0,s*sin(gait))*.147*step_weight
-	foot.y+=jump*(.36 if s>0 else .08)
+	foot.y+=(jump+position.y)*(.36 if s>0 else .08)
 	foot.x+=.105*twist*s
 	# Feet come off the ground together when pushing off for a high shuttle.
 	if top.distance_to(foot)>.839:
@@ -176,9 +180,9 @@ func pose(dt:float):
 	if service: lean=-.14
 	var low:=clampf(1.1-point.y,0,.91)*drive if under else 0.0
 	lean-=low*.43
-	var jump:=maxf(0,point.y-2.24)*drive if overhead else 0.0
+	var jump:=maxf(0,point.y-2.24)*drive if overhead and side<0 else 0.0
 	var hip:=Vector3(.064*h*weight,.808+.013*sin(3.9*clock)+.036*run*absf(cos(gait)),0)
-	hip.y+=jump+.099*drive-.078*weight-.285*low
+	hip.y+=jump-knee_bend+.099*drive-.078*weight-.285*low
 	hip.z+=weight*(.072-.176*release)
 	hip.x+=drive*clampf(point.x*.21,-.23,.23)
 	if overhead: hip.y+=.049*drive
@@ -239,6 +243,10 @@ func pose(dt:float):
 	normal=normal.normalized().rotated(axis,pose_key[2])
 	var racket_basis:=Basis(axis.cross(normal).normalized(),axis,normal)
 	orient("Grip",racket_basis*rest[bones["Grip"]].transposed())
+	# The attachment otherwise retains the imported rest pose until the
+	# skeleton's deferred update. Sync immediately on startup and reset.
+	if dt==0.0:
+		grip_socket.transform=rig.get_bone_global_pose(bones["Grip"])
 	sweet_spot=grip_position+axis*Stroke.LENGTH
 	swing=weight
 	if t>=-.12 and t<=.145:

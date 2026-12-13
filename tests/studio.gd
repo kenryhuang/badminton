@@ -69,7 +69,7 @@ func start():
 			else:
 				if j==CONTACT:
 					a.strike(point,h,c[1],.84)
-					bird=F.new(point,F.solve(point,c[1],1,-.94*h,0,1,.84))
+					bird=F.shot(point,c[1],1,-.94*h,0,1,.84)
 				else:
 					bird.step()
 					bird.step()

@@ -129,7 +129,7 @@ func _draw():
 	var locked:bool=incoming and g.locked_hand!=0
 	if locked: hand_label+="已锁定"
 	txt(129,655,hand_label if incoming else "按住蓄力",16,LIME if locked else PALE)
-	txt(249,655,"空格  智能",17,LIME if g.slot<=0 else PALE)
+	txt(249,655,"空格  起跳" if incoming and g.aiming() else "空格  智能",17,LIME if g.slot<=0 or g.jump_order else PALE)
 	for j in names.size():
 		var x:=49+161*(j%2)
 		var y:=670+35*floori(j/2.0)
@@ -137,9 +137,9 @@ func _draw():
 		key(x,y,["J","K","L","I","O"][j],active)
 		txt(x+40,y+21,names[j],17,LIME if active else WHITE)
 	if not incoming or front:
-		txt(214,761,"WASD 调角" if g.aiming() else "选招后调角" if ready else "WASD 跑位",16,PALE)
+		txt(214,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if ready else "WASD 跑位",16,PALE)
 	else:
-		txt(49,761,"A / D 转向    W / S 调仰角" if g.aiming() else "按击球键后，用 WASD 调角度",16,PALE)
+		txt(49,761,"A / D 左右    W / S 深浅" if g.aiming() else "按击球键后，用 WASD 瞄准度",16,PALE)
 	panel(1151,625,259,42)
 	key(1166,632,"V",g.review_swing)
 	txt(1207,654,"挥拍慢放",17,LIME if g.review_swing else WHITE)
@@ -172,7 +172,7 @@ func _draw():
 		panel(535,723,370,55)
 		txt(558,758,"预选" if g.slot>0 else ("智能" if g.slot==0 else "建议"),18,CYAN)
 		txt(620,760,F.NAMES[g.selected],24,LIME)
-		var dir:="调角" if g.aiming() else "选招"
+		var dir:="瞄准" if g.aiming() else "选招"
 		txt(732,758,dir,18)
 		txt(804,757,"%.2f s"%g.seconds_to_contact(),19,PALE,true)
 		panel(535,711,370,5,INK,2)
@@ -189,17 +189,37 @@ func aim_overlay():
 	var valid:bool=g.aim_path.size()>1
 	var tint:=LIME if not valid or g.aim_result=="预计落点" else RED
 	panel(30,y,242,132)
-	txt(48,y+29,"出球角度",18,WHITE)
+	txt(48,y+29,"落点控制",18,WHITE)
 	txt(155,y+29,g.aim_result if valid else "预选中",16,tint)
 	var turn:float=rad_to_deg(atan2(g.aim_velocity.x,-g.aim_velocity.z)) if valid else g.aim*100
-	var pitch:float=rad_to_deg(asin(g.aim_velocity.normalized().y)) if valid else g.tilt
+	var depth:float=absf(g.aim_path[-1].z) if valid else g.depth_aim*100
 	var direction:="左" if turn<-.05 else ("右" if turn>.05 else "中")
 	txt(48,y+63,direction+(" %.1f°" if valid else " %.0f%%")%absf(turn),20,CYAN)
-	txt(148,y+63,("仰角" if valid else "微调")+" %+.1f°"%pitch,16,WHITE)
+	txt(146,y+63,"距网 %.2f m"%depth if valid else "纵深 %+.0f%%"%depth,16,WHITE)
 	draw_line(Vector2(49,y+81),Vector2(253,y+81),Color("476583"),3)
 	draw_line(Vector2(151,y+76),Vector2(151,y+86),PALE,2)
 	draw_circle(Vector2(151+g.aim*100,y+81),5,LIME)
-	txt(48,y+114,"A 左   D 右   W 抬   S 压",16,WHITE)
+	txt(48,y+114,"A 左   D 右   W 深   S 浅",16,WHITE)
+	if g.phase==1:
+		var available:bool=g.receiver==0 and not g.jump_sample().is_empty()
+		var title:="来球偏低" if g.high_points.is_empty() else "站立击球"
+		if g.receiver!=0: title="已预选起跳" if g.jump_queued else "预选起跳"
+		elif g.jump_order: title="腾空击球" if g.players[0].position.y>0 else "已安排起跳"
+		elif available: title="可起跳"
+		elif g.jump_hint!="": title=g.jump_hint
+		var active:bool=g.jump_order or g.jump_queued
+		panel(30,y+140,242,115 if g.receiver==0 else 84)
+		key(47,y+151,"SPACE",available or active,74)
+		txt(132,y+172,title,16,LIME if available or active else PALE)
+		if g.receiver==0:
+			var pitch:=rad_to_deg(asin(g.aim_velocity.normalized().y)) if valid else 0.0
+			txt(48,y+208,"击球 %.2f m   仰角 %+.1f°"%[g.intercept.y,pitch],16,CYAN)
+			var kind:=F.choose(g.slot,g.intercept,g.expected_velocity)
+			var near:=F.player_depth(g.intercept,kind,-1,g.power,g.jump_order)
+			var far:=F.player_depth(g.intercept,kind,1,g.power,g.jump_order)
+			txt(48,y+238,"目标范围  %.2f – %.2f m"%[near,far],16,PALE)
+		else:
+			txt(48,y+208,"根据来球高度判断",16,PALE)
 	if not valid or g.pose_view!=0: return
 	var cam:Camera3D=g.arena.cam
 	var target:=cam.unproject_position(g.aim_path[-1])
@@ -254,8 +274,8 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 4:
 		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  F11"][j],18,CYAN)
-		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 抬高 S 压低。","始终控制跑位。退格取消选招并解除手位锁定。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","重置比分和回合，切换全屏。Esc 或 F1 暂停和继续。"][j],18)
-	txt(356,714,"按住 J 或 K 蓄力，松开发高球或短球。空格直接发球，长按可智能回击。",17,LIME)
+		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","始终控制跑位。退格取消选招并解除手位锁定。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","重置比分和回合，切换全屏。Esc 或 F1 暂停和继续。"][j],18)
+	txt(356,714,"选招后遇高球，按空格起跳。未选招时空格智能回击，发球时空格发高球。",17,LIME)
 
 func profile(p:Vector3)->Vector2:
 	return Vector2(1291-p.z*14.7,317-p.y*minf(11,75/maxf(1,game.apex)))

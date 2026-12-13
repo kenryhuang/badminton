@@ -1,0 +1,113 @@
+extends SceneTree
+const F=preload("res://flight.gd")
+const DT=1./120
+var g
+var errors:=0
+func _initialize(): call_deferred("run")
+func key(code:int,pressed:=true):
+	var e:=InputEventKey.new()
+	e.keycode=code
+	e.pressed=pressed
+	g._input(e)
+
+func check(ok:bool,msg:String):
+	if not ok:
+		errors+=1
+		push_error(msg)
+
+func feed(depth:float,x:=.45,kind:=F.CLEAR):
+	g.server=1
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.random.seed=157
+	g.players[0].position=Vector3(0,0,3.65)
+	var p:=Vector3(.15,2.42,-4.5)
+	g.ball=F.shot(p,kind,-1,x,depth-float(F.DATA[kind][0]),1)
+	g.plan()
+
+func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
+	feed(depth,x)
+	var a=g.players[0]
+	key(KEY_I)
+	var hand:int=g.locked_hand
+	for i in 36: g.tick(DT,DT)
+	key(KEY_I,false)
+	if direction: key(direction)
+	if jump:
+		key(KEY_SPACE)
+		key(KEY_SPACE,false)
+		check(g.jump_order,"missed jump order at %.2f"%depth)
+		check(g.slot==4 and is_equal_approx(g.power,.5) and g.locked_hand==hand,"space changed shot")
+	var y0:=0.0
+	for i in 580:
+		if g.phase!=g.PLAY or g.receiver==1: break
+		if i==42 and direction: key(direction,false)
+		g.tick(DT,DT)
+		check(absf(a.position.y-y0)<.036,"vertical pop")
+		y0=a.position.y
+	check(g.receiver==1 and g.rally==1 and g.last_jump==jump,"missing contact")
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"racket missed the shuttle")
+	check(a.position.y>.27 if jump else a.position.y==0,"unexpected vertical offset")
+	check(not g.ball.hit_net and g.landing.z<0,"shot in net")
+	var result:=Vector3(g.start.y,-g.landing.z,g.pitch)
+	print("jump" if jump else "stand"," feed %.2f key %s  contact %.3f depth %.3f angle %.2f speed %.1f"%[depth,direction,g.start.y,-g.landing.z,g.pitch,g.launch])
+	for i in 67: g.tick(DT,DT)
+	check(a.position.y==0 and a.knee_bend<.001,"landing failed")
+	return result
+
+func run():
+	g=load("res://main.tscn").instantiate()
+	root.add_child(g)
+	g.set_physics_process(false)
+	g.set_process(false)
+	for depth in [4.4,6.12]:
+		var ground:=take(depth,false,KEY_S)
+		var center:=take(depth,false,0)
+		var long_ball:=take(depth,false,KEY_W)
+		var steep:=take(depth,true,KEY_S)
+		var raised:=take(depth,true,0)
+		var deep:=take(depth,true,KEY_W)
+		check(ground.y<center.y and center.y<long_ball.y,"stand depth")
+		check(steep.y<raised.y and raised.y<deep.y,"jump depth")
+		check(steep.x>ground.x+.28 and steep.y<ground.y-1,"high contact and shorter shot")
+		check(deep.y-steep.y>long_ball.y-ground.y+.6,"wider jump range")
+		check(raised.z<center.z-2 and steep.z<ground.z,"not steeper")
+	take(5.5,true,KEY_S,-.6)
+	feed(1.2,.32,F.DROP)
+	key(KEY_I)
+	key(KEY_SPACE)
+	check(not g.jump_order and g.slot==4 and g.charging,"low ball should keep original selection")
+	feed(6.12)
+	key(KEY_I)
+	for i in 600:
+		if g.meet-g.ball.elapsed<.14: break
+		g.tick(DT,DT)
+	key(KEY_SPACE)
+	check(not g.jump_order and g.slot==4,"late jump")
+	feed(6.12)
+	key(KEY_I)
+	key(KEY_SPACE)
+	key(KEY_BACKSPACE)
+	check(not g.jump_order and g.slot<0 and g.intercept.y<=g.NORMAL_REACH,"cancel")
+	# Space may be tapped during a charge, before the opponent makes contact.
+	g.server=0
+	g.reset()
+	g.serve(false)
+	key(KEY_I)
+	key(KEY_D)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_queued and g.charging and g.slot==4,"preselection")
+	for i in 600:
+		g.tick(DT,DT)
+		if g.receiver==0: break
+	check(g.jump_order and g.charging and g.power>.99 and g.aim>.99,"jump lost charge or direction")
+	key(KEY_I,false)
+	key(KEY_D,false)
+	for i in 480:
+		if g.receiver==1: break
+		g.tick(DT,DT)
+	check(g.last_jump and g.last_power>.99,"queued jump did not hit")
+	print("Jump tests failed: ",errors)
+	quit(mini(1,errors))

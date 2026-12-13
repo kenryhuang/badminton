@@ -11,8 +11,8 @@ func _init():
 		var previous:=0.0
 		var results:=[]
 		for level in [0.,.25,.50,.75,1.]:
-			var b:=F.solve(a,k,1,-2 if k==6 else -.8,0,1,level)
-			var f=F.new(a,b)
+			var f=F.shot(a,k,1,-2 if k==6 else -.8,0,1,level)
+			var b:Vector3=f.v
 			while not (f.landed or f.hit_net) and f.elapsed<5: f.step()
 			results.append("%.1f / %.2f"%[b.length()*3.6,-f.p.z])
 			if not f.landed or f.p.z>=0 or f.p.z< -6.7 or b.length()<=previous:

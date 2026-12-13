@@ -25,6 +25,14 @@ func measure(a,label:String,verbose:=false):
 	var ok:=bend>=60 and bend<=70 and wrist>=130 and wrist<=150
 	ok=ok and elbow.x>grip.x and grip.x>head.x and head.y>grip.y
 	if label!="set": ok=ok and grip.z<elbow.z
+	if label in ["serve","ready","startup"]:
+		# Lock the accepted v0.8 guard, including the actual racket on the first frame.
+		ok=ok and absf(bend-65.)<.05 and absf(wrist-140.)<.05
+		if label=="startup":
+			var actual_head:Vector3=a.racket.to_global(Vector3(0,Stroke.LENGTH,0))
+			print("initial mesh offset (m) ",actual_head.distance_to(a.to_global(head)), " actual ",actual_head," expected ",a.to_global(head))
+			ok=ok and actual_head.distance_to(a.to_global(head))<.001
+			ok=ok and (g.x-r.x)/game.get_viewport().get_visible_rect().size.x>.010
 	# Check the silhouette in the match camera too. The far player faces us.
 	ok=ok and a.side*(e.x-g.x)>0 and a.side*(g.x-r.x)>0
 	if verbose or (not ok and failures<5):
@@ -37,6 +45,7 @@ func run():
 	root.add_child(game)
 	game.set_physics_process(false)
 	game.set_process(false)
+	measure(game.players[0],"startup",true)
 	for a in game.players:
 		for serve in [true,false]:
 			a.reset_motion()

@@ -8,8 +8,8 @@ func _init():
 		if k>=4: a.z=1.28
 		if k in [4,5,6,8]: a.y=1.05
 		if k in [9,10]: a=Vector3(.5,1.09,3.0)
-		var b:=F.solve(a,k,1,-2 if k==6 else -.8,0,1)
-		var f=F.new(a,b)
+		var f=F.shot(a,k,1,-2 if k==6 else -.8,0,1)
+		var b:Vector3=f.v
 		var speed=-1
 		while not (f.landed or f.hit_net) and f.elapsed<5:
 			f.step()
@@ -20,7 +20,7 @@ func _init():
 		if k==F.DROP and f.net_height>1.85: errors+=1
 		if not f.landed or f.p.z>=0 or absf(f.p.z)>6.7 or absf(f.p.x)>2.59: errors+=1
 	var near=Vector3(1.33,.75,.48)
-	var lift=F.new(near,F.solve(near,F.LIFT,1,-1,0,1))
+	var lift=F.shot(near,F.LIFT,1,-1,0,1)
 	while not (lift.landed or lift.hit_net) and lift.elapsed<5: lift.step()
 	if not lift.landed or lift.p.z>=0: errors+=1
 	print("Flight tests failed: ",errors)
