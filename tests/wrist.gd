@@ -22,6 +22,14 @@ func measure(a,label:String,verbose:=false):
 	var e:=cam.unproject_position(a.to_global(elbow))
 	var g:=cam.unproject_position(a.to_global(grip))
 	var r:=cam.unproject_position(a.to_global(head))
+	# During a high backhand the torso and the inward guard both turn
+	# toward the camera. Check the guard in that rotating frame.
+	var turning:bool=label=="set" and a.pivot>0.
+	if turning:
+		var undo:=Basis(Vector3.UP,-2.94*a.pivot)
+		elbow=undo*elbow
+		grip=undo*grip
+		head=undo*head
 	var ok:=bend>=60 and bend<=70 and wrist>=130 and wrist<=150
 	ok=ok and elbow.x>grip.x and grip.x>head.x and head.y>grip.y
 	if label!="set": ok=ok and grip.z<elbow.z
@@ -34,7 +42,7 @@ func measure(a,label:String,verbose:=false):
 			ok=ok and actual_head.distance_to(a.to_global(head))<.001
 			ok=ok and (g.x-r.x)/game.get_viewport().get_visible_rect().size.x>.010
 	# Check the silhouette in the match camera too. The far player faces us.
-	ok=ok and a.side*(e.x-g.x)>0 and a.side*(g.x-r.x)>0
+	if not turning: ok=ok and a.side*(e.x-g.x)>0 and a.side*(g.x-r.x)>0
 	if verbose or (not ok and failures<5):
 		print(label," elbow %.2f wrist %.2f screen x %.1f %.1f %.1f"%[bend,wrist,e.x,g.x,r.x])
 	samples+=1

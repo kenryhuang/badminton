@@ -9,6 +9,8 @@ const Hud=preload("res://hud.gd")
 const SLOTS=[KEY_SPACE,KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]
 const CHARGE_SECONDS:=.60
 const STANCE_GAP:=.47
+const ROUND_HEAD_LIMIT:=1.0
+var round_head:=false
 const FOREHAND:=1
 const BACKHAND:=-1
 const READY=0
@@ -95,7 +97,7 @@ var recording:=false
 var random=RandomNumberGenerator.new()
 
 func _ready():
-	get_window().title="AERO v%s · 羽球练习赛 · 挥拍动作版"%ProjectSettings.get_setting("application/config/version")
+	get_window().title="AERO v%s · 羽球练习赛 · 头顶与反手版"%ProjectSettings.get_setting("application/config/version")
 	random.randomize()
 	arena=Arena.new()
 	add_child(arena)
@@ -130,6 +132,7 @@ func reset():
 	jump_time=2.0
 	jump_height=0
 	high_points.clear()
+	round_head=false
 	pose_view=0
 	phase=READY
 	serve_clock=-1
@@ -372,8 +375,21 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	plan()
 
 func stance_for(a)->int:
-	# Equality belongs to the forehand, without a tolerance on the left.
-	return FOREHAND if (landing.x-a.position.x)*a.side>=0.0 else BACKHAND
+	var dx:float=(landing.x-a.position.x)*a.side
+	if dx>=0.: return FOREHAND
+	if a.side<0 or dx < -ROUND_HEAD_LIMIT: return BACKHAND
+	# Test the remaining incoming path, not its apex on the opponent's side.
+	# A low left drive still needs the backhand. Once locked, never reclassify.
+	var first:=maxf(reaction+.05,ball.elapsed+(.108 if slot>=0 else F.DT))
+	for sample in candidates:
+		var p:Vector3=sample[0]
+		if sample[2]<first or p.y<=1.80: continue
+		if not assist and not in_reach(0,p,FOREHAND,0.): continue
+		return FOREHAND
+	return BACKHAND
+
+func wants_round_head(a,h:int)->bool:
+	return a.side==1 and h==FOREHAND and landing.x<a.position.x
 
 func plan():
 	earliest_hit=0.0
@@ -416,6 +432,9 @@ func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
 	var side:=hand*team
 	var body_x:=p.x-STANCE_GAP*side
 	body_x=minf(body_x,landing.x) if side>0 else maxf(body_x,landing.x)
+	if team==1 and round_head and p.y>1.80:
+		# Stay just to the right of the shuttle instead of running under it.
+		body_x=p.x+clampf(players[0].position.x-landing.x,.0,.43)
 	var space:=lerpf(.92,.51,smoothstep(1.33,2.12,p.y))
 	return Vector3(clampf(body_x,-2.76,2.76),0,team*clampf(absf(p.z)+space,.62,6.93))
 
@@ -472,6 +491,7 @@ func update_jump(dt:float):
 func plan_stance(hand:int):
 	var a=players[receiver]
 	planned_hand=hand
+	if locked_hand==0 or receiver==1: round_head=wants_round_head(a,hand)
 	a.hand=hand
 	var best_cost:=INF
 	intercept=Vector3(0,1,a.side*3)
@@ -482,6 +502,7 @@ func plan_stance(hand:int):
 		var p:Vector3=candidate[0]
 		var when:float=candidate[2]
 		if when<ball.elapsed-F.DT: continue
+		if round_head and p.y<=1.80: continue
 		# The landing point chooses the hand. A diagonal return can be
 		# intercepted well before landing, so align the racket at contact.
 		var mark:=stance_mark(p,hand,a.side)
@@ -503,12 +524,16 @@ func in_reach(index:int,p:Vector3,h:int,rise:float,for_audio:=false)->bool:
 	var height:=p.y-rise
 	var gap:=Vector2(offset.x,offset.z).length()
 	if p.z*a.side<.22 or p.y<.19 or height>(NORMAL_REACH if index==0 else 2.67): return false
+	var overhead_left:bool=index==0 and h==FOREHAND and height>1.80 and offset.x<0.
+	if overhead_left and offset.x < -ROUND_HEAD_LIMIT-.0001: return false
 	if index==1 or assist:
+		if overhead_left: return offset.z<=.51 and gap<=1.16
 		return offset.z<=.51 and offset.x*h>=(.02 if for_audio else 0.) and gap<=(1.06 if for_audio else 1.09)
 	# A diagonal feed can pass just across the torso before reaching the
 	# locked hand. Do not change hands, or permit a full opposite-side hit.
-	if offset.x*h<-.38: return false
+	if not overhead_left and offset.x*h<-.38: return false
 	var span:=MANUAL_RADIUS-.58*smoothstep(1.85,2.45,height)
+	if overhead_left: span=maxf(span,1.16)
 	var landing_gap:=Vector2(landing.x-a.position.x,landing.z-a.position.z).length()
 	if landing_gap<=MANUAL_RADIUS+.0001:
 		# A shuttle still in flight can be just outside its eventual landing
@@ -524,6 +549,7 @@ func manual_intercept():
 	for sample in candidates:
 		var when:float=sample[2]
 		var p:Vector3=sample[0]
+		if round_head and p.y<=1.80: continue
 		if when<first or not in_reach(0,p,planned_hand,0.): continue
 		var offset:Vector3=p-a.position
 		var target:=1.60 if slot==3 else 2.35
@@ -538,6 +564,8 @@ func manual_intercept():
 func lock_stance():
 	if locked_hand!=0: return
 	locked_hand=stance_for(players[0])
+	var old_round:=round_head
+	round_head=wants_round_head(players[0],locked_hand)
 	# Late key-down still requires an actual forward swing.
 	earliest_hit=ball.elapsed+.108
 	if earliest_hit>meet:
@@ -547,7 +575,7 @@ func lock_stance():
 				expected_velocity=sample[1]
 				meet=sample[2]
 				break
-	if locked_hand!=planned_hand: plan_stance(locked_hand)
+	if locked_hand!=planned_hand or old_round!=round_head: plan_stance(locked_hand)
 	players[0].hand=locked_hand
 	manual_intercept()
 
@@ -593,7 +621,7 @@ func movement(dt:float):
 		a.move_to(mark,rate,dt)
 		if i==0 and receiver==0 and locked_hand==0:
 			var side:=stance_for(a)
-			if side!=planned_hand: plan_stance(side)
+			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)
 		if i==receiver:
 			if i==0 and not assist and moved:
 				manual_intercept()
@@ -658,22 +686,31 @@ func finish(fault:bool,reason:String):
 		a.prep=0
 		a.approaching=false
 
+# Include the crossover step and recovery in V review. Sound timing
+# integrates exactly the same ramp as the simulation.
+func review_span()->float:
+	if phase==PLAY and receiver==0 and locked_hand!=0:
+		return .52 if locked_hand<0 and intercept.y>1.80 else .17
+	return .42 if players[0].struck_hand<0 and players[0].hit.y>1.80 and phase==PLAY else .17
+
 func playback_rate()->float:
 	if not review_swing: return speed
 	var time:float=players[0].strike_age
 	if phase==READY and server==0 and serve_clock>=0: time=-serve_clock
 	elif phase==PLAY and receiver==0 and locked_hand!=0:
 		time=ball.elapsed-maxf(meet,earliest_hit)
-	return lerpf(.25,speed,smoothstep(.17,.32,absf(time)))
+	var span:=review_span()
+	return lerpf(.25,speed,smoothstep(span,span+.15,absf(time)))
 
 func seconds_to_contact()->float:
 	var remaining:=maxf(0,maxf(earliest_hit,meet)-ball.elapsed)
 	if not review_swing or locked_hand==0: return remaining/speed
 	# Integrate the short slow-motion ramp in wall-clock time.
-	var total:=minf(remaining,.17)/.25+maxf(0,remaining-.32)/speed
-	var step:=clampf(remaining-.17,0,.15)/10.0
+	var span:=review_span()
+	var total:=minf(remaining,span)/.25+maxf(0,remaining-span-.15)/speed
+	var step:=clampf(remaining-span,0,.15)/10.0
 	for i in 10:
-		total+=step/lerpf(.25,speed,smoothstep(.17,.32,.17+(i+.5)*step))
+		total+=step/lerpf(.25,speed,smoothstep(span,span+.15,span+(i+.5)*step))
 	return total
 
 func tick(dt:float,wall_dt:float=-1):

@@ -75,6 +75,7 @@ static func impact(line:Vector3,h:int,style:int,outgoing:Vector3)->Chain:
 	var axis:=line.normalized() if d>.0001 else Vector3.UP
 	var overhead:=style==OVERHEAD
 	var across:=Vector3(.86*h,0,.68) if overhead else Vector3(.87*h,.6,.28)
+	if overhead and h<0: across=Vector3(.96,0,.76)
 	if style in [UNDER,TOUCH,SERVICE]: across=Vector3(.72*h,-.78,.15)
 	if style==SERVICE: across=Vector3(-1,-.35,-.2)
 	var tangent:=across.slide(axis)
@@ -130,6 +131,7 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 	var under:=style==UNDER or style==SERVICE
 	var back:=h<0
 	var travel:=Vector3(-.26,0,-1) if not back else Vector3(-1.,0,-.47)
+	if high and back: travel=Vector3(-.18,.46,-1.)
 	if under: travel=Vector3(0,.82,-1)
 	if style==FLAT: travel=Vector3(-.38,0,-1)
 	var axis:=hit.shaft.cross(travel)
@@ -148,6 +150,7 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 	# The forearm starts opening ahead of the shaft. Axial rotation is
 	# latest, so the broad face only appears at the end of the swing.
 	var arm:=-amount*.90*pre*(1.+pre-pre*pre)
+	if high and back: arm=-amount*1.69*pre*(1.+pre-pre*pre)
 	var lag:float=-amount*1.82*(1.-pow(1.-pre,1.88))
 	var spin:float=-h*amount*1.21*(1.-pow(1.-pre,2.25))
 	if back:
@@ -188,8 +191,8 @@ static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,ki
 			drop=Chain.new(Vector3(.91,.44,-.08),Vector3(-.04,.57,.86),
 				Vector3(-.38,-.64,.68),-1.14,Vector3(-.83,.38,-.23))
 		else:
-			drop=Chain.new(Vector3(-.83,.32,-.48),Vector3(.62,.53,-.58),
-				Vector3(.70,-.71,.04),1.14,Vector3(.43,.56,-.71))
+			drop=Chain.new(Vector3(-.60,.59,.57),Vector3(.63,-.46,.87),
+				Vector3(.14,-.93,.34),1.14,Vector3(.82,.02,-.52))
 		if t<-.108: return blend(ready,drop,smoothstep(-.19,-.108,t))
 		return blend(drop,lag,smoothstep(-.108,start,t))
 	var through:=whip(hit,h,style,kind,end,effort)
@@ -199,6 +202,9 @@ static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,ki
 	elif style in [UNDER,SERVICE]:
 		finish=Chain.new(Vector3(.32*h,-.68,-.64),Vector3(-.18,.4,-.9),
 			Vector3(-.65*h,.71,-.35),.67*h,Vector3(.60*h,.34,.64))
+	elif back and high:
+		finish=Chain.new(Vector3(-.90,-.12,-.4),Vector3(-.63,.75,.16),
+			Vector3(-.62,.55,-.56),-.64,Vector3(.31,.89,.52))
 	elif back:
 		finish=Chain.new(Vector3(-.84,-.39,-.42),Vector3(-.36,.48,-.81),
 			Vector3(-.56,.6,-.58),-.66,Vector3(.67,.25,.64))

@@ -42,6 +42,8 @@ var fore_frame:=Basis.IDENTITY
 var last_twist:=0.
 var stroke_time:=-1.
 var stroke_hand:=1
+var pivot:=0.
+var around_head:=false
 
 func _init(team:int):
 	side=team
@@ -60,6 +62,8 @@ func _init(team:int):
 
 func reset_motion():
 	knee_bend=0
+	pivot=0.
+	around_head=false
 	position.y=0
 	approaching=false
 	strike_age=10.0
@@ -140,13 +144,27 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	# Plant the leading foot under a long reach, leaving the other as support.
 	var leading:=s*signf(lunge.x if absf(lunge.x)>.16 else 1.)>0
 	foot+=lunge*(1.28 if leading else .42)
+	# Turn on the left forefoot. Sweep the right foot around the outside,
+	# plant it toward the rear corner, then reverse the step on recovery.
+	var shoe_yaw:=-s*.21+twist*.36
+	var bend:=Vector3(.35*s-.41*twist,0,-1)
+	if pivot>0.:
+		var arc:=sin(PI*pivot)
+		var plant:=Vector3(-.44,.11+jump,.26) if s>0 else Vector3(.10,.11+jump,-.155)
+		plant+=lunge*(1.06 if s>0 else .47)
+		foot=foot.lerp(plant,pivot)
+		if s>0: foot+=Vector3(-.10,.18,-.64)*arc
+		else: foot+=Vector3(-.045,.046,.24)*arc
+		var turning:=pivot*(2.62 if s>0 else 2.18)
+		shoe_yaw=lerpf(-s*.21,2.62 if s>0 else 2.18,pivot)
+		bend=Basis(Vector3.UP,turning)*Vector3(.26*s,0,-1)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	if top.distance_to(foot)>.839:
 		foot=top+(foot-top).normalized()*.839
-	var knee:=joint(top,foot,Vector3(.35*s-.41*twist,0,-1),.42,.42)
+	var knee:=joint(top,foot,bend,.42,.42)
 	orient("Thigh"+key,down_axis(knee-top))
 	orient("Calf"+key,down_axis(foot-knee))
-	orient("Shoe"+key,Basis(Vector3.UP,-s*.21+twist*.36)*Basis(Vector3.RIGHT,-minf(.52,1.35*(foot.y-.11))))
+	orient("Shoe"+key,Basis(Vector3.UP,shoe_yaw)*Basis(Vector3.RIGHT,-minf(.52,1.35*(foot.y-.11))))
 
 func free_arm(shoulder:Vector3,goal:Vector3):
 	var grip:=shoulder+(goal-shoulder).limit_length(Stroke.ARM-.001)
@@ -176,6 +194,8 @@ func pose(dt:float):
 	var style:=Stroke.family(point,shot)
 	current_style=style
 	var overhead:=style==Stroke.OVERHEAD
+	var high_back:=overhead and h<0
+	around_head=overhead and h>0 and point.x<-.001 and (approaching or follow)
 	var under:=style==Stroke.UNDER or style==Stroke.TOUCH
 	var service:=style==Stroke.SERVICE
 	readiness=move_toward(readiness,prep,dt*5.4)
@@ -183,9 +203,9 @@ func pose(dt:float):
 	# Hip leads the shoulder. Settle the torso before the forearm release.
 	var release:=.72*smoothstep(-.173,-.051,t)+.28*smoothstep(.02,.145,t)
 	var drive:=smoothstep(-.17,-.052,t)*(1.0-smoothstep(.02,.225,t))
-	var twist:=(-1.03 if h==1 else 1.83) if overhead else (-.57 if h==1 else 1.12)
+	var twist:=(-1.03 if h==1 else 0.) if overhead else (-.57 if h==1 else 1.12)
 	if service: twist=-.46
-	var final_yaw:=.77 if h==1 else .83
+	var final_yaw:=.77 if h==1 else (0. if high_back else .83)
 	if under: final_yaw=.33 if h==1 else 1.16
 	var yaw:=lerpf(twist,final_yaw,release)*weight
 	var pelvis_yaw:=lerpf(twist*.52,final_yaw*.64,smoothstep(-.215,-.062,t))*weight
@@ -201,6 +221,23 @@ func pose(dt:float):
 		yaw=lerp_angle(yaw,turn,reach_weight*.71)
 		roll=lerpf(roll,-.31*point.x,stretch)
 		lean=lerpf(lean,clampf(.53*point.z,-.74,.65),reach_weight)
+	# A high backhand is played with the back to the net. Keep player
+	# coordinates fixed so the contact, footwork and camera agree.
+	var turn_in:=smoothstep(-.54,-.195,t) if high_back else 0.
+	var turn_out:=smoothstep(.038,.375,t)
+	var desired:=turn_in*(1.-turn_out)
+	pivot=move_toward(pivot,desired,dt*7.5)
+	if high_back and t>=-.052: pivot=desired
+	if pivot>0.:
+		yaw=lerpf(yaw,3.03-.23*drive,pivot)
+		pelvis_yaw=lerpf(pelvis_yaw,2.62,pivot)
+		lean=lerpf(lean,-.095+.25*drive,pivot)
+		roll=lerpf(roll,.12*drive,pivot)
+	if around_head:
+		var across:=smoothstep(.0,.72,-point.x)*drive
+		yaw=lerp_angle(yaw,.20,across)
+		roll=lerpf(roll,.81,across)
+		lean=lerpf(lean,clampf(point.z*.38,-.47,.42),across)
 	if service: lean=-.14
 	var low:=clampf(1.1-point.y,0,.91)*drive if under else 0.0
 	lean-=low*.43*(1.-rear)
@@ -216,6 +253,11 @@ func pose(dt:float):
 	var lunge:=Vector3(point.x,0,point.z)*(.10*stretch)
 	hip+=lunge
 	hip.y-=.075*stretch
+	if pivot>0.:
+		hip.z=lerpf(hip.z,.052,pivot)
+		hip.x-=.055*pivot
+		hip.y-=.016*pivot
+	if around_head: hip.x-=.12*drive*smoothstep(.0,.86,-point.x)
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	var spine:=Basis.from_euler(Vector3(lean*.57,lerpf(pelvis_yaw,yaw,.3),roll*.46))
 	var chest:=Basis.from_euler(Vector3(lean,yaw,roll))
@@ -243,9 +285,13 @@ func pose(dt:float):
 		var look_pitch:=clampf(atan2(toward.y,Vector2(toward.x,toward.z).length()),-.65,.85)
 		var look_yaw:=yaw+clampf(wrapf(atan2(-toward.x,-toward.z)-yaw,-PI,PI),-1.1,1.1)
 		gaze=gaze.slerp(Basis.from_euler(Vector3(look_pitch,look_yaw,roll*.24)),reach_weight)
+	if pivot>0.:
+		# Track over the racket shoulder, without twisting the neck through 180°.
+		gaze=Basis.from_euler(Vector3(.65*pivot,lerpf(.29*weight,2.23,pivot),roll*.14))
 	orient("Neck",chest.slerp(gaze,.52))
 	orient("Head",gaze)
 	var lead:=weight*(.98 if h<0 or under else lerpf(-.49,1.0,release))
+	if high_back: lead=0.
 	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,pelvis_yaw,lunge)
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-chest.x*.231
@@ -255,9 +301,12 @@ func pose(dt:float):
 	if service: guide=Vector3(.206,1.09,-.575)
 	var retract:=Vector3(-.38,1.03,-.21) if h>0 else Vector3(.52,1.14,.18)
 	balance=balance.lerp(guide.lerp(retract,release),weight if not service else maxf(weight,1.0-release))
+	if pivot>0.: balance=balance.lerp(left+chest*Vector3(-.30,-.34,-.24),pivot)
 	free_arm(left,balance)
 	var load_weight:=weight if t<0 else 0.0
 	var frame:=Stroke.guard_frame(style,h,load_weight)
+	if high_back:
+		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
 	var ready:=Stroke.guard(frame,service and t<0,wrist_roll)
 	var key:=ready

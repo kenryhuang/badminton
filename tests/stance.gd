@@ -71,7 +71,7 @@ func exercise():
 		player.position.x=game.landing.x-dx
 		var at_press:float=player.position.x
 		key(KEY_L)
-		var h:=1 if dx>=0 else -1
+		var h:=1 if dx>=-1. else -1
 		check(game.locked_hand==h,"midline error at %f"%dx)
 		key(KEY_L,false)
 		game.assist=false
@@ -84,10 +84,10 @@ func exercise():
 		game.tick(DT)
 		key(towards,false)
 		check(game.locked_hand==0 and (player.position.x-at_press)*h>0,"cancel did not restore movement")
-	# Crossing the predicted landing before pressing must change the preview.
+	# Crossing the one-metre threshold before pressing must change the preview.
 	incoming(.1,.1)
 	key(KEY_D)
-	for i in 12: game.tick(DT)
+	for i in 35: game.tick(DT)
 	key(KEY_D,false)
 	check(game.planned_hand==-1 and game.locked_hand==0,"stale preview after moving")
 	key(KEY_I)
