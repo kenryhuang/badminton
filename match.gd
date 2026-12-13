@@ -4,6 +4,15 @@ const F=preload("res://flight.gd")
 const Athlete=preload("res://athlete.gd")
 const Arena=preload("res://arena.gd")
 const Replay=preload("res://replay.gd")
+const Tour=preload("res://tour.gd")
+const Menu=preload("res://menu.gd")
+@export var launch_tour:=false
+var menu
+var tour
+var profiles:=[]
+var energy:=[1.,1.]
+var save_ok:=true
+var rest_clock:=0.
 var replay:=Replay.new()
 const Hud=preload("res://hud.gd")
 const SLOTS=[KEY_SPACE,KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]
@@ -107,7 +116,7 @@ var recording:=false
 var random=RandomNumberGenerator.new()
 
 func _ready():
-	get_window().title="AERO v%s · 羽球练习赛 · 右脚跨步版"%ProjectSettings.get_setting("application/config/version")
+	get_window().title="AERO v%s · 羽球巡回赛"%ProjectSettings.get_setting("application/config/version")
 	random.randomize()
 	arena=Arena.new()
 	add_child(arena)
@@ -135,6 +144,72 @@ func _ready():
 		preview()
 	if OS.get_cmdline_user_args().has("--test-rallies"):
 		trial()
+	if launch_tour and not recording and not OS.get_cmdline_user_args().has("--preview") and not OS.get_cmdline_user_args().has("--test-rallies"):
+		menu=Menu.new()
+		menu.game=self
+		layer.add_child(menu)
+		menu.open_home()
+
+func apply_profile(i:int,p:Dictionary):
+	var a=players[i]
+	a.height_m=p.height*.01
+	a.reach_radius=p.reach*.01
+	a.uniform(p.kit,p.trim)
+
+func play_event(event):
+	tour=event
+	var d:Dictionary=tour.d
+	d.active=true
+	profiles=[tour.profile(0),tour.profile(tour.rival())]
+	for i in 2: apply_profile(i,profiles[i])
+	scores=d.score.duplicate()
+	energy=d.energy.duplicate()
+	server=d.server
+	best=0
+	pause=false
+	arena.set_venue(d.venue,d.end==1)
+	reset()
+	if d.pause_kind!="":
+		phase=OVER
+		winner=server
+		result="赛事续打"
+		rest_clock=60. if d.pause_kind=="interval" else 120.
+	save_event()
+
+func save_event():
+	if not tour: return
+	tour.d.energy=energy.duplicate()
+	if menu: save_ok=tour.save_progress()
+
+func continue_point():
+	if tour:
+		if tour.d.pause_kind=="match":
+			tour.advance()
+			save_ok=tour.save_progress() if menu else true
+			if menu: menu.show_draw(tour)
+			return
+		var rest:float={"game":.42,"interval":.20,"":.025}[tour.d.pause_kind]
+		for i in 2: energy[i]=minf(1.,energy[i]+rest)
+		tour.resume_play()
+		scores=tour.d.score.duplicate()
+		if rest>.03: arena.set_venue(tour.d.venue,tour.d.end==1)
+		save_event()
+	reset()
+
+func run_speed(i:int)->float:
+	if not tour: return 4.69 if i==0 else 3.7
+	return profiles[i].speed*(.78+.22*energy[i])
+
+func height_delta(i:int)->float:
+	return (profiles[i].height-180)*.01 if tour else 0.
+
+func apply_power(outgoing,i:int,kind:int):
+	if tour and kind in [F.SMASH,F.KILL,F.CLEAR,F.DRIVE,F.LIFT]:
+		outgoing.v*=clampf(1.+(profiles[i].power-84)*.0035,.88,1.07)*(.90+.1*energy[i])
+	return outgoing
+
+func spend(i:int,amount:float):
+	if tour: energy[i]=maxf(.05,energy[i]-amount*84./profiles[i].stamina)
 
 func reset():
 	replay.stop(self)
@@ -226,6 +301,9 @@ func _notification(what):
 		if charging: clear_choice()
 
 func _input(event):
+	if menu and menu.visible:
+		menu.handle(event)
+		return
 	if not event is InputEventKey or event.echo: return
 	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS else event.keycode
 	if not event.pressed:
@@ -243,6 +321,9 @@ func _input(event):
 	if phase==OVER and key==KEY_R and not event.shift_pressed:
 		if not pause and winner==0: replay.begin(self)
 		return
+	if pause and key==KEY_H and menu:
+		menu.open_home()
+		return
 	if key in [KEY_ESCAPE,KEY_F1]:
 		steer_keys.clear()
 		pause=not pause
@@ -254,6 +335,7 @@ func _input(event):
 		change_audio_lead(key)
 		return
 	if key==KEY_R:
+		if tour: return
 		pause=false
 		scores=[0,0]
 		best=0
@@ -285,7 +367,7 @@ func _input(event):
 		if phase==PLAY and receiver==0: sound_sent=false
 		clear_choice()
 	if phase==OVER and timer>.28 and key==KEY_SPACE:
-		reset()
+		continue_point()
 		return
 	if phase==READY:
 		if key==KEY_SPACE or (server==1 and key in [KEY_J,KEY_K]):
@@ -333,7 +415,7 @@ func behind_body(p:Vector3)->float:
 	return maxf(0.,offset.z)
 
 func player_flight(origin:Vector3,kind:int,strength:float):
-	return F.shot(origin,kind,1,aim,depth_aim,strength,jump_order,behind_body(origin))
+	return apply_power(F.shot(origin,kind,1,aim,depth_aim,strength,jump_order,behind_body(origin)),0,kind)
 
 func update_aim_preview(dt:float):
 	# A preselected shot has no contact point until the AI has returned.
@@ -362,6 +444,8 @@ func update_aim_preview(dt:float):
 	aim_path.append(ghost.p)
 	aim_result="可能下网" if ghost.hit_net or ghost.p.z>=0 else ("可能出界" if Court.singles_out(ghost.p) else "预计落点")
 
+	if serving and tour and not ghost.hit_net and Court.service_out(ghost.p,1,scores[0]): aim_result="发球区外"
+
 func wind_up(short_serve:bool,strength:=.5):
 	pose_view=0
 	preview_wait=0
@@ -381,6 +465,8 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	var a=players[index]
 	var origin:Vector3=ball.p
 	var outgoing=player_flight(origin,kind,force_ratio) if index==0 else F.shot(origin,kind,a.side,steer,depth,force_ratio)
+	if index==1: apply_power(outgoing,1,kind)
+	spend(index,.009+.009*force_ratio+(.015 if kind in [F.SMASH,F.KILL] else 0.)+(.02 if index==0 and jump_order else 0.))
 	var vector:Vector3=outgoing.v
 	last_power=force_ratio if index==0 and slot>0 else -1.0
 	if recording: print("DEMO ",timer," ",index," ",F.NAMES[kind]," ",origin," ",vector.length()*3.6)
@@ -428,6 +514,7 @@ func plan():
 	earliest_hit=0.0
 	var ghost=F.new(ball.p,ball.v)
 	reaction=.095 if receiver==0 else random.randf_range(.14,.27)
+	if tour and receiver==1: reaction=lerpf(.33,.12,(profiles[1].level-58)/39.)+random.randf_range(-.026,.026)
 	candidates.clear()
 	high_points.clear()
 	var samples=[]
@@ -442,9 +529,9 @@ func plan():
 		samples.append(ghost.p)
 		var p:Vector3=ghost.p
 		if p.z*players[receiver].side<.32 or p.y<(.20 if receiver==0 and not assist else .27): continue
-		if receiver==0 and p.y>=2.68 and p.y<=JUMP_REACH and ghost.v.y<0:
+		if receiver==0 and p.y>=2.68 and p.y<=JUMP_REACH+height_delta(0) and ghost.v.y<0:
 			high_points.append([p,ghost.v,ghost.elapsed])
-		if p.y>(NORMAL_REACH if receiver==0 else 2.62): continue
+		if p.y>(NORMAL_REACH if receiver==0 else 2.62)+height_delta(receiver): continue
 		candidates.append([p,ghost.v,ghost.elapsed])
 	landing=ghost.p
 	apex=ghost.peak
@@ -562,7 +649,7 @@ func jump_sample()->Array:
 		var rise:=sqrt(2.0*(p.y-2.37)/JUMP_G)
 		if eta<rise or sample[2]>=meet or sample[2]<earliest_hit: continue
 		var mark:=stance_mark(p,locked_hand,1)
-		var run_time:float=players[0].position.distance_to(mark)/4.69
+		var run_time:float=players[0].position.distance_to(mark)/run_speed(0)
 		if not assist or step_chosen:
 			if not players[0].can_intercept(p,landing,eta): continue
 			return sample
@@ -623,7 +710,7 @@ func plan_stance(hand:int):
 		# The landing point chooses the hand. A diagonal return can be
 		# intercepted well before landing, so align the racket at contact.
 		var mark:=stance_mark(p,hand,a.side)
-		var run_time:float=a.position.distance_to(mark)/(4.69 if receiver==0 else 3.7)
+		var run_time:float=a.position.distance_to(mark)/run_speed(receiver)
 		var cost:=maxf(0,run_time+maxf(reaction,ball.elapsed)-when)*7.5+absf(p.y-2.39)*.24+when*.34
 		if cost<best_cost:
 			best_cost=cost
@@ -637,7 +724,7 @@ func plan_stance(hand:int):
 # a forecast of the feet or a hand-dependent horizontal cutoff.
 func in_reach(index:int,p:Vector3,rise:float)->bool:
 	var a=players[index]
-	if p.z*a.side<.22 or p.y<.19 or p.y-rise>(NORMAL_REACH if index==0 else 2.67): return false
+	if p.z*a.side<.22 or p.y<.19 or p.y-rise>(NORMAL_REACH if index==0 else 2.67)+height_delta(index): return false
 	return a.covers(p)
 
 func manual_intercept():
@@ -707,7 +794,7 @@ func movement(dt:float):
 	for i in 2:
 		var a=players[i]
 		var mark:Vector3=a.position
-		var rate:=4.69 if i==0 else 3.7
+		var rate:=run_speed(i)
 		var stepping:=i==0 and i==receiver and step_chosen and step_distance>0.
 		if i==0 and (manual!=Vector3.ZERO or not assist or step_chosen):
 			mark+=manual
@@ -717,11 +804,12 @@ func movement(dt:float):
 			mark=destination
 		elif i!=receiver and ball.elapsed>.22:
 			mark=Vector3(0,0,a.side*3.19)
-			rate=3.27
+			rate=run_speed(i)*.8 if tour else 3.27
 		if i==0 and receiver==0: mark=limit_stance(mark,a.position.x)
 		# Do not start running back to base while still descending.
 		if i==0 and a.position.y>0 and not jump_order: mark=a.position
 		var moved:bool=not mark.is_equal_approx(a.position)
+		var before_move:Vector3=a.position
 		if stepping:
 			if meet-ball.elapsed<=a.step_duration+a.SWING_LEAD+.01:
 				a.advance_step(dt)
@@ -729,6 +817,7 @@ func movement(dt:float):
 		else:
 			a.release_step(dt)
 			a.move_to(mark,rate,dt)
+		spend(i,a.position.distance_to(before_move)*.006)
 		if i==0 and receiver==0 and locked_hand==0:
 			var side:=stance_for(a)
 			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)
@@ -763,6 +852,7 @@ func return_ball():
 	var p:Vector3=ball.p
 	# Even a reachable smash can pass a player who has not reacted yet.
 	if ball.elapsed<reaction+.05: return
+	if tour and rally==1 and receiver==1 and Court.service_out(landing,1,scores[0]): return
 	var h:=locked_hand if receiver==0 else planned_hand
 	if not in_reach(receiver,p,a.position.y): return
 	if receiver==0:
@@ -784,11 +874,21 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 		F.DROP: strength=clampf(.48+.10*(absf(p.z)-4.),.38,.95)
 		F.CROSS: steer=0.
 		F.SMASH: strength=.6
+	if tour:
+		var skill:float=(profiles[1].level-58)/39.
+		steer*=.78+.34*skill
+		if kind==F.SMASH: strength=.38+.5*skill
+		if kind==F.CLEAR: strength=clampf(strength+(84.-profiles[1].power)*.0035+random.randf_range(-.12,.12)*(1.-skill),.2,.84)
 	return [kind,strength,steer,depth]
 
 func finish(fault:bool,reason:String):
 	winner=receiver if fault else 1-receiver
-	scores[winner]+=1
+	if tour:
+		tour.point(winner)
+		scores=tour.d.score.duplicate()
+		rest_clock=60. if tour.d.pause_kind=="interval" else 120.
+		save_event()
+	else: scores[winner]+=1
 	best=maxi(best,rally)
 	server=winner
 	phase=OVER
@@ -863,7 +963,9 @@ func tick(dt:float,wall_dt:float=-1):
 				finish(true,"触网未过")
 			elif ball.landed:
 				var out:bool=Court.singles_out(ball.p) or ball.p.z*players[receiver].side<=0
-				finish(out,"出界" if out else "落地")
+				if tour and rally==1 and Court.service_out(ball.p,players[server].side,scores[server]):
+					finish(true,"发球区外")
+				else: finish(out,"出界" if out else "落地")
 			elif ball.elapsed>=maxf(meet,earliest_hit)-.004 and (receiver==1 or slot>=0):
 				return_ball()
 				# Leave the shuttle at the strings for the impact frame even
@@ -876,7 +978,10 @@ func tick(dt:float,wall_dt:float=-1):
 	if capture: replay.capture(self,dt,rally!=before)
 
 func _physics_process(delta):
-	if replay.active: return
+	if replay.active or (menu and menu.visible): return
+	if tour and phase==OVER and not pause and tour.d.pause_kind in ["game","interval"]:
+		rest_clock-=delta
+		if rest_clock<=0: continue_point()
 	if recording:
 		if phase==READY and timer>.95 and serve_clock<0: wind_up((scores[0]+scores[1])%2==1)
 		if phase==OVER and timer>1.25: reset()
@@ -888,6 +993,7 @@ func _physics_process(delta):
 	if not pause: tick(delta*playback_rate(),delta)
 
 func _process(dt):
+	if menu and menu.visible: return
 	if replay.active:
 		replay.advance(self,dt)
 		return

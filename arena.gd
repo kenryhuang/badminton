@@ -14,6 +14,9 @@ var traces=[]
 var tail=[]
 var font=SystemFont.new()
 var side_labels:Array[Label3D]=[]
+var hall:Node3D
+var venue_signs=[]
+var venue_index:=0
 var cam_z:=12.02
 var focus_y:=1.18
 
@@ -64,7 +67,7 @@ func hoop(radius:float,w:float,c:Color):
 func _ready():
 	font.font_names=["Bahnschrift","Arial","DejaVu Sans"]
 	font.font_weight=800
-	var hall=preload("res://models/court.glb").instantiate()
+	hall=preload("res://models/court.glb").instantiate()
 	add_child(hall)
 	for i in hall.get_node("Court").mesh.get_surface_count():
 		var mat=hall.get_node("Court").mesh.surface_get_material(i)
@@ -110,7 +113,7 @@ func _ready():
 		for j in range(7):
 			bar(Vector3(i*(4.6+j*1.3),5.8,-13.5),Vector3(.12,3.8,.13),Color("1972be")).rotation.z=-.45*i
 		for j in range(2):
-			title("///  AERO" if j else "FLIGHT  CLUB",Vector3(i*(1.44+j*2.99),.39,-8.945),.36,Color("d5edff") if j else BLUE)
+			venue_signs.append(title("///  AERO" if j else "FLIGHT  CLUB",Vector3(i*(1.44+j*2.99),.39,-8.945),.36,Color("d5edff") if j else BLUE))
 		for j in range(8):
 			bar(Vector3(i*(.34+j*.323),.81+j*.385,-9.57-j*.61),Vector3(.046,.041,.47),Color("298fca"))
 	bar(Vector3(0,.79,-8.96),Vector3(11.8,.044,.04),BLUE)
@@ -264,3 +267,34 @@ func end_side_view(game):
 	for label in side_labels: label.visible=true
 	ring.visible=true
 	update_view(game,0.)
+
+
+const SURFACES:=[
+	["0b8069","066a6c","1a4776","31d8ff","214371","HANGZHOU"],
+	["1954b1","143e90","0c2244","4ae3ff","12648c","TOKYO"],
+	["844194","5b337a","341e49","ffb759","813c63","PARIS"]]
+
+func set_venue(index:int,opposite:=false):
+	venue_index=index
+	var colors:Array=SURFACES[index]
+	for m in [hall.get_node("Court"),hall.get_node("Arena")]:
+		for i in m.mesh.get_surface_count():
+			var source=m.mesh.surface_get_material(i)
+			var k:String=source.resource_name
+			var slot:=["0FA48D","078C88","1A4776"].find(k)
+			if slot<0 and k in ["214371","284E83","1C3D69","255180"]: slot=4
+			if slot<0: continue
+			var mat=source.duplicate()
+			mat.albedo_color=Color(colors[slot])
+			m.set_surface_override_material(i,mat)
+	for child in get_children():
+		if child is MeshInstance3D and child.material_override is StandardMaterial3D:
+			var mat=child.material_override
+			if not mat.has_meta("strip") and mat.albedo_color.is_equal_approx(BLUE): mat.set_meta("strip",true)
+			if mat.has_meta("strip"): mat.albedo_color=Color(colors[3])
+	for j in venue_signs.size():
+		venue_signs[j].text=("///  AERO" if j%2 else colors[5]) + ("  B" if opposite else "  A")
+		venue_signs[j].modulate=Color(colors[3]) if j%2==0 else Color.WHITE
+	# The follow camera stays behind the player. Reverse the floor markings
+	# but keep the open end of the stands behind the camera.
+	hall.get_node("Court").rotation.y=PI if opposite else 0.

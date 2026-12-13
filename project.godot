@@ -1,9 +1,9 @@
 config_version=5
 
 [application]
-config/name="AERO 羽球练习赛 · 右脚跨步版"
-config/version="0.23"
-run/main_scene="res://main.tscn"
+config/name="AERO 羽球巡回赛"
+config/version="0.24"
+run/main_scene="res://tour.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="AeroBadminton"
 config/features=PackedStringArray("4.7", "GL Compatibility")

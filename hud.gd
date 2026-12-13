@@ -72,31 +72,34 @@ func _draw():
 			prev=z
 	if g.aiming(): aim_overlay()
 	# Score bug
-	panel(30,26,242,147)
-	stripe(48,58,LIME)
-	txt(85,58,"单打练习",19)
-	txt(200,57,"01",19,CYAN,true)
-	txt(228,56,"场",15,PALE)
-	draw_line(Vector2(46,70),Vector2(254,70),Color("29435f"),1)
-	for i in 2:
-		var y:=103+i*46
-		panel(47,y-20,6,24,CYAN if i==0 else RED,3)
-		txt(66,y,"玩家" if i==0 else "对手",21)
-		txt(125,y,"YOU" if i==0 else "CPU",15,PALE,true)
-		if g.server==i: draw_circle(Vector2(184,y-8),4.5,LIME)
-		txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)
-	if ready and g.serve_clock<0:
-		# Display the live angles from the solved joints, not the target values.
-		var a=g.players[0]
-		var forearm:Vector3=a.grip_position-a.elbow_position
-		var elbow:=rad_to_deg(forearm.angle_to(a.shoulder_position-a.elbow_position))
-		var wrist:=rad_to_deg((-forearm).angle_to(a.sweet_spot-a.grip_position))
-		panel(30,181,242,108)
-		txt(48,209,"屈肘内收",18,WHITE)
-		txt(190,209,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
-		txt(48,240,"肘角 %d°    握拍角 %d°"%[roundi(elbow),roundi(wrist)],17,CYAN)
-		key(47,250,"F2",g.pose_view!=0,38)
-		txt(97,271,["查看持拍近景","切到侧面","返回全场"][g.pose_view],16,WHITE)
+	if g.tour:
+		event_score()
+	else:
+		panel(30,26,242,147)
+		stripe(48,58,LIME)
+		txt(85,58,"单打练习",19)
+		txt(200,57,"01",19,CYAN,true)
+		txt(228,56,"场",15,PALE)
+		draw_line(Vector2(46,70),Vector2(254,70),Color("29435f"),1)
+		for i in 2:
+			var y:=103+i*46
+			panel(47,y-20,6,24,CYAN if i==0 else RED,3)
+			txt(66,y,"玩家" if i==0 else "对手",21)
+			txt(125,y,"YOU" if i==0 else "CPU",15,PALE,true)
+			if g.server==i: draw_circle(Vector2(184,y-8),4.5,LIME)
+			txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)
+		if ready and g.serve_clock<0:
+			# Display the live angles from the solved joints, not the target values.
+			var a=g.players[0]
+			var forearm:Vector3=a.grip_position-a.elbow_position
+			var elbow:=rad_to_deg(forearm.angle_to(a.shoulder_position-a.elbow_position))
+			var wrist:=rad_to_deg((-forearm).angle_to(a.sweet_spot-a.grip_position))
+			panel(30,181,242,108)
+			txt(48,209,"屈肘内收",18,WHITE)
+			txt(190,209,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
+			txt(48,240,"肘角 %d°    握拍角 %d°"%[roundi(elbow),roundi(wrist)],17,CYAN)
+			key(47,250,"F2",g.pose_view!=0,38)
+			txt(97,271,["查看持拍近景","切到侧面","返回全场"][g.pose_view],16,WHITE)
 	# Top right, current velocity / initial velocity
 	panel(1172,26,238,147)
 	txt(1192,57,"实时球速",18,PALE)
@@ -142,6 +145,8 @@ func _draw():
 		var progress:=clampf(g.ball.elapsed/minf(g.meet,3.0),0.,1.)
 		panel(532,70,376,5,Color("304866"),2)
 		if progress>0: panel(532,70,376*progress,5,LIME,2)
+	elif g.phase==g.OVER and g.tour and g.tour.d.pause_kind!="":
+		event_break()
 	elif g.phase==g.OVER:
 		var can_watch:bool=g.winner==0 and g.replay.frames.size()>1
 		panel(520,250,400,177 if can_watch else 129,INK,16)
@@ -157,7 +162,7 @@ func _draw():
 		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
 		draw_circle(q,3,Color.WHITE)
 	if g.pause: help_screen()
-	if not g.aiming() and (g.audio_hint>0 or (ready and g.serve_clock<0 and not g.pause)):
+	if not g.pause and not g.aiming() and (g.audio_hint>0 or (not g.tour and ready and g.serve_clock<0 and not g.pause)):
 		panel(30,299,242,65)
 		txt(47,325,"击球声提前  %d ms"%g.audio_lead_ms,17,CYAN)
 		txt(47,350,"F3 更早   F4 更晚   F5 自动",15,PALE)
@@ -312,8 +317,8 @@ func help_screen():
 	draw_rect(Rect2(0,0,1440,810),Color(.01,.04,.1,.68))
 	panel(304,68,832,675,INK,22)
 	stripe(358,135,LIME)
-	txt(406,137,"单打练习  /  操作指南",32)
-	txt(922,133,"F1   继续练习",19,LIME)
+	txt(406,137,"单打  /  操作指南",32)
+	txt(840,133,"F1   继续     H   返回主菜单",19,LIME)
 	txt(356,185,"球种确定基本方向，WASD 调角度，蓄力定初速。0.6 秒蓄满，松开锁定力度。",19,PALE)
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
@@ -326,7 +331,7 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 4:
 		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
-		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，Shift + R 清零。F11 切换全屏。"][j],18)
+		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
 	txt(356,714,"选招后遇高球，按空格起跳。未选招时空格智能回击，发球时空格发高球。",17,LIME)
 
 func profile(p:Vector3)->Vector2:
@@ -396,3 +401,59 @@ func draw_replay():
 		var f=r.frames[index]
 		draw_circle(a.lerp(b,(f.time-r.frames[0].time)/r.duration),5,CYAN if f.player else RED)
 	draw_circle(here,6,WHITE)
+
+
+func event_score():
+	var g=game
+	var d=game.tour.d
+	panel(30,26,258,177)
+	stripe(46,57,LIME)
+	txt(82,57,game.tour.stage(),17)
+	txt(218,57,"第%d局"%mini(3,d.sets.size()+(0 if d.pause_kind in ["game","match"] else 1)),16,CYAN)
+	line_score(71)
+	for i in 2:
+		var y:=115+i*62
+		panel(47,y-23,5,24,CYAN if i==0 else RED,3)
+		txt(65,y,g.profiles[i].name,21)
+		txt(125,y-1,"%d 局"%d.games[i],16,PALE)
+		if g.server==i: draw_circle(Vector2(193,y-9),4.5,LIME)
+		txt(240,y+2,str(g.scores[i]),34,WHITE,true,true)
+		panel(65,y+10,196,4,Color("284464"),2)
+		panel(65,y+10,196*g.energy[i],4,LIME if g.energy[i]>.3 else RED,2)
+	if g.phase==g.READY:
+		panel(30,211,258,85)
+		txt(47,242,("我方" if g.server==0 else "对手")+("右区发球" if g.scores[g.server]%2==0 else "左区发球"),18,CYAN)
+		txt(203,242,"场地 "+("A" if d.end==0 else "B"),16,WHITE)
+		txt(47,276,"体力  %d%%     对方  %d%%"%[roundi(g.energy[0]*100),roundi(g.energy[1]*100)],17,PALE)
+		var leader:int=0 if g.scores[0]>g.scores[1] else 1
+		if g.scores.max()>=20:
+			var desc:String="平分 · 领先两分胜" if g.scores[0]==g.scores[1] else (g.profiles[leader].name+" · "+("赛点" if d.games[leader] else "局点"))
+			if g.scores.min()==29: desc="29 平 · 一分决胜"
+			panel(30,305,258,44)
+			txt(48,334,desc,18,LIME)
+
+func line_score(y:int):
+	draw_line(Vector2(46,y),Vector2(266,y),Color("29435f"),1)
+
+func event_break():
+	var g=game
+	var d=g.tour.d
+	var rest:bool=d.pause_kind=="interval"
+	var done:bool=d.pause_kind=="match"
+	var title:String="局间休息"
+	if done: title="赢得比赛" if g.winner==0 else "比赛失利"
+	elif rest: title="局中休息"
+	else: title=g.profiles[g.winner].name+" 拿下第 %d 局"%d.sets.size()
+	panel(439,217,562,326,Color("061329f9"),15)
+	txt(720,271,title,31,LIME if not done or g.winner==0 else RED,false,true)
+	txt(720,330,"%s     %d  –  %d     %s"%[g.profiles[0].name,g.scores[0],g.scores[1],g.profiles[1].name],31,WHITE,false,true)
+	var details:="局数  %d – %d     "%d.games
+	for s in d.sets: details+="   %d-%d"%s
+	txt(720,376,details,20,CYAN,false,true)
+	var hint:="空格   查看赛程"
+	if not done:
+		var change:bool=not rest or d.sets.size()==2
+		hint=("交换场地   ·   " if change else "")+"休息 %d 秒   ·   空格继续"%ceili(g.rest_clock)
+	txt(720,437,hint,21,WHITE,false,true)
+	if g.winner==0 and g.replay.frames.size()>1: txt(720,495,"R   回放得分",18,PALE,false,true)
+	else: txt(720,495,g.result,18,PALE,false,true)
