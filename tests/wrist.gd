@@ -1,0 +1,70 @@
+extends SceneTree
+const F=preload("res://flight.gd")
+const Stroke=preload("res://stroke.gd")
+const STEP=1.0/120
+var game
+var failures:=0
+var samples:=0
+
+func _initialize():
+	call_deferred("run")
+
+func measure(a,label:String,verbose:=false):
+	var rig:Skeleton3D=a.rig
+	var shoulder:=rig.get_bone_global_pose(rig.find_bone("ArmR")).origin
+	var elbow:=rig.get_bone_global_pose(rig.find_bone("WristR")).origin
+	var socket:=rig.get_bone_global_pose(rig.find_bone("Grip"))
+	var grip:=socket.origin
+	var head:=socket*Vector3(0,Stroke.LENGTH,0)
+	var bend:=rad_to_deg((shoulder-elbow).angle_to(grip-elbow))
+	var wrist:=rad_to_deg((elbow-grip).angle_to(head-grip))
+	var cam:Camera3D=game.arena.cam
+	var e:=cam.unproject_position(a.to_global(elbow))
+	var g:=cam.unproject_position(a.to_global(grip))
+	var r:=cam.unproject_position(a.to_global(head))
+	var ok:=bend>=60 and bend<=70 and wrist>=130 and wrist<=150
+	ok=ok and elbow.x>grip.x and grip.x>head.x and head.y>grip.y
+	if label!="set": ok=ok and grip.z<elbow.z
+	# Check the silhouette in the match camera too. The far player faces us.
+	ok=ok and a.side*(e.x-g.x)>0 and a.side*(g.x-r.x)>0
+	if verbose or (not ok and failures<5):
+		print(label," elbow %.2f wrist %.2f screen x %.1f %.1f %.1f"%[bend,wrist,e.x,g.x,r.x])
+	samples+=1
+	if not ok: failures+=1
+
+func run():
+	game=load("res://main.tscn").instantiate()
+	root.add_child(game)
+	game.set_physics_process(false)
+	game.set_process(false)
+	for a in game.players:
+		for serve in [true,false]:
+			a.reset_motion()
+			a.serving=serve
+			for i in 180:
+				if serve: a.prep=.65*minf(1.0,i/100.0)
+				a.pose(STEP)
+				measure(a,"serve" if serve else "ready",i==0)
+		a.serving=false
+		for dest in [Vector3(-2.4,0,1.3),Vector3(2.4,0,6.2),Vector3(0,0,3.5)]:
+			for i in 180:
+				a.move_to(dest*a.side,5,STEP)
+				a.pose(STEP)
+				measure(a,"footwork")
+		for h in [1,-1]:
+			for k in F.DATA.size():
+				if k>=F.SERVE and h<0: continue
+				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,1.09,1.09][k]
+				var p:Vector3=a.to_global(Vector3(h*.47,height,-.51 if height>=1.8 else -.92))
+				a.reset_motion()
+				a.serving=k>=F.SERVE
+				for i in 60:
+					a.prepare(p,h,(60-i)*STEP,k,.75,true)
+					a.pose(STEP)
+					if (60-i)*STEP>=.19: measure(a,"set")
+				a.strike(p,h,k,.75)
+				for i in 90:
+					a.pose(STEP)
+					if i>=63: measure(a,"recovered")
+	print("guard samples ",samples," failures ",failures)
+	quit(int(failures>0))

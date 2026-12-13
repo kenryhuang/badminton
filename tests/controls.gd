@@ -1,0 +1,115 @@
+extends SceneTree
+var game
+var errors:=0
+
+func _initialize():
+	call_deferred("exercise")
+
+func press(code,down:=true):
+	var e:=InputEventKey.new()
+	e.keycode=code
+	e.pressed=down
+	game._input(e)
+
+func wait_for_serve():
+	check(game.serve_clock>0,"wind-up before serve")
+	game._process(.016)
+	check(game.pose_view==0 and game.arena.cam.fov==44,"restore court at serve")
+	for j in 48:
+		game._physics_process(1.0/120)
+		if game.phase==1: break
+
+func check(test:bool,message:String):
+	if not test:
+		errors+=1
+		push_error(message)
+
+func exercise():
+	game=load("res://main.tscn").instantiate()
+	root.add_child(game)
+	game.random.seed=234
+	check(game.phase==0,"Ready")
+	for view in [1,2,0,1]:
+		press(KEY_F2)
+		game._process(.016)
+		check(game.pose_view==view,"pose camera cycle")
+		check(game.arena.cam.fov==(44.0 if view==0 else 36.0),"pose camera fov")
+	press(KEY_F1)
+	check(game.pause,"pause")
+	press(KEY_ESCAPE)
+	press(KEY_M)
+	check(not game.assist,"manual mode")
+	press(KEY_M)
+	press(KEY_TAB)
+	check(not game.guide,"guide")
+	press(KEY_T)
+	check(game.speed==1,"speed toggle")
+	press(KEY_SPACE)
+	wait_for_serve()
+	check(game.phase==1 and game.last=="高发球","serve")
+	for j in 480:
+		game.tick(1.0/120)
+		if game.receiver==0: break
+	check(game.receiver==0 and game.rally==2,"AI return")
+	press(KEY_J)
+	check(game.slot==1 and game.charging,"clear")
+	for j in 36: game._physics_process(1.0/120)
+	check(is_equal_approx(game.power,.5),"0.30s at 1x")
+	press(KEY_J,false)
+	for j in 8: game._physics_process(1.0/120)
+	check(not game.charging and is_equal_approx(game.power,.5),"locked charge")
+	press(KEY_BACKSPACE)
+	check(game.slot==-1 and not game.charging,"withdraw")
+	press(KEY_I)
+	check(game.charging and game.power==0,"restart when switching")
+	for j in 480:
+		game.tick(1.0/120)
+		if game.rally>=3: break
+	check(game.rally==3 and game.last.ends_with("杀球"),"smash")
+	check(game.last_power==1.0 and not game.charging,"full at contact")
+	press(KEY_I,false)
+	press(KEY_R)
+	press(KEY_T)
+	press(KEY_J)
+	for j in 36: game._physics_process(1.0/120)
+	check(is_equal_approx(game.power,.5),"0.30s at 0.82x")
+	press(KEY_ESCAPE)
+	for j in 30: game._physics_process(1.0/120)
+	check(is_equal_approx(game.power,.5),"pause freezes charge")
+	press(KEY_ESCAPE)
+	press(KEY_J,false)
+	wait_for_serve()
+	check(game.phase==1 and game.last=="高发球" and is_equal_approx(game.last_power,.5),"charged serve")
+	press(KEY_R)
+	press(KEY_J)
+	press(KEY_K)
+	press(KEY_J,false)
+	check(game.phase==0 and game.charging and game.slot==2,"ignore release of previous key")
+	for j in 12: game._physics_process(1.0/120)
+	press(KEY_K,false)
+	wait_for_serve()
+	check(game.phase==1 and game.last=="短发球","short serve")
+	for j in 1200:
+		game.tick(1.0/120)
+		if game.phase==2: break
+	check(game.phase==2 and game.scores[0]+game.scores[1]==1,"score")
+	for j in 60: game.tick(1.0/120)
+	press(KEY_SPACE)
+	check(game.phase==0 and game.server==game.winner,"new point")
+	press(KEY_R)
+	check(game.phase==0 and game.scores==[0,0],"reset")
+	press(KEY_V)
+	press(KEY_J)
+	for j in 36: game._physics_process(1.0/120)
+	check(is_equal_approx(game.power,.5),"review wall time")
+	press(KEY_J,false)
+	for j in 20: game._physics_process(1.0/120)
+	check(game.playback_rate()<.4 and game.phase==0,"windup slow motion")
+	for j in 150:
+		game._physics_process(1.0/120)
+		if game.phase==1: break
+	check(game.phase==1 and is_equal_approx(game.playback_rate(),.25),"contact slow motion")
+	press(KEY_V)
+	check(game.playback_rate()==game.speed,"normal playback restored")
+	print("Input tests failed: ",errors)
+	quit(errors)
