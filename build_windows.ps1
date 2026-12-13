@@ -3,6 +3,26 @@ param(
     [string]$Runtime = "godot.exe"
 )
 $ErrorActionPreference = "Stop"
+
+# Publish by renaming in the destination directory. A running game may keep
+# its old image mapped until exit. Never terminate a player's session.
+function Publish-AeroFile([string]$Source, [string]$Target) {
+    $pending = "$Target.next"
+    Copy-Item -LiteralPath $Source -Destination $pending -Force
+    if (!(Test-Path -LiteralPath $Target)) {
+        Move-Item -LiteralPath $pending -Destination $Target
+        return
+    }
+    $previous = "$Target.previous"
+    Move-Item -LiteralPath $Target -Destination $previous -Force
+    try {
+        Move-Item -LiteralPath $pending -Destination $Target
+    } catch {
+        Move-Item -LiteralPath $previous -Destination $Target
+        throw
+    }
+}
+
 Push-Location $PSScriptRoot
 try {
     $build = Join-Path $PSScriptRoot "build"
@@ -33,22 +53,35 @@ try {
     } finally { $stream.Dispose() }
 
     # Exercise the staged executable itself without an adjacent Aero.pck.
-    foreach ($case in @('wrist','smash')) {
+    foreach ($case in @('wrist','smash','audio_timing')) {
         $log = "$build\verify-$case.log"
         if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
         $argsList = "--headless --log-file `"$log`" -s `"$PSScriptRoot\tests\$case.gd`" --quit-after 20"
         $proc = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList $argsList -WindowStyle Hidden -Wait -PassThru
-        $expected = if ($case -eq 'wrist') { 'guard samples \d+ failures 0' } else { 'Smash tests failed: 0' }
+        $expected = if ($case -eq 'wrist') { 'guard samples \d+ failures 0' } elseif ($case -eq 'smash') { 'Smash tests failed: 0' } else { 'Audio timing tests failed: 0' }
         if ($proc.ExitCode -ne 0 -or (Select-String -Quiet -Path $log -Pattern 'SCRIPT ERROR') -or !(Select-String -Quiet -Path $log -Pattern $expected)) { throw "$case failed" }
     }
-    Copy-Item -LiteralPath "README.md" -Destination "$out\README.txt"
-    Copy-Item -LiteralPath "$out\Godot-LICENSE.txt" -Destination "$build\Godot-LICENSE.txt"
-    # Keep the old subdirectory entry in sync. The root EXE is self-contained.
-    Copy-Item -LiteralPath $pack -Destination "$out\Aero.pck" -Force
-    Copy-Item -LiteralPath $exe -Destination "$out\Aero.exe" -Force
-    Move-Item -LiteralPath $exe -Destination "$build\Aero.exe" -Force
-    if ((Get-FileHash "$out\Aero.exe").Hash -ne (Get-FileHash "$build\Aero.exe").Hash) { throw 'EXE mismatch' }
-    Write-Output "Updated $build\Aero.exe and $out\Aero.exe"
+    # Publish the exact tested engine and pack to both everyday launch paths.
+    $entries = @($out, (Join-Path $build "Aero-Stance"))
+    $expectedExe = (Get-FileHash -LiteralPath $exe).Hash
+    $expectedPack = (Get-FileHash -LiteralPath $pack).Hash
+    Copy-Item -LiteralPath "$out\Godot-LICENSE.txt" -Destination "$build\Godot-LICENSE.txt" -Force
+    foreach ($entry in $entries) {
+        New-Item -ItemType Directory -Force -Path $entry | Out-Null
+        Copy-Item -LiteralPath "README.md" -Destination "$entry\README.txt" -Force
+        Copy-Item -LiteralPath "$build\Godot-LICENSE.txt" -Destination "$entry\Godot-LICENSE.txt" -Force
+        Publish-AeroFile $exe "$entry\Aero.exe"
+        Publish-AeroFile $pack "$entry\Aero.pck"
+        if ((Get-FileHash -LiteralPath "$entry\Aero.exe").Hash -ne $expectedExe -or
+            (Get-FileHash -LiteralPath "$entry\Aero.pck").Hash -ne $expectedPack) {
+            throw "Build mismatch in $entry"
+        }
+        Write-Output "Updated $entry\Aero.exe"
+    }
+    Publish-AeroFile $exe "$build\Aero.exe"
+    Remove-Item -LiteralPath $exe
+    if ((Get-FileHash -LiteralPath "$build\Aero.exe").Hash -ne $expectedExe) { throw 'EXE mismatch' }
+    Write-Output "Updated $build\Aero.exe"
 } finally {
     Pop-Location
 }

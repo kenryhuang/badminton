@@ -1,14 +1,16 @@
 # AERO 羽球练习赛
 
-Windows x64 版解压后双击 Aero.exe。开发目录的主入口为 build/Aero.exe，已内嵌游戏数据。build/Aero/Aero.exe 同步更新，其他以 Aero- 开头的旧目录保留历史版本。独立包随附本机 Godot 4.7.1 官方引擎和许可说明，无需另外安装 Godot 或 Blender。中文界面优先使用微软雅黑。
+Windows x64 版解压后双击 Aero.exe。在项目根目录运行 `.\build\Aero-Stance\Aero.exe` 即可启动。每次构建同时更新 build/Aero-Stance/Aero.exe、build/Aero.exe 和 build/Aero/Aero.exe，并校验文件一致。其他历史目录保留旧版。独立包随附本机 Godot 4.7.1 官方引擎和许可说明，无需另外安装 Godot 或 Blender。中文界面优先使用微软雅黑。
 
 发球前，左上角显示版本号及根据当前骨架计算的肘角和握拍角。按 F2 可在背面近景、侧面近景和全场视角之间切换。启动发球会自动恢复全场视角。
 
-## v0.13 击球音效与杀球
+## v0.15 击球音效与杀球
+
+实时游戏会估算混音和输出延迟，在预计能触球时提前送出音效。击球判定、球速和动作时间不变。发球前左上角显示提前量。听到声音偏晚按 F3，每次提前 10 毫秒。偏早按 F4，每次推迟 10 毫秒。F5 恢复自动估算。范围为 0 到 200 毫秒，手动调整会保存在本机。调整到能听到同步的最小值即可。大幅提前后，临近触球才取消或换招时，已播放的声音无法撤回。没有把握的回球等到确认触球才发声。
 
 高球到位时按 I，按住 0.3 秒为半蓄力，0.6 秒蓄满。出现「可起跳」时追加空格可跳杀。默认瞄准时，杀球出拍到过网更快，随后迅速减速。按 S 瞄准网前会主动收力，按 W 打深可保留更高的球速。低球按 I 仍会改用平抽或抽挡。
 
-普通击球沿用初版声音。手动蓄力达到 50%（约 0.3 秒）、杀球或跳杀时，触球瞬间播放短促的拍击声。空格智能回球按实际招式判断。
+发球、玩家回击和 AI 回击都在球拍触球时发声。落地、出界或触网判分时只更新画面，取消得分提示音。普通击球沿用初版声音。手动蓄力达到 50%（约 0.3 秒）、杀球或跳杀时，触球瞬间播放短促的拍击声。空格智能回球按实际招式判断。
 
 ## 起跳击球和落点
 
@@ -72,6 +74,7 @@ godot --headless -s tests/controls.gd
 godot --headless -s tests/aim.gd
 godot --headless -s tests/jump.gd
 godot --headless -s tests/smash.gd
+godot --headless -s tests/audio_timing.gd
 godot --headless -s tests/stance.gd
 godot --headless -s tests/motion.gd
 godot --headless -s tests/wrist.gd
@@ -80,4 +83,4 @@ godot --headless -- --test-rallies
 .\build_windows.ps1
 ```
 
-最后一条命令在 Windows PowerShell 中运行，使用本机 Godot 引擎和导出的 PCK 生成独立 EXE，窗口可能带有 DEBUG 标记。运行 godot -s tests/studio.gd --fixed-fps 30 可查看 6 种动作近景，画面采用预设喂球和实战同一套骨架及动作计算。自动对打采用固定随机种子和预设键位组合，用于覆盖技术和判分分支。演示录像同样采用自动选招，可用 godot -- --record 观看自动对练，普通启动由玩家控制。
+默认关闭自动写入本地日志，诊断时可添加 --log-file build/game.log。最后一条命令在 Windows PowerShell 中运行，使用本机 Godot 引擎和导出的 PCK 生成独立 EXE，窗口可能带有 DEBUG 标记。运行 godot -s tests/studio.gd --fixed-fps 30 可查看 6 种动作近景，画面采用预设喂球和实战同一套骨架及动作计算。自动对打采用固定随机种子和预设键位组合，用于覆盖技术和判分分支。演示录像同样采用自动选招，可用 godot -- --record 观看自动对练，普通启动由玩家控制。

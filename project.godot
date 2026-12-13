@@ -1,13 +1,17 @@
 config_version=5
 
 [application]
-config/name="AERO 羽球练习赛 · 击球音效版"
-config/version="0.13"
+config/name="AERO 羽球练习赛 · 音画同步版"
+config/version="0.15"
 run/main_scene="res://main.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="AeroBadminton"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 run/max_fps=120
+
+[debug]
+file_logging/enable_file_logging.pc=false
+file_logging/enable_file_logging=false
 
 [display]
 window/size/viewport_width=1440
