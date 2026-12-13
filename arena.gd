@@ -6,6 +6,7 @@ const INK=Color("0a1937")
 var cam:Camera3D
 var bird:Node3D
 var ring:MeshInstance3D
+var reach_ring:MeshInstance3D
 var footprint:MeshInstance3D
 var spot:MeshInstance3D
 var path=[]
@@ -163,6 +164,7 @@ void fragment(){
 	add_child(bird)
 	bird.scale=Vector3.ONE*2.18
 	ring=hoop(.46,.017,LIME)
+	reach_ring=hoop(1.,.006,Color(.79,1.,.54,.55))
 	spot=hoop(.245,.018,Color("ffe476"))
 	footprint=hoop(.093,.068,Color(0,0.06,.14,.38))
 	footprint.scale.y=.02
@@ -201,7 +203,13 @@ func update_view(game,dt:float):
 	if v.length()>.1:
 		bird.quaternion=Quaternion(Vector3.UP,-v.normalized())
 	else: bird.rotation=Vector3.ZERO
-	ring.position=Vector3(home.x,.028,home.z)
+	var center:Vector3=game.players[0].reach_center()
+	ring.position=Vector3(center.x,.028,center.z)
+	reach_ring.visible=game.guide and (not game.assist or game.step_chosen) and game.phase==1 and game.receiver==0
+	if reach_ring.visible:
+		var radius:float=game.players[0].reach_radius
+		reach_ring.scale=Vector3(radius,1.,radius)
+		reach_ring.position=ring.position
 	spot.visible=game.phase==1 and game.guide
 	spot.position=Vector3(game.landing.x,.028,game.landing.z)
 	footprint.position=Vector3(p.x,.017,p.z)
@@ -241,6 +249,7 @@ func begin_side_view(frames:Array):
 	cam.set_orthogonal(height,10.1,60.)
 	for label in side_labels: label.visible=false
 	ring.visible=false
+	reach_ring.visible=false
 	spot.visible=false
 	for dot in path: dot.visible=false
 	for dot in traces: dot.visible=false

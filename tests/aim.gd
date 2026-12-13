@@ -103,7 +103,7 @@ func run():
 	key(KEY_UP)
 	for i in 4: g.tick(DT,DT)
 	key(KEY_UP,false)
-	check(g.aim==line and g.players[0].position.z<before.z,"arrow keys must still move while aiming")
+	check(g.aim==line and g.depth_aim>held_depth_aim-.08 and g.players[0].position==before,"arrows should steer without moving after selection")
 	tap(KEY_BACKSPACE)
 	g.assist=true
 	incoming()

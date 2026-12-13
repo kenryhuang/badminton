@@ -51,12 +51,12 @@ func exercise():
 		key(towards)
 		for i in 95: game.tick(DT)
 		key(towards,false)
-		check(is_equal_approx(player.position.x,boundary),"manual lateral overshoot")
+		check(is_zero_approx(player.position.x) and game.aim*h>0,"manual aim moved body")
 		var old_z:float=player.position.z
 		key(KEY_UP)
 		for i in 6: game.tick(DT)
 		key(KEY_UP,false)
-		check(player.position.z<old_z,"blocked forward motion")
+		check(player.position.z==old_z and game.depth_aim>0,"vertical aim moved body")
 		key(KEY_M)
 		for i in 600:
 			if game.receiver==1 or game.phase!=game.PLAY: break
