@@ -1,0 +1,123 @@
+extends SceneTree
+const F=preload("res://flight.gd")
+const DT=1.0/120
+var game
+var player
+var errors:=0
+
+func _initialize():
+	call_deferred("exercise")
+
+func check(ok:bool,label:String):
+	if not ok:
+		push_error(label)
+		errors+=1
+
+func key(code,down:=true):
+	var e:=InputEventKey.new()
+	e.keycode=code
+	e.pressed=down
+	Input.parse_input_event(e)
+	Input.flush_buffered_events()
+
+func incoming(x:float,from_x:float=0):
+	game.reset()
+	game.phase=game.PLAY
+	game.receiver=0
+	player.position=Vector3(0,0,3.5)
+	var origin:=Vector3(from_x,2.45,-4.8)
+	game.ball=F.new(origin,F.solve(origin,F.CLEAR,-1,x,0,1))
+	game.plan()
+
+func exercise():
+	game=load("res://main.tscn").instantiate()
+	root.add_child(game)
+	game.random.seed=12
+	player=game.players[0]
+	for h in [-1,1]:
+		incoming(h*1.87,h*1.87)
+		game.assist=false
+		var towards=KEY_RIGHT if h==1 else KEY_LEFT
+		key(KEY_J)
+		check(game.locked_hand==h,"wrong side at key down")
+		var boundary:float=game.destination.x
+		check(is_equal_approx(boundary,game.intercept.x-h*.47),"incorrect stance offset")
+		key(KEY_J,false)
+		key(KEY_K)
+		key(KEY_K,false)
+		key(KEY_SPACE)
+		key(KEY_SPACE,false)
+		check(game.locked_hand==h,"key switch reset the lock")
+		key(towards)
+		for i in 95: game.tick(DT)
+		key(towards,false)
+		check(is_equal_approx(player.position.x,boundary),"manual lateral overshoot")
+		var old_z:float=player.position.z
+		key(KEY_UP)
+		for i in 6: game.tick(DT)
+		key(KEY_UP,false)
+		check(player.position.z<old_z,"blocked forward motion")
+		key(KEY_M)
+		for i in 600:
+			if game.receiver==1 or game.phase!=game.PLAY: break
+			check((player.position.x-boundary)*h<=.0001,"assisted lateral overshoot")
+			game.tick(DT)
+		check(game.receiver==1 and player.hand==h,"incorrect hand at contact")
+		check(game.last.begins_with("正手" if h==1 else "反手"),"wrong stroke label")
+		check(game.locked_hand==0,"still locked after hit")
+	# Precisely straight on, just to the left, and just to the right.
+	for dx in [0.0,-.001,.001]:
+		incoming(.79,.79)
+		player.position.x=game.landing.x-dx
+		var at_press:float=player.position.x
+		key(KEY_L)
+		var h:=1 if dx>=0 else -1
+		check(game.locked_hand==h,"midline error at %f"%dx)
+		key(KEY_L,false)
+		game.assist=false
+		var towards=KEY_RIGHT if h==1 else KEY_LEFT
+		key(towards)
+		game.tick(DT)
+		check(is_equal_approx(player.position.x,at_press),"snapped when already inside stance offset")
+		key(KEY_BACKSPACE)
+		key(KEY_BACKSPACE,false)
+		game.tick(DT)
+		key(towards,false)
+		check(game.locked_hand==0 and (player.position.x-at_press)*h>0,"cancel did not restore movement")
+	# Crossing the predicted landing before pressing must change the preview.
+	incoming(.1,.1)
+	key(KEY_D)
+	for i in 12: game.tick(DT)
+	key(KEY_D,false)
+	check(game.planned_hand==-1 and game.locked_hand==0,"stale preview after moving")
+	key(KEY_I)
+	key(KEY_I,false)
+	check(game.locked_hand==-1,"used original position instead of key-down position")
+	game.finish(false,"落地")
+	check(game.locked_hand==0,"still locked after point")
+	# Diagonal shuttle still left of the body at interception but lands right.
+	incoming(.03,-2.35)
+	check(game.intercept.x<0 and game.landing.x>0,"invalid diagonal fixture")
+	key(KEY_O)
+	check(game.locked_hand==1,"used intercept instead of predicted landing")
+	key(KEY_O,false)
+	game.assist=true
+	for i in 480:
+		if game.receiver==1 or game.phase!=game.PLAY: break
+		game.tick(DT)
+	check(game.receiver==1 and player.hand==1,"diagonal did not keep forehand")
+	game.server=0
+	game.reset()
+	game.serve(false)
+	key(KEY_J)
+	check(game.locked_hand==0,"locked on outgoing shuttle")
+	for i in 480:
+		if game.receiver==0: break
+		game.tick(DT)
+	check(game.receiver==0 and game.locked_hand==game.stance_for(player),"early preparation failed")
+	key(KEY_J,false)
+	key(KEY_R)
+	key(KEY_R,false)
+	check(game.locked_hand==0,"still locked after reset")
+	print("Stance tests failed: ",errors)
+	quit(errors)
