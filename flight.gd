@@ -1,4 +1,5 @@
 extends RefCounted
+const Court=preload("res://court.gd")
 ## SI units. The same midpoint scheme drives actual play, interception and tests.
 const DT := 1.0/240
 const K := 0.245
@@ -34,7 +35,7 @@ func _init(origin:Vector3, velocity:Vector3):
 	peak=p.y
 
 static func tape(x:float)->float:
-	return 1.524 + .026*pow(minf(absf(x)/3.05,1.0),2)
+	return Court.height(x)
 
 func step()->void:
 	if landed or hit_net: return
@@ -47,7 +48,7 @@ func step()->void:
 	if start.z*p.z<=0 and start.z!=p.z and net_height<0:
 		var cross:=start.lerp(p,start.z/(start.z-p.z))
 		net_height=cross.y
-		if absf(cross.x)<=3.09 and cross.y<tape(cross.x)+.014:
+		if absf(cross.x)<=Court.DOUBLES and cross.y<tape(cross.x)+.014:
 			p=cross
 			hit_net=true
 			return
@@ -100,13 +101,19 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 		NET,CROSS: return clampf(scoop+10.+z*4.+d*8.,-12.,80.)
 	return 0.
 
-static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false)->Vector3:
+static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,behind:=0.)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer))
-	var pitch:=deg_to_rad(elevation(origin,kind,depth,jump))
+	var angle:=elevation(origin,kind,depth,jump)
+	# A late contact behind the shoulder opens the face without adding power.
+	if behind>0. and kind<SERVE:
+		var tilt:=smoothstep(0.,1.25,behind)
+		if kind in [DROP,SMASH,KILL]: angle*=1.-.55*tilt
+		else: angle=minf(84.,angle+tilt*(11. if kind in [CLEAR,LIFT] else 8.))
+	var pitch:=deg_to_rad(angle)
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
-static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false):
-	return new(origin,direction(origin,kind,side,steer,depth,jump)*launch_speed(kind,power))
+static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,behind:=0.):
+	return new(origin,direction(origin,kind,side,steer,depth,jump,behind)*launch_speed(kind,power))
 
 static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 	var front:=absf(contact.z)<2.18

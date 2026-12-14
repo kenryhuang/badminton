@@ -1,4 +1,5 @@
 extends Node3D
+const Court=preload("res://court.gd")
 const BLUE=Color("31d8ff")
 const LIME=Color("ccff48")
 const INK=Color("0a1937")
@@ -11,6 +12,7 @@ var path=[]
 var traces=[]
 var tail=[]
 var font=SystemFont.new()
+var side_labels:Array[Label3D]=[]
 var cam_z:=12.02
 var focus_y:=1.18
 
@@ -44,6 +46,7 @@ func title(t:String,pos:Vector3,size:float,c:Color,rot:=0.0):
 	n.modulate=c
 	n.outline_size=0
 	n.rotation.y=rot
+	if absf(pos.x)>5.8: side_labels.append(n)
 	n.position=pos
 	n.alpha_cut=Label3D.ALPHA_CUT_DISCARD
 	add_child(n)
@@ -123,26 +126,39 @@ func _ready():
 		n.rotation.x=-PI/2
 	# Thin woven net with derivative-based filtering
 	var net=QuadMesh.new()
-	net.size=Vector2(6.12,.756)
-	var weave=mesh_at(net,Vector3(0,1.145,0),INK)
+	net.size=Vector2(2*Court.DOUBLES,Court.NET_DEPTH)
+	net.subdivide_width=31
+	var weave=mesh_at(net,Vector3(0,Court.CENTER-Court.NET_DEPTH*.5,0),INK)
 	var sm=ShaderMaterial.new()
 	sm.shader=Shader.new()
 	sm.shader.code="""shader_type spatial;
 render_mode unshaded,cull_disabled;
+uniform float sag;
+uniform float half_width;
+void vertex(){
+ float t=VERTEX.x/half_width;
+ VERTEX.y+=sag*t*t;
+}
 void fragment(){
- vec2 p=UV*vec2(178.,22.);
+ vec2 p=UV*vec2(340.,42.);
  vec2 f=max(fwidth(p),vec2(0.001));
  vec2 a=1.-smoothstep(vec2(.0),f*.68+.04,abs(fract(p)-.5));
  a*=min(vec2(1.),.19/f);
  ALBEDO=vec3(.003,.014,.048);
  ALPHA=.075+.72*max(a.x,a.y);
 }"""
+	sm.set_shader_parameter("sag",Court.POST-Court.CENTER)
+	sm.set_shader_parameter("half_width",Court.DOUBLES)
 	weave.material_override=sm
-	for i in 16:
-		var x:=(i-7.5)*.3825
-		var t:=bar(Vector3(x,1.501+.026*x*x/9.3,0),Vector3(.385,.052,.028),Color("effbff"))
-		t.rotation.z=.0056*x
-	bar(Vector3(0,.766,0),Vector3(6.12,.017,.016),Color("94c3dd"))
+	const WIDTH:=Court.DOUBLES*2./32
+	for i in 32:
+		var x:=(i-15.5)*WIDTH
+		var h0:=Court.height(x-WIDTH*.5)
+		var h1:=Court.height(x+WIDTH*.5)
+		var y:=(h0+h1)*.5
+		var slope:=atan2(h1-h0,WIDTH)
+		bar(Vector3(x,y-Court.BAND*.5,0),Vector3(WIDTH,Court.BAND,.012),Color("effbff")).rotation.z=slope
+		bar(Vector3(x,y-Court.NET_DEPTH+.004,0),Vector3(WIDTH,.008,.008),Color("94c3dd")).rotation.z=slope
 	bird=preload("res://models/feather.glb").instantiate()
 	add_child(bird)
 	bird.scale=Vector3.ONE*2.18
@@ -199,3 +215,43 @@ func update_view(game,dt:float):
 		path[j].visible=game.guide and game.phase==1 and j<game.prediction.size()
 		if path[j].visible: path[j].position=game.prediction[j]
 
+
+# Look along the width of the court. From +X, the player attacks left to right.
+func begin_side_view(frames:Array):
+	# Fit the recorded arc in camera space, leaving the scoreboard and
+	# timeline clear even on a high lift or an opponent's long return.
+	var offset:=Vector3(15.,3.45,0)
+	var up:=Vector3(-offset.y,offset.x,0).normalized()
+	var left:=-7.1
+	var right:=7.1
+	var low:=-.80
+	var high:=3.6
+	for frame in frames:
+		var y:=up.dot(frame.point)
+		low=minf(low,y)
+		high=maxf(high,y)
+		left=minf(left,frame.point.z)
+		right=maxf(right,frame.point.z)
+	var height:=maxf((right-left+1.4)*9./16.,(high-low)/.68)
+	var center:=maxf(low+height*.29,high-height*.35)
+	var focus:=Vector3(0,center/up.y,(left+right)*.5)
+	cam.position=focus+offset
+	cam.look_at(focus)
+	# Clip the seats and fascia between the sideline and the camera.
+	cam.set_orthogonal(height,10.1,60.)
+	for label in side_labels: label.visible=false
+	ring.visible=false
+	spot.visible=false
+	for dot in path: dot.visible=false
+	for dot in traces: dot.visible=false
+
+func show_replay(p:Vector3,v:Vector3):
+	bird.position=p
+	bird.quaternion=Quaternion(Vector3.UP,-v.normalized()) if v.length()>.1 else Quaternion.IDENTITY
+	footprint.position=Vector3(p.x,.017,p.z)
+
+func end_side_view(game):
+	cam.set_perspective(44.,.05,4000.)
+	for label in side_labels: label.visible=true
+	ring.visible=true
+	update_view(game,0.)

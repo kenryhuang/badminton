@@ -69,8 +69,9 @@ def rod(a,b,r,c,n=8,r2=None):
     pts=[Vector(p)+radius*(v*cos(i*2*pi/n)+w*sin(i*2*pi/n)) for p,radius in [(a,r),(b,r if r2 is None else r2)] for i in range(n)]
     add(pts,[(i,(i+1)%n,(i+1)%n+n,i+n) for i in range(n)]+[tuple(reversed(range(n))),tuple(range(n,2*n))],c)
 def export(name):
-    bpy.ops.wm.save_as_mainfile(filepath=str(root/'art'/(name+'.blend')))
-    bpy.ops.export_scene.gltf(filepath=str(root/'models'/(name+'.glb')),export_format='GLB',export_yup=True,export_cameras=False,export_animations=False)
+    if '--court' not in sys.argv or name=='court':
+        bpy.ops.wm.save_as_mainfile(filepath=str(root/'art'/(name+'.blend')))
+        bpy.ops.export_scene.gltf(filepath=str(root/'models'/(name+'.glb')),export_format='GLB',export_yup=True,export_cameras=False,export_animations=False)
     bpy.ops.object.select_all(action='SELECT')
     bpy.ops.object.delete()
 white='F3FBFF'; dark='11203B'; skin='FFAE78'; hair='201E31'; lime='CCFF36'
@@ -173,15 +174,21 @@ export('feather')
 # Court, posts, retractable stands and structural ribs
 box((0,-.117,0),(34,.2,36),'1A4776')
 box((0,-.063,0),(7.46,.12,14.7),'078C88')
-box((0,-.026,0),(6.1,.05,13.4),'0FA48D')
+# BWF Diagram A. Centre the 40 mm strips inside their legal edges.
+half, singles, doubles, line = 6.70, 2.59, 3.05, .04
+short, long = 1.98, half-.76
+box((0,-.025,0),(2*doubles,.05,2*half),'0FA48D')
 for s in [-1,1]:
-    for x in [2.57,3.03]: box((s*x,.002,0),(.04,.004,13.4),white)
-    for z in [1.98,5.92,6.68]: box((0,.002,s*z),(6.1,.004,.04),white)
-    box((0,.002,s*4.34),(.04,.004,4.72),white)
-    box((3.12*s,.095,0),(.26,.2,.59),dark)
-    box((3.12*s,.2,0),(.19,.078,.48),'FFB715')
-    rod((3.08*s,0,0),(3.08*s,1.56,0),.046,'FFD32E',12)
-    rod((3.08*s,1.46,0),(3.08*s,1.57,0),.048,white,12)
+    for x in (singles-line/2,doubles-line/2):
+        box((s*x,.00025,0),(line,.0005,2*half),white)
+    for z in (short+line/2,long-line/2,half-line/2):
+        box((0,.00025,s*z),(2*doubles,.0005,line),white)
+    box((0,.00025,s*(half+short)/2),(line,.0005,half-short),white)
+    box(((doubles+.13)*s,.095,0),(.26,.19,.59),dark)
+    box(((doubles+.13)*s,.2,0),(.19,.078,.48),'FFB715')
+    pole=(doubles+.025)*s
+    rod((pole,0,0),(pole,1.5125,0),.025,'FFD32E',16)
+    rod((pole,1.5125,0),(pole,1.55,0),.025,white,16)
     for i in range(4): box((s*(3.97+.072*i),-.013,0),(.023,.004,14.7),'38A3BB')
 finish('Court')
 box((0,5,-15),(32,11,.25),'0C1834')
