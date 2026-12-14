@@ -40,8 +40,12 @@ func run():
 	a.position=Vector3(-1.58,0,3.5)
 	b.position=Vector3(1.44,0,3.5)
 	root.add_child(hud)
+	if OS.get_cmdline_user_args().has("--turn"):
+		await turn_preview()
+		quit()
+		return
 	hud.draw.connect(overlay)
-	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://build/frames34"))
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path("res://build/frames39"))
 	var quick:=OS.get_cmdline_user_args().has("--quick")
 	var n:=0
 	jump_demo=OS.get_cmdline_user_args().has("--jump")
@@ -76,11 +80,11 @@ func run():
 			await RenderingServer.frame_post_draw
 			var im=root.get_texture().get_image()
 			if quick:
-				im.save_png("res://build/pose34_%d_%d.png"%[index,j])
+				im.save_png("res://build/pose39_%d_%d.png"%[index,j])
 			else:
-				im.save_jpg("res://build/frames34/%04d.jpg"%n,.96)
+				im.save_jpg("res://build/frames39/%04d.jpg"%n,.96)
 				n+=1
-				if (k==0 or jump_demo) and not realtime and j==22: im.save_png("res://build/Aero-v0.34-Jump.png")
+				if (k==0 or jump_demo) and not realtime and j==22: im.save_png("res://build/Aero-v0.39-Jump.png")
 
 	quit()
 func overlay():
@@ -142,3 +146,53 @@ func overlay():
 	hud.draw_line(Vector2(854,772),Vector2(x,772),cyan,4)
 	hud.draw_line(Vector2(1085,762),Vector2(1085,782),lime,3)
 	hud.draw_circle(Vector2(x,772),6,hud.WHITE)
+
+# Render at 1440x810 with --turn. All three clips share the same
+# impact clock, shown at 1/4 speed when encoded at 60 fps.
+func turn_preview():
+	var players=[a,b,A.new(1)]
+	arena.add_child(players[2])
+	var folder:="res://build/turn39"
+	DirAccess.make_dir_recursive_absolute(ProjectSettings.globalize_path(folder))
+	hud.draw.connect(turn_overlay)
+	var n:=0
+	for view in 2:
+		index=view
+		for i in 3:
+			var player=players[i]
+			player.reset_motion()
+			player.position=Vector3((i-1)*2.40-(.17 if view else 0.),0,3.5)
+			player.rotation.y=-PI/2 if view else 0.
+		for f in range(-332,241):
+			j=f*.25
+			for i in 3:
+				var player=players[i]
+				var shot:=F.CLEAR if i==0 else F.SMASH
+				var local:=Vector3(.47,2.89 if i==2 else 2.39,-.51)
+				if i==2: player.jump_pose(.52,j/120.)
+				var p:Vector3=player.to_global(local)-Vector3.UP*player.position.y
+				var v:Vector3=player.global_basis*F.direction(local+Vector3(0,0,3.5),shot,1,0.,0.,i==2)
+				if j<0: player.prepare(p,1,-j/120.,shot,.82,true,v)
+				if j==0: player.strike(p,1,shot,.82,v)
+				player.pose(1./480)
+			if f%2: continue
+			hud.queue_redraw()
+			await RenderingServer.frame_post_draw
+			root.get_texture().get_image().save_jpg(folder+"/%04d.jpg"%n,.96)
+			n+=1
+
+func turn_overlay():
+	var ink:=Color("061429")
+	hud.draw_rect(Rect2(0,0,1440,76),ink)
+	hud.draw_rect(Rect2(0,740,1440,70),ink)
+	for i in 3:
+		var x:=i*480
+		if i>0: hud.draw_line(Vector2(x,18),Vector2(x,740),Color("65b3d877"),2)
+		hud.txt(x+140,49,"0%d"%(i+1),24,hud.LIME,true)
+		hud.txt(x+204,50,["正手高远","原地杀球","跳起杀球"][i],30)
+	hud.txt(34,784,"AERO",28,hud.WHITE,true)
+	hud.txt(166,783,"背面   /   球网在前方" if index==0 else "右侧面   /   球网在右侧",22,hud.CYAN)
+	var phase:="向右半侧身" if j< -26 else ("转髋带肩" if j< -8 else ("挥拍" if j<0 else ("触球" if j==0 else ("随挥" if j<=22 else "回位"))))
+	hud.txt(720,783,phase,24,hud.LIME,false,true)
+	hud.txt(1144,783,"%+04d ms"%roundi(j*1000./120),22,hud.CYAN,true)
+	hud.txt(1314,783,"0.25×",23,hud.WHITE,true)

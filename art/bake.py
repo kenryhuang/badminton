@@ -76,7 +76,7 @@ for idx,clip in enumerate(data['actions']):
     anim.action=None
 print('Actions checked',len(clips),'worst error',worst)
 anim.action=clips[-1]
-for label,frame in [('低位持拍',93),('微屈膝',141),('双脚起跳',177),('抬肘架拍',213),
+for label,frame in [('向右半侧身',93),('微屈膝',141),('双脚起跳',177),('抬肘架拍',213),
                     ('反弓收腿',249),('左臂下收',265),('倒拍',281),('顶肘',293),
                     ('前臂伸展',309),('正面击球',333),('高肘下压',369),('高肘收拍',421),('回到准备位',523),
                     ('左脚落地',493),('右脚承重',533),('回位',577)]:
@@ -98,4 +98,4 @@ for area in bpy.context.screen.areas:
         view.view_perspective='ORTHO'
     elif area.type=='DOPESHEET_EDITOR':
         area.spaces.active.mode='ACTION'
-bpy.ops.wm.save_as_mainfile(filepath=str(root/'build/Aero-v0.34-Strokes.blend'),compress=True)
+bpy.ops.wm.save_as_mainfile(filepath=str(root/'build/Aero-v0.39-Strokes.blend'),compress=True)

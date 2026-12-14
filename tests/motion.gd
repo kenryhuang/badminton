@@ -20,6 +20,34 @@ func check_guard(player,label:String):
 	check(grip.origin.x>0.0 and head.x<grip.origin.x-.12 and head.x>0.0,label+" inward")
 	check(head.y>grip.origin.y and head.z<grip.origin.z,label+" up and forward")
 
+func check_overhead_turn(player,j:int):
+	var rig:Skeleton3D=player.rig
+	var line:=rig.get_bone_global_pose(player.bones["ArmR"]).origin-rig.get_bone_global_pose(player.bones["ArmL"]).origin
+	var angle:=rad_to_deg(atan2(line.z,line.x))
+	if j>=-38 and j<=-28:
+		var feet:=rig.get_bone_global_pose(player.bones["ShoeR"]).origin-rig.get_bone_global_pose(player.bones["ShoeL"]).origin
+		check(feet.z>.28 and line.z>.18,"right foot and shoulder should trail together")
+		check(angle>39. and angle<49.,"overhead preparation should be half turned")
+	if j in [-48,-42,-40,-38]:
+		for side in ["L","R"]:
+			# Read the actual ankle-to-toe projection in player space.
+			var ankle:=rig.get_bone_global_pose(player.bones["Shoe"+side]).origin
+			var toe:=rig.get_bone_global_pose(player.bones["Toe"+side]).origin
+			var heading:=rad_to_deg(atan2(toe.x-ankle.x,ankle.z-toe.z))
+			var target:=90. if side=="R" else 45.
+			check(absf(heading-target)<.5,"overhead foot direction "+side)
+	# Measure the actual racket in player space, including the jump lift.
+	if j in [-26,-25,-24,-23]:
+		var grip:=rig.get_bone_global_pose(player.bones["Grip"]).basis
+		var pitch:=rad_to_deg(atan2(-grip.y.z,grip.y.y))
+		check(absf(pitch-15.)<.5,"overhead racket pitch")
+		check(absf(grip.z.x)<.01 and grip.z.z>.96,"strings should face the net")
+	if j==-19:
+		var hip:int=player.bones["Hip"]
+		var axis:Vector3=(rig.get_bone_global_pose(hip).basis*player.rest[hip].transposed()).x
+		check(angle>15. and rad_to_deg(atan2(axis.z,axis.x))<angle-12.,"hips should unwind first")
+	if j==0: check(line.z<0.,"racket shoulder should lead at contact")
+
 func check_jump(player):
 	player.reset_motion()
 	player.serving=false
@@ -36,6 +64,7 @@ func check_jump(player):
 		if j<0: player.prepare(point,1,-j*STEP,F.SMASH,.82,true,direction)
 		if j==0: player.strike(point,1,F.SMASH,.82,direction)
 		player.pose(STEP)
+		check_overhead_turn(player,j)
 		var right:Transform3D=pose.call("ShoeR")
 		var left:Transform3D=pose.call("ShoeL")
 		var grip:Transform3D=pose.call("Grip")
@@ -157,6 +186,7 @@ func run_test():
 					if j<0: player.prepare(world,h,-STEP*j,shot,.78,true,outgoing)
 					if j==0: player.strike(world,h,shot,.78,outgoing)
 					player.pose(STEP)
+					if h==1 and shot in [F.CLEAR,F.SMASH]: check_overhead_turn(player,j)
 					var socket:=rig.get_bone_global_pose(rig.find_bone("Grip"))
 					var tip:=socket*Vector3(0,.535,0)
 					check(tip.is_finite(),"invalid pose")

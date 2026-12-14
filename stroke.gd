@@ -49,6 +49,20 @@ static func guard(frame:Basis,service:bool,roll:float)->Chain:
 	var shaft:=frame*(-fore).rotated((-fore).cross(up).normalized(),deg_to_rad(GRIP_DEG))
 	return Chain.new(frame*upper,frame*fore,shaft,roll,Vector3.BACK.rotated(shaft,roll))
 
+# Set the side-view pitch independently of the arm and the body turn.
+# The string bed faces the net (-Z); the grip's +Z is its back.
+static func pitch_guard(ready:Chain,key:Chain,amount:float):
+	if amount<=0.: return
+	var pitch:=Basis(Vector3.RIGHT,deg_to_rad(-15.))
+	var shaft:=pitch*Vector3.UP.rotated(Vector3.BACK,deg_to_rad(40.))
+	var target:=Basis(shaft.cross(pitch.z),shaft,pitch.z)
+	var start:=Basis(ready.shaft.cross(ready.normal),ready.shaft,ready.normal)
+	# Fade the offset, letting the underlying swing progress at full speed.
+	var offset:=Basis.IDENTITY.slerp(start.transposed()*target,amount)
+	var racket:=Basis(key.shaft.cross(key.normal),key.shaft,key.normal)*offset
+	key.shaft=racket.y
+	key.normal=racket.z
+
 static func family(p:Vector3,kind:int)->int:
 	if kind>=F.SERVE: return SERVICE
 	if kind in [F.CROSS,F.NET,F.BLOCK]: return TOUCH
