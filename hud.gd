@@ -35,6 +35,10 @@ func key(x:float,y:float,s:String,active:=false,w:=31.0):
 	panel(x,y,w,28,LIME if active else Color("264365"),5)
 	txt(x+w*.5,y+20,s,17,INK if active else WHITE,true,true)
 
+func small_key(x:float,y:float,s:String,active:=false,w:=24.):
+	panel(x,y,w,21,LIME if active else Color("264365"),4)
+	txt(x+w*.5,y+16,s,14,INK if active else WHITE,true,true)
+
 func stripe(x:float,y:float,c:Color):
 	for j in 3:
 		var p=Vector2(x+j*7,y)
@@ -66,9 +70,6 @@ func _draw():
 			var z:=lens.unproject_position(g.arena.tail[i])
 			draw_line(prev,z,Color(.86,1,.38,.82-i*.067),maxf(1,5-i*.36),true)
 			prev=z
-		draw_arc(q,11,0,TAU,32,Color(.02,.09,.15,.68),3,true)
-		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
-		draw_circle(q,3,Color.WHITE)
 	if g.aiming(): aim_overlay()
 	# Score bug
 	panel(30,26,242,147)
@@ -120,74 +121,28 @@ func _draw():
 			txt(1330,row_y+27,"%d%%"%roundi(g.last_power*100),22,LIME,true)
 	if live and g.review_swing and g.players[0].stroke_time>=-.51 and g.players[0].stroke_time<.49:
 		stroke_readout(g.players[0])
-	var front:bool=incoming and absf(g.intercept.z)<2.18
-	var names=FRONT if front else MID
-	if incoming:
-		names=names.duplicate()
-		for i in names.size(): names[i]=F.NAMES[F.choose(i+1,g.intercept,g.expected_velocity)]
-	var label:="前场" if front else "中后场"
-	if ready or not live:
-		label="击球"
-		names=["高远 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","勾球"]
-	if not incoming and live:
-		label="击球"
-		names=["高远 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","勾球"]
-	panel(30,625,349,156)
-	txt(49,656,label,19,CYAN)
-	var hand_label:="正手" if g.planned_hand==1 else "反手"
-	if g.round_head: hand_label="头顶正手"
-	var locked:bool=incoming and g.locked_hand!=0
-	if locked: hand_label+="已锁定"
-	txt(129,655,hand_label if incoming else "按住蓄力",16,LIME if locked else PALE)
-	txt(249,655,"空格  起跳" if incoming and g.aiming() else "空格  智能",17,LIME if g.slot<=0 or g.jump_order else PALE)
-	for j in names.size():
-		var x:=49+161*(j%2)
-		var y:=670+35*floori(j/2.0)
-		var active:bool=(incoming or g.charging) and g.slot==j+1
-		key(x,y,["J","K","L","I","O"][j],active)
-		txt(x+40,y+21,names[j],17,LIME if active else WHITE)
-	if not incoming or front:
-		txt(214,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if ready else "WASD 跑位",16,PALE)
-	else:
-		txt(49,761,"A / D 左右    W / S 深浅" if g.aiming() else "选招后用 WASD 调角度",16,PALE)
-	panel(1151,625,259,42)
-	key(1166,632,"V",g.review_swing)
-	txt(1207,654,"挥拍慢放",17,LIME if g.review_swing else WHITE)
-	txt(1327,654,"0.25×" if g.review_swing else "关闭",17,PALE)
-	panel(1151,674,259,107)
-	key(1166,688,"M")
-	txt(1207,709,"辅助跑位" if g.assist else "手动跑位",17,LIME if g.assist else WHITE)
-	key(1295,688,"F1",false,40)
-	txt(1345,709,"帮助",17)
-	key(1166,733,"TAB",false,50)
-	txt(1227,754,"轨迹",17,CYAN if g.guide else PALE)
-	key(1295,733,"T",false,40)
-	txt(1345,754,"常速" if g.speed==1 else "慢速",17)
-	if ready and g.serve_clock>=0:
-		pass
-	elif ready and g.charging:
-		charge_meter("高发球" if g.slot==1 else "短发球","松开发球")
-	elif ready:
-		panel(561,684,318,62,LIME,12)
-		panel(579,697,82,36,INK,6)
-		txt(620,722,"SPACE",18,WHITE,true,true)
-		txt(759,724,"发高远球" if g.server==0 else "对手发球",24,INK,false,true)
-		panel(525,754,390,32,NAVY,8)
-		txt(720,776,"按住 J 发高球 / K 发短球  ·  松开发球" if g.server==0 else "长按空格自动回击",16,WHITE,false,true)
+	corner_controls(incoming)
+	if ready and g.serve_clock<0:
+		if g.charging:
+			charge_meter("高发球" if g.slot==1 else "短发球","松开发球")
+		else:
+			panel(514,26,412,60)
+			key(530,42,"SPACE",true,70)
+			txt(614,63,"发高远球" if g.server==0 else "对手发球",20)
+			txt(710,62,"J 高球 / K 短球 · 松开发球" if g.server==0 else "长按空格自动回击",16,PALE)
 	elif live and g.slot>0:
 		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O"][g.slot]+"  预备"
-		var hint:String="距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球"
-		charge_meter(shot,hint)
+		charge_meter(shot,"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
 	elif incoming:
-		panel(535,723,370,55)
-		txt(558,758,"预选" if g.slot>0 else ("智能" if g.slot==0 else "建议"),18,CYAN)
-		txt(620,760,F.NAMES[g.selected],24,LIME)
-		var dir:="瞄准" if g.aiming() else "选招"
-		txt(732,758,dir,18)
-		txt(804,757,"%.2f s"%g.seconds_to_contact(),19,PALE,true)
-		panel(535,711,370,5,INK,2)
-		panel(535,711,370*clampf(g.ball.elapsed/minf(g.meet,3.0),0,1),5,LIME,2)
-	elif not live:
+		panel(514,26,412,60)
+		txt(532,58,"智能" if g.slot==0 else "建议",17,CYAN)
+		txt(586,59,F.NAMES[g.selected],21,LIME)
+		txt(682,57,"瞄准" if g.aiming() else "选招",16,WHITE)
+		txt(779,57,"距触球 %.2f s"%g.seconds_to_contact(),16,PALE)
+		var progress:=clampf(g.ball.elapsed/minf(g.meet,3.0),0.,1.)
+		panel(532,70,376,5,Color("304866"),2)
+		if progress>0: panel(532,70,376*progress,5,LIME,2)
+	elif g.phase==g.OVER:
 		var can_watch:bool=g.winner==0 and g.replay.frames.size()>1
 		panel(520,250,400,177 if can_watch else 129,INK,16)
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
@@ -195,16 +150,67 @@ func _draw():
 			key(605,327,"R",true,38)
 			txt(660,349,"侧面慢动作回放",21,WHITE)
 		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
+	# High clears can cross the top strip. Keep the live marker in front.
+	if live:
+		var q:Vector2=g.arena.cam.unproject_position(g.ball.p)
+		draw_arc(q,11,0,TAU,32,Color(.02,.09,.15,.68),3,true)
+		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
+		draw_circle(q,3,Color.WHITE)
 	if g.pause: help_screen()
 	if not g.aiming() and (g.audio_hint>0 or (ready and g.serve_clock<0 and not g.pause)):
 		panel(30,299,242,65)
 		txt(47,325,"击球声提前  %d ms"%g.audio_lead_ms,17,CYAN)
 		txt(47,350,"F3 更早   F4 更晚   F5 自动",15,PALE)
 
+# Keep both control panels inside the same side margins as the score
+# and speed displays. Leave the baseline clear even before serving.
+func corner_controls(incoming:bool):
+	var g=game
+	var front:bool=incoming and absf(g.intercept.z)<2.18
+	var names=["高远 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","勾球"]
+	var label:="击球"
+	var hand_label:="按住蓄力"
+	var locked:bool=incoming and g.locked_hand!=0
+	if incoming:
+		label="前场" if front else "中后场"
+		hand_label="头顶正手" if g.round_head else ("正手" if g.planned_hand==1 else "反手")
+		if locked: hand_label+="锁定" if g.round_head else "已锁定"
+		names=(FRONT if front else MID).duplicate()
+		for i in names.size(): names[i]=F.NAMES[F.choose(i+1,g.intercept,g.expected_velocity)]
+	panel(30,661,242,120)
+	txt(42,683,label,15,CYAN)
+	txt(96,683,hand_label,14,LIME if locked else PALE)
+	txt(200,683,"空格 起跳" if incoming and g.aiming() else "空格 智能",14,LIME if g.slot<=0 or g.jump_order else PALE)
+	for j in names.size():
+		var x:=42+113*(j%2)
+		var y:=693+26*floori(j/2.0)
+		var active:bool=(incoming or g.charging) and g.slot==j+1
+		small_key(x,y,["J","K","L","I","O"][j],active)
+		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
+	if not incoming or front:
+		txt(155,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位",14,PALE)
+	else:
+		txt(42,761,"A / D 左右    W / S 深浅" if g.aiming() else "选招后用 WASD 调角度",14,PALE)
+	panel(1172,661,238,120)
+	small_key(1186,672,"V",g.review_swing)
+	txt(1219,688,"挥拍慢放",15,LIME if g.review_swing else WHITE)
+	txt(1343,688,"0.25×" if g.review_swing else "关闭",14,PALE)
+	draw_line(Vector2(1186,701),Vector2(1396,701),Color("29435f"),1)
+	small_key(1186,711,"M")
+	txt(1219,727,"辅助跑位" if g.assist else "手动跑位",15,LIME if g.assist else WHITE)
+	small_key(1313,711,"F1",false,32)
+	txt(1354,727,"帮助",15)
+	small_key(1186,744,"TAB",false,40)
+	txt(1235,760,"轨迹",15,CYAN if g.guide else PALE)
+	small_key(1313,744,"T",false,32)
+	txt(1354,760,"常速" if g.speed==1 else "慢速",15)
+
 func stroke_readout(a):
 	var t:float=a.stroke_time
 	var stage:="架拍"
-	if a.pivot>.01 and t<-.19: stage="转身跨步" if a.pivot<.98 else "背网架拍"
+	if a.step_blend>0. and t<-.19:
+		stage="右脚跨步" if a.step_time<a.step_duration else "落脚架拍"
+	if a.step_blend==0. and a.pivot>.01 and t<-.19: stage="转身跨步" if a.pivot<.98 else "背网架拍"
 	if t>-.19: stage="倒拍" if a.current_style==a.Stroke.OVERHEAD else "引拍"
 	if t>=-.105: stage="提肘"
 	if t>=-.052: stage="挥拍"
@@ -255,12 +261,17 @@ func aim_overlay():
 		if g.receiver!=0: title="已预选起跳" if g.jump_queued else "预选起跳"
 		elif g.jump_order: title="腾空击球" if g.players[0].position.y>0 else "已安排起跳"
 		elif available: title="可起跳"
+		elif g.step_used: title="本拍已跨步"
 		elif g.jump_hint!="": title=g.jump_hint
 		var active:bool=g.jump_order or g.jump_queued
-		panel(30,y+159,242,84)
+		panel(30,y+159,242,118)
 		key(47,y+170,"SPACE",available or active,74)
 		txt(132,y+191,title,16,LIME if available or active else PALE)
 		txt(48,y+226,"击球高度  %.2f m"%g.intercept.y if g.receiver==0 else "根据来球高度判断",16,PALE)
+		small_key(47,y+239,"F",g.step_used or g.step_queued)
+		var step_text:String=g.step_hint
+		if step_text=="": step_text="已预选跨步" if g.step_queued else "向来球跨一步"
+		txt(83,y+255,step_text,15,LIME if g.step_chosen or g.step_queued else WHITE)
 	if not valid or g.pose_view!=0: return
 	var cam:Camera3D=g.arena.cam
 	var target:=cam.unproject_position(g.aim_path[-1])
@@ -288,14 +299,14 @@ func charge_meter(shot:String,hint:String):
 	var ratio:float=game.power
 	var color:=LIME if ratio>=.5 else CYAN
 	var state:="力度锁定" if not game.charging else ("已蓄满" if ratio>=1.0 else "蓄力中")
-	panel(493,693,454,92)
-	txt(513,723,shot,22,WHITE)
-	txt(608,722,state,18,color)
-	txt(822,722,hint,16,PALE,false,true)
-	panel(514,744,330,13,Color("2a4866"),5)
-	if ratio>.001: panel(514,744,330*ratio,13,color,5)
-	draw_line(Vector2(679,739),Vector2(679,762),WHITE,2)
-	txt(895,760,"%d%%"%roundi(ratio*100),26,color,true,true)
+	panel(514,26,412,66)
+	txt(532,59,shot,20)
+	txt(618,58,state,16,color)
+	txt(758,58,hint,16,PALE,false,true)
+	txt(874,60,"%d%%"%roundi(ratio*100),23,color,true,true)
+	panel(532,72,376,8,Color("2a4866"),4)
+	if ratio>.001: panel(532,72,376*ratio,8,color,4)
+	draw_line(Vector2(720,69),Vector2(720,83),WHITE,2)
 
 func help_screen():
 	draw_rect(Rect2(0,0,1440,810),Color(.01,.04,.1,.68))
@@ -315,7 +326,7 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 4:
 		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
-		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后也可调角度。手动模式下仍跑位。退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，Shift + R 清零。F11 切换全屏。"][j],18)
+		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，Shift + R 清零。F11 切换全屏。"][j],18)
 	txt(356,714,"选招后遇高球，按空格起跳。未选招时空格智能回击，发球时空格发高球。",17,LIME)
 
 func profile(p:Vector3)->Vector2:

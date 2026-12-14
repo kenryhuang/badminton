@@ -1,6 +1,30 @@
 extends Node3D
 const Stroke=preload("res://stroke.gd")
 const F=preload("res://flight.gd")
+# Horizontal racket coverage in metres. The feet translate the centre,
+# never the radius. All offsets are local, with -Z pointing at the net.
+const DEFAULT_REACH:=1.50
+const TRANSFER_SPEED:=3.6
+const MAX_TRANSFER:=.38
+var reach_radius:=DEFAULT_REACH
+const STEP_LIMIT:=1.80
+const SWING_LEAD:=.19
+const STEP_START:=.105
+const STEP_SPEED:=6.2
+var height_m:=1.80
+var step_ratio:=1.0
+# One right-foot plant, in the same space as move_to(). The new base
+# survives the stroke. Only the leg pose blends back after contact.
+var step_from:=Vector3.ZERO
+var step_to:=Vector3.ZERO
+var step_weight_start:=Vector3.ZERO
+var step_time:=0.
+var step_duration:=0.
+var step_blend:=0.
+var step_dir:=Vector3.ZERO
+var step_feet:=[Vector3.ZERO,Vector3.ZERO]
+var weight_offset:=Vector3.ZERO
+var stride:=Vector3.ZERO
 var side:int
 var model:Node3D
 var rig:Skeleton3D
@@ -60,7 +84,52 @@ func _init(team:int):
 	racket=preload("res://models/racket.glb").instantiate()
 	grip_socket.add_child(racket)
 
+func step_limit()->float:
+	return clampf(height_m*step_ratio,0.,STEP_LIMIT)
+
+func step_seconds(length_m:float)->float:
+	return STEP_START+length_m/STEP_SPEED
+
+func step_budget(seconds:float)->float:
+	return maxf(0.,seconds-SWING_LEAD-STEP_START)*STEP_SPEED
+
+func start_step(goal:Vector3):
+	step_from=position
+	step_weight_start=weight_offset
+	step_to=goal
+	step_to.y=position.y
+	var travel:=goal-reach_center()
+	step_dir=global_basis.inverse()*travel.normalized()
+	step_duration=step_seconds(travel.length())
+	step_time=0.
+	step_blend=0.
+
+func advance_step(dt:float):
+	if step_time==0.:
+		for i in 2:
+			var bone:String="ShoeR" if i==1 else "ShoeL"
+			step_feet[i]=rig.get_bone_global_pose(bones[bone]).origin
+	step_time=minf(step_duration,step_time+dt)
+	var progress:=step_time/step_duration
+	var transfer:=smoothstep(0.,1.,progress)
+	run=0.
+	stride=Vector3.ZERO
+	position=step_from.lerp(step_to,transfer)
+	weight_offset=step_weight_start*(1.-transfer)
+	step_blend=smoothstep(0.,.25,progress)
+
+func release_step(dt:float):
+	if step_duration<=0.: return
+	if strike_age<.055: return
+	step_blend=move_toward(step_blend,0.,dt*4.7)
+	if step_blend<=0.: step_duration=0.
+
 func reset_motion():
+	step_duration=0.
+	step_blend=0.
+	step_time=0.
+	weight_offset=Vector3.ZERO
+	stride=Vector3.ZERO
 	knee_bend=0
 	pivot=0.
 	around_head=false
@@ -85,8 +154,49 @@ func move_to(mark:Vector3,speed:float,dt:float):
 	mark.y=position.y
 	var next:=position.move_toward(mark,speed*dt)
 	run=lerpf(run,clampf(position.distance_to(next)/maxf(dt*4,.0001),0,1),minf(dt*18,1))
-	gait+=position.distance_to(next)*4.8
+	var step:=next-position
+	gait+=step.length()*4.8
+	var velocity:=global_basis.inverse()*step/maxf(dt,.0001)
+	stride=velocity.limit_length(4.7)*(.022+.008*absf(cos(gait)))
 	position=next
+
+func reach_center()->Vector3:
+	var c:=to_global(weight_offset)
+	return Vector3(c.x,0,c.z)
+
+func inside_radius(local_delta:Vector3)->bool:
+	return Vector2(local_delta.x,local_delta.z).length()<=reach_radius+.0001
+
+func covers(p:Vector3)->bool:
+	return inside_radius(to_local(p)-weight_offset)
+
+# Plan only a planted step. The arm IK correction must never feed back
+# into the next frame's coverage or a distant target could pull us along.
+func plant_offset(p:Vector3,landing:Vector3)->Vector3:
+	var v:=to_local(p)
+	v.y=0.
+	# Check eligibility from the supporting stance, before this lunge.
+	# A drive can be intercepted in front while its landing is behind us.
+	# Testing the moving centre again would cancel the step midway.
+	if not inside_radius(to_local(landing)-stride) and not inside_radius(v-stride):
+		return stride
+	var amount:=smoothstep(.84,1.53,v.length())
+	return stride.lerp(v.normalized()*MAX_TRANSFER,amount)
+
+func contact_offset(p:Vector3,landing:Vector3,eta:float)->Vector3:
+	var transfer:=weight_offset.move_toward(plant_offset(p,landing),maxf(0.,eta)*TRANSFER_SPEED)
+	return to_local(p)-transfer
+
+func can_intercept(p:Vector3,landing:Vector3,eta:float)->bool:
+	return inside_radius(contact_offset(p,landing,eta))
+
+func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
+	var goal:=stride
+	if committed and eta<.29:
+		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
+	elif strike_age<.065:
+		return
+	weight_offset=weight_offset.move_toward(goal,dt*(TRANSFER_SPEED if committed else 2.1))
 
 func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool,outgoing:=Vector3.ZERO):
 	planned_direction=global_basis.inverse()*outgoing.normalized()
@@ -142,7 +252,8 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	foot.y+=(jump+position.y)*(.36 if s>0 else .08)
 	foot.x+=.105*twist*s
 	# Plant the leading foot under a long reach, leaving the other as support.
-	var leading:=s*signf(lunge.x if absf(lunge.x)>.16 else 1.)>0
+	var lead_side:=signf(lunge.x) if absf(lunge.x)>.16 else signf(lunge.z*(.13-lead*.32))
+	var leading:=s*lead_side>0
 	foot+=lunge*(1.28 if leading else .42)
 	# Turn on the left forefoot. Sweep the right foot around the outside,
 	# plant it toward the rear corner, then reverse the step on recovery.
@@ -158,6 +269,33 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		var turning:=pivot*(2.62 if s>0 else 2.18)
 		shoe_yaw=lerpf(-s*.21,2.62 if s>0 else 2.18,pivot)
 		bend=Basis(Vector3.UP,turning)*Vector3(.26*s,0,-1)
+	if step_blend>0.:
+		var progress:=step_time/step_duration
+		var travel:=global_basis.inverse()*(step_to-step_from)
+		var moved:=global_basis.inverse()*(position-step_from)
+		var original:Vector3=step_feet[1 if s>0 else 0]
+		var landing:=travel+Vector3.UP*.11
+		var target:=landing
+		if s>0:
+			# Racket foot passes the support foot and lands before the pelvis.
+			var swing:=smoothstep(0.,.84,progress)
+			target=original.lerp(landing,swing)-moved
+			target.y+=sin(PI*swing)*.18
+			target.z-=maxf(0.,-step_dir.x)*.34*sin(PI*swing)
+		else:
+			# Push off on the left. For a long stride let the trailing leg
+			# follow, keeping its ankle inside the fixed two-bone span.
+			var follow:=smoothstep(.24,.96,progress)
+			var trail:=step_dir*clampf(travel.length()*.62,.36,.55)
+			target=original.lerp(landing-trail,follow)-moved
+			target.y+=sin(PI*follow)*.075
+		var heading:=atan2(-step_dir.x,-step_dir.z)
+		# Backpedalling does not require either knee to turn backwards.
+		if step_dir.z>.5 and pivot<.1: heading=-1.3 if step_dir.x>=-.01 else 1.3
+		var toe:=twist+clampf(wrapf(heading-twist,-PI,PI),-1.12,1.12)
+		foot=foot.lerp(target,step_blend)
+		shoe_yaw=lerp_angle(shoe_yaw,toe if s>0 else lerp_angle(twist,toe,.5)+.24,step_blend)
+		bend=bend.lerp(Basis(Vector3.UP,shoe_yaw)*Vector3(.18*s,0,-1.),step_blend)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	if top.distance_to(foot)>.839:
 		foot=top+(foot-top).normalized()*.839
@@ -249,15 +387,26 @@ func pose(dt:float):
 	if overhead: hip.y+=.014*drive
 	if overhead and not service: hip.z+=.035*drive
 	if under and not service: hip.z+=.048*drive*(1.-stretch)
-	# Extend the racket arm first, then step to cover the remaining gap.
-	var lunge:=Vector3(point.x,0,point.z)*(.10*stretch)
-	hip+=lunge
+	# The support foot stays behind as the pelvis travels toward the
+	# planted foot. Use the same transfer as the horizontal reach test.
+	var lunge:=weight_offset
+	hip+=weight_offset
 	hip.y-=.075*stretch
 	if pivot>0.:
 		hip.z=lerpf(hip.z,.052,pivot)
 		hip.x-=.055*pivot
 		hip.y-=.016*pivot
+		hip.z+=weight_offset.z*pivot
 	if around_head: hip.x-=.12*drive*smoothstep(.0,.86,-point.x)
+	# For a planted lunge the step already accounts for the weight shift.
+	# Fade the normal torso sway instead of translating the hips twice.
+	var plant:=smoothstep(.05,.34,weight_offset.length())
+	hip.x=lerpf(hip.x,weight_offset.x,plant)
+	hip.z=lerpf(hip.z,weight_offset.z,plant)
+	if step_blend>0.:
+		hip.x=lerpf(hip.x,weight_offset.x,step_blend)
+		hip.z=lerpf(hip.z,weight_offset.z,step_blend)
+		hip.y-=step_blend*(.044+.065*sin(PI*step_time/step_duration))
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	var spine:=Basis.from_euler(Vector3(lean*.57,lerpf(pelvis_yaw,yaw,.3),roll*.46))
 	var chest:=Basis.from_euler(Vector3(lean,yaw,roll))

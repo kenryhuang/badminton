@@ -53,7 +53,7 @@ try {
     } finally { $stream.Dispose() }
 
     # Exercise the staged executable itself without an adjacent Aero.pck.
-    foreach ($case in @('wrist','swing','pivot','stance','motion','smash','power','aim','replay','reach','court_test','audio_timing')) {
+    foreach ($case in @('wrist','swing','pivot','step','stance','motion','smash','power','aim','replay','reach','court_test','audio_timing')) {
         $log = "$build\verify-$case.log"
         if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
         $argsList = "--headless --log-file `"$log`" -s `"$PSScriptRoot\tests\$case.gd`" --quit-after 20"

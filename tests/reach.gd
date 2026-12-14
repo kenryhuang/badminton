@@ -16,7 +16,9 @@ func feed(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	g.phase=g.PLAY
 	g.receiver=0
 	g.assist=false
-	g.ball=F.shot(Vector3(0,2.42,-4.5),kind,-1,steer,0,.5)
+	# Keep the entire test circle inside the playable footwork bounds.
+	var origin_z:=-6.25 if kind==F.SMASH and absf(steer)>.01 else -4.5
+	g.ball=F.shot(Vector3(0,2.42,origin_z),kind,-1,steer,0,.5)
 	g.plan()
 	g.players[0].position=Vector3(g.landing.x,0,g.landing.z)-delta
 	g.plan()
@@ -45,6 +47,7 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	var dist:=tip.distance_to(g.start)
 	worst=maxf(worst,dist)
 	check(dist<.005,"off centre %.3f "%dist+label)
+	check(a.covers(g.start),"contact outside moving circle "+label)
 	check(a.position.is_equal_approx(base),"moved feet root "+label)
 	check(expected.distance_to(g.ball.v)<.05,"wrong preview "+label)
 	check(absf(a.shoulder_position.distance_to(a.elbow_position)-.34)<.001,"upper arm")
@@ -57,9 +60,35 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 		if delta.z< -1.25: check(g.start.z<base.z-1. and lean<-.15,"reach forward")
 		check(is_equal_approx(g.launch,158.4),"posture changed power")
 
+func check_circle():
+	for index in 2:
+		var a=g.players[index]
+		a.reset_motion()
+		a.position=Vector3(0,0,a.side*4.)
+		var radius:float=a.reach_radius
+		for j in 36:
+			var direction:=Vector3(cos(TAU*j/36.),0,sin(TAU*j/36.))
+			for height in [.25,1.5,2.39]:
+				var origin:Vector3=a.reach_center()+Vector3.UP*height
+				check(g.in_reach(index,origin+direction*radius,0.),"hole at circle edge")
+				check(not g.in_reach(index,origin+direction*(radius+.01),0.),"outside circle")
+		var goal:Vector3=a.to_global(Vector3(radius,1.2,0))
+		var outside:Vector3=goal+Vector3.RIGHT*a.side*.1
+		var rear:Vector3=goal-Vector3.RIGHT*a.side*radius*2.
+		check(not a.covers(outside) and a.covers(rear),"initial radius")
+		for i in 30:
+			a.step_balance(DT,true,goal,goal,(29-i)*DT)
+		check(a.covers(outside) and not a.covers(rear),"lunge must translate, not enlarge the circle")
+		check(a.weight_offset.length()<=a.MAX_TRANSFER+.0001,"unbounded lunge")
+		for i in 36: a.step_balance(DT,false,goal,goal,0.)
+		check(a.weight_offset.is_zero_approx() and not a.covers(outside),"weight did not recover")
+
 func run():
 	g=load("res://main.tscn").instantiate()
+	g.opponent_reach=1.28
 	root.add_child(g)
+	check(g.players[0].reach_radius==1.5 and is_equal_approx(g.players[1].reach_radius,1.28),"individual reach")
+	check_circle()
 	g.set_process(false)
 	g.set_physics_process(false)
 	for i in 16:
@@ -79,8 +108,9 @@ func run():
 			g.tick(DT,DT)
 			if g.phase==g.OVER: break
 		check(g.rally==0,"unreachable shuttle")
-	# Manual footwork after locking must retime the swing without changing hands.
+	# Normal movement before the shot retimes the reachable contact.
 	feed(Vector3(1.95,0,0),1)
+	g.clear_choice()
 	var step:=InputEventKey.new()
 	step.keycode=KEY_RIGHT
 	step.pressed=true
@@ -91,10 +121,20 @@ func run():
 	step.pressed=false
 	Input.parse_input_event(step)
 	Input.flush_buffered_events()
+	g.begin_charge(1)
 	for i in 500:
 		if g.receiver!=0 or g.phase!=g.PLAY: break
 		g.tick(DT,DT)
 	check(g.rally==1 and g.players[0].struck_hand==1,"failed to replan after moving into range")
+	# Optional dense landing sweep across the full circumference.
+	if OS.get_cmdline_user_args().has("--sweep"):
+		for radius in [1.20,1.50,1.75]:
+			g.players[0].reach_radius=radius
+			for kind in [F.CLEAR,F.DROP,F.SMASH,F.DRIVE]:
+				for steer in [-.38,.38]:
+					for j in 36:
+						var delta:Vector3=Vector3(cos(TAU*j/36.),0,sin(TAU*j/36.))*radius
+						take(delta,1,kind,steer)
 	print("Contacts ",count," worst error ",worst)
 	print("Reach tests failed: ",errors)
 	quit(mini(1,errors))
