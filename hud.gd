@@ -182,6 +182,10 @@ func _draw():
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
 		txt(720,351,"按空格准备下一球",20,WHITE,false,true)
 	if g.pause: help_screen()
+	if g.audio_hint>0 or (ready and g.serve_clock<0 and not g.pause):
+		panel(30,299,242,65)
+		txt(47,325,"击球声提前  %d ms"%g.audio_lead_ms,17,CYAN)
+		txt(47,350,"F3 更早   F4 更晚   F5 自动",15,PALE)
 
 func aim_overlay():
 	var g=game

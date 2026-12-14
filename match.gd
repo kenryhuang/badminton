@@ -76,12 +76,18 @@ var preview_wait:=0.0
 var speed:=.82
 var review_swing:=false
 var sounds=[]
+const SYNC_FILE:="user://audio_sync.cfg"
+const MAX_LEAD_MS:=200
+var auto_lead_ms:=0
+var audio_lead_ms:=0
+var audio_hint:=0.
+var sound_sent:=false
 var automation:=false
 var recording:=false
 var random=RandomNumberGenerator.new()
 
 func _ready():
-	get_window().title="AERO v%s · 羽球练习赛 · 击球音效版"%ProjectSettings.get_setting("application/config/version")
+	get_window().title="AERO v%s · 羽球练习赛 · 音画同步版"%ProjectSettings.get_setting("application/config/version")
 	random.randomize()
 	arena=Arena.new()
 	add_child(arena)
@@ -95,6 +101,7 @@ func _ready():
 	layer.add_child(hud)
 	hud.game=self
 	create_audio()
+	configure_audio_timing()
 	reset()
 	if OS.get_cmdline_user_args().has("--record"):
 		recording=true
@@ -106,6 +113,7 @@ func _ready():
 		trial()
 
 func reset():
+	sound_sent=false
 	jump_order=false
 	jump_queued=false
 	last_jump=false
@@ -197,6 +205,9 @@ func _input(event):
 	if key==KEY_F11:
 		var w=get_window()
 		w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+	if key in [KEY_F3,KEY_F4,KEY_F5] and not event.alt_pressed:
+		change_audio_lead(key)
+		return
 	if key==KEY_R:
 		pause=false
 		scores=[0,0]
@@ -217,7 +228,9 @@ func _input(event):
 	if key==KEY_M: assist=not assist
 	if key==KEY_V: review_swing=not review_swing
 	if key==KEY_T: speed=1.0 if speed<1 else .82
-	if key==KEY_BACKSPACE: clear_choice()
+	if key==KEY_BACKSPACE:
+		if phase==PLAY and receiver==0: sound_sent=false
+		clear_choice()
 	if phase==OVER and timer>.28 and key==KEY_SPACE:
 		reset()
 		return
@@ -319,6 +332,8 @@ func fire(index:int,kind:int,x:float,d:float,quality:float,h:int,force_ratio:=.5
 	last_jump=index==0 and jump_order and a.position.y>.12
 	if index==0: jump_order=false
 	a.strike(origin,h,kind,force_ratio)
+	if not sound_sent: play_sound(impact_sound(kind,last_power,last_jump))
+	sound_sent=false
 	phase=PLAY
 	ball=outgoing
 	ball.v=vector
@@ -331,7 +346,6 @@ func fire(index:int,kind:int,x:float,d:float,quality:float,h:int,force_ratio:=.5
 	if kind>=F.SERVE: last=F.NAMES[kind]
 	if last_jump:
 		last=("正手" if h==1 else "反手")+("跳杀" if kind in [F.SMASH,F.KILL] else "腾空"+F.NAMES[kind])
-	play_sound(impact_sound(kind,last_power,last_jump))
 	arena.tail.clear()
 	# A selected angle and locked power survive the opponent's contact.
 	if index==0: clear_choice()
@@ -516,6 +530,13 @@ func movement(dt:float):
 			var shot:int=selected if i==0 else F.choose(0,intercept,expected_velocity)
 			a.prepare(intercept,planned_hand,maxf(meet,earliest_hit)-ball.elapsed-dt,shot,power if i==0 else .5,i==1 or locked_hand!=0)
 
+func ai_slot(p:Vector3,roll:float)->int:
+	if absf(p.z)<2.18:
+		return 4 if p.y>1.97 else (1 if roll<.54 else (5 if roll<.73 else 2))
+	if p.y>1.98:
+		return 1 if roll<.44 or rally<2 else (2 if roll<.71 else (3 if roll<.83 else 4))
+	return 3 if roll<.63 else 1
+
 func return_ball():
 	var a=players[receiver]
 	var p:Vector3=ball.p
@@ -529,14 +550,7 @@ func return_ball():
 	var h:=locked_hand if receiver==0 else planned_hand
 	# Wait for the ball to reach the prepared side on sharply angled shots.
 	if relative.x*h<0: return
-	var slot_used:=slot
-	if receiver==1:
-		var roll:=random.randf()
-		if absf(p.z)<2.18:
-			slot_used=4 if p.y>1.97 else (1 if roll<.54 else (5 if roll<.73 else 2))
-		elif p.y>1.98:
-			slot_used=1 if roll<.44 or rally<2 else (2 if roll<.71 else (3 if roll<.83 else 4))
-		else: slot_used=3 if roll<.63 else 1
+	var slot_used:=ai_slot(p,random.randf()) if receiver==1 else slot
 	var kind:=F.choose(slot_used,p,ball.v)
 	var incoming:Vector3=ball.v.normalized()
 	var lateral:=0.0
@@ -562,7 +576,6 @@ func finish(fault:bool,reason:String):
 	for a in players:
 		a.prep=0
 		a.approaching=false
-	play_sound(2 if winner==0 else 3)
 
 func playback_rate()->float:
 	if not review_swing: return speed
@@ -619,6 +632,7 @@ func tick(dt:float,wall_dt:float=-1):
 				return_ball()
 		arena.tail.push_front(ball.p)
 		if arena.tail.size()>12: arena.tail.pop_back()
+	cue_impact(dt,held)
 	for a in players: a.pose(dt)
 
 func _physics_process(delta):
@@ -633,10 +647,64 @@ func _physics_process(delta):
 	if not pause: tick(delta*playback_rate(),delta)
 
 func _process(dt):
+	audio_hint=maxf(0.,audio_hint-dt)
 	if not pause:
 		arena.update_view(self,dt)
 		update_aim_preview(dt)
 	hud.queue_redraw()
+
+# Audio is mixed on another clock. Submit only the sound early, never the
+# shot itself. The driver does not include extra speaker / wireless delay.
+func configure_audio_timing():
+	if AudioServer.get_driver_name()=="Dummy" or DisplayServer.get_name()=="headless":
+		return
+	var driver_ms:=AudioServer.get_output_latency()*1000.
+	var block_ms:=float(ProjectSettings.get_setting("audio/driver/output_latency",15))
+	auto_lead_ms=clampi(roundi((driver_ms+.5*block_ms+2.)/5.)*5,10,150)
+	audio_lead_ms=auto_lead_ms
+	var cfg:=ConfigFile.new()
+	if cfg.load(SYNC_FILE)==OK:
+		audio_lead_ms=clampi(auto_lead_ms+int(cfg.get_value("audio","offset_ms",0)),0,MAX_LEAD_MS)
+
+func change_audio_lead(key:int):
+	audio_lead_ms=auto_lead_ms if key==KEY_F5 else clampi(audio_lead_ms+(10 if key==KEY_F3 else -10),0,MAX_LEAD_MS)
+	audio_hint=3.
+	if DisplayServer.get_name()=="headless" or AudioServer.get_driver_name()=="Dummy": return
+	var cfg:=ConfigFile.new()
+	cfg.set_value("audio","offset_ms",audio_lead_ms-auto_lead_ms)
+	cfg.save(SYNC_FILE)
+
+func cue_impact(dt:float,wall_dt:float):
+	if audio_lead_ms==0 or sound_sent or wall_dt<=0 or dt<=0: return
+	var lead:=audio_lead_ms*.001
+	var rate:=dt/wall_dt
+	if phase==READY:
+		if serve_clock<=0 or ceilf(serve_clock/dt)*wall_dt>lead+.5*wall_dt: return
+		sound_sent=true
+		play_sound(impact_sound(F.SERVE,serve_strength if server==0 and slot>0 else -1.,false))
+		return
+	if phase!=PLAY or (receiver==0 and (slot<0 or locked_hand==0)): return
+	# Intercepts are actual trajectory samples. An uncertain or late return
+	# falls back to playing in fire() once contact is confirmed.
+	var remaining:float=meet-ball.elapsed
+	if remaining<=0 or meet<earliest_hit or meet<reaction+.05: return
+	var eta:=maxf(0.,remaining-delay)/rate
+	if eta>lead: return
+	var a=players[receiver]
+	var local:Vector3=a.to_local(intercept)
+	var reach:float=2.67 if receiver==1 else NORMAL_REACH+(jump_height if jump_order else 0.)
+	if intercept.z*a.side<.22 or intercept.y>reach or intercept.y<.19 or local.z>.51: return
+	if local.x*planned_hand<.02 or Vector2(local.x,local.z).length()>1.06: return
+	var which:=slot
+	if receiver==1:
+		# Peek at the pending choice without advancing gameplay randomness.
+		var state:int=random.state
+		which=ai_slot(intercept,random.randf())
+		random.state=state
+	var strength:=power if receiver==0 and slot>0 else -1.
+	if receiver==0 and charging: strength=minf(1.,power+eta/CHARGE_SECONDS)
+	sound_sent=true
+	play_sound(impact_sound(F.choose(which,intercept,expected_velocity),strength,jump_order))
 
 # The default power on automatic returns is not a held key.
 func impact_sound(kind:int,manual_power:float,airborne:bool)->int:
@@ -668,32 +736,27 @@ func hard_hit_sound()->AudioStreamWAV:
 	wav.data=pcm
 	return wav
 
-func create_audio():
+func ordinary_hit_sound()->AudioStreamWAV:
 	var rng:=RandomNumberGenerator.new()
 	rng.seed=331
-	for j in 4:
+	var wav:=AudioStreamWAV.new()
+	wav.format=AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate=24000
+	var data:=PackedByteArray()
+	data.resize(14400)
+	for i in 7200:
+		var t:=i/24000.0
+		var y:float=(.36*sin(TAU*(860-2600*t)*t)+.57*rng.randf_range(-1,1))*exp(-t*80)
+		data.encode_s16(i*2,roundi(y*26500))
+	wav.data=data
+	return wav
+
+func create_audio():
+	for clip in [ordinary_hit_sound(),hard_hit_sound()]:
 		var voice:=AudioStreamPlayer.new()
+		voice.stream=clip
 		add_child(voice)
 		sounds.append(voice)
-		if j==1:
-			voice.stream=hard_hit_sound()
-			continue
-		var wav:=AudioStreamWAV.new()
-		wav.format=AudioStreamWAV.FORMAT_16_BITS
-		wav.mix_rate=24000
-		var data:=PackedByteArray()
-		data.resize(14400)
-		for i in 7200:
-			var t:=i/24000.0
-			var y:=0.0
-			if j==0:
-				y=(.36*sin(TAU*(860-2600*t)*t)+.57*rng.randf_range(-1,1))*exp(-t*80)
-			else:
-				var hz:float=(660 if t<.095 else 988) if j==2 else (440 if t<.095 else 330)
-				y=.19*sin(TAU*hz*t)*exp(-9*fmod(t,.095))*clampf((.25-t)*12,0,1)
-			data.encode_s16(i*2,roundi(y*26500))
-		wav.data=data
-		voice.stream=wav
 
 func play_sound(idx:int):
 	if DisplayServer.get_name()!="headless" and (not automation or recording): sounds[idx].play()
