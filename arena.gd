@@ -167,7 +167,7 @@ void fragment(){
 	add_child(bird)
 	bird.scale=Vector3.ONE*2.18
 	ring=hoop(.46,.017,LIME)
-	reach_ring=hoop(1.,.006,Color(.79,1.,.54,.55))
+	reach_ring=hoop(1.,.009,Color(.79,1.,.54,.72))
 	spot=hoop(.245,.018,Color("ffe476"))
 	footprint=hoop(.093,.068,Color(0,0.06,.14,.38))
 	footprint.scale.y=.02
@@ -207,8 +207,9 @@ func update_view(game,dt:float):
 		bird.quaternion=Quaternion(Vector3.UP,-v.normalized())
 	else: bird.rotation=Vector3.ZERO
 	var center:Vector3=game.players[0].reach_center()
+	ring.visible=game.player_guide
 	ring.position=Vector3(center.x,.028,center.z)
-	reach_ring.visible=game.guide and (not game.assist or game.step_chosen) and game.phase==1 and game.receiver==0
+	reach_ring.visible=ring.visible
 	if reach_ring.visible:
 		var radius:float=game.players[0].reach_radius
 		reach_ring.scale=Vector3(radius,1.,radius)
@@ -218,7 +219,7 @@ func update_view(game,dt:float):
 	footprint.position=Vector3(p.x,.017,p.z)
 	for j in traces.size():
 		var n=traces[j]
-		n.visible=j<tail.size() and game.phase==1
+		n.visible=game.guide and j<tail.size() and game.phase==1
 		if n.visible:
 			n.position=tail[j]
 			n.scale=Vector3.ONE*(1.43-.102*j)
@@ -265,7 +266,6 @@ func show_replay(p:Vector3,v:Vector3):
 func end_side_view(game):
 	cam.set_perspective(44.,.05,4000.)
 	for label in side_labels: label.visible=true
-	ring.visible=true
 	update_view(game,0.)
 
 

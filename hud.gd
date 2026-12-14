@@ -53,7 +53,7 @@ func _draw():
 	var ready:bool=g.phase==0
 	var live:bool=g.phase==1
 	var incoming:bool=live and g.receiver==0
-	if g.guide:
+	if g.player_guide:
 		for athlete in g.players:
 			var arc:Array=athlete.path
 			for i in range(1,arc.size()):
@@ -62,7 +62,7 @@ func _draw():
 				var strength:=1.0-i/10.0
 				draw_line(p0,p1,Color(.75,1,.43,strength*.48),4.2*strength,true)
 	# Tracking ring and motion trail stay legible at the far baseline.
-	if live:
+	if live and g.guide:
 		var lens:Camera3D=g.arena.cam
 		var q:=lens.unproject_position(g.ball.p)
 		var prev:=q
@@ -206,7 +206,7 @@ func corner_controls(incoming:bool):
 	small_key(1313,711,"F1",false,32)
 	txt(1354,727,"帮助",15)
 	small_key(1186,744,"TAB",false,40)
-	txt(1235,760,"轨迹",15,CYAN if g.guide else PALE)
+	txt(1235,760,"轨迹",15,CYAN if g.guide or g.player_guide else PALE)
 	small_key(1313,744,"T",false,32)
 	txt(1354,760,"常速" if g.speed==1 else "慢速",15)
 
@@ -277,25 +277,24 @@ func aim_overlay():
 		var step_text:String=g.step_hint
 		if step_text=="": step_text="已预选跨步" if g.step_queued else "向来球跨一步"
 		txt(83,y+255,step_text,15,LIME if g.step_chosen or g.step_queued else WHITE)
-	if not valid or g.pose_view!=0: return
+	if not valid or g.pose_view!=0 or not g.guide: return
 	var cam:Camera3D=g.arena.cam
 	var target:=cam.unproject_position(g.aim_path[-1])
-	if g.guide:
-		# When a high clear leaves the frame, show its line along the court.
-		var leaves_view:=false
-		for point in g.aim_path:
-			if cam.unproject_position(point).y<0:
-				leaves_view=true
-				break
-		if leaves_view:
-			var p:Vector3=g.aim_path[0]
-			var start:=cam.unproject_position(Vector3(p.x,.02,p.z))
-			draw_dashed_line(start,target,Color(tint,.8),2,8)
-		else:
-			for i in range(1,g.aim_path.size()):
-				var a:=cam.unproject_position(g.aim_path[i-1])
-				var b:=cam.unproject_position(g.aim_path[i])
-				draw_line(a,a.lerp(b,.57),Color(tint,.86),2.4,true)
+	# When a high clear leaves the frame, show its line along the court.
+	var leaves_view:=false
+	for point in g.aim_path:
+		if cam.unproject_position(point).y<0:
+			leaves_view=true
+			break
+	if leaves_view:
+		var p:Vector3=g.aim_path[0]
+		var start:=cam.unproject_position(Vector3(p.x,.02,p.z))
+		draw_dashed_line(start,target,Color(tint,.8),2,8)
+	else:
+		for i in range(1,g.aim_path.size()):
+			var a:=cam.unproject_position(g.aim_path[i-1])
+			var b:=cam.unproject_position(g.aim_path[i])
+			draw_line(a,a.lerp(b,.57),Color(tint,.86),2.4,true)
 	draw_arc(target,12,0,TAU,32,INK,5,true)
 	draw_arc(target,12,0,TAU,32,tint,2.5,true)
 	draw_circle(target,3.5,tint)
@@ -354,15 +353,16 @@ func draw_replay():
 	var cam:Camera3D=game.arena.cam
 	# Draw only the path the shuttle has travelled, never a prediction.
 	var ball_pos:=cam.unproject_position(r.point)
-	var prev:=ball_pos
-	for i in range(r.cursor,maxi(-1,r.cursor-42),-1):
-		var f=r.frames[i]
-		var weight:float=1.-(r.time+float(r.frames[0].time)-f.time)/.21
-		if weight<=0: break
-		var q:=cam.unproject_position(f.point)
-		draw_line(prev,q,Color(LIME,weight*.85),1.+3.*weight,true)
-		prev=q
-		if f.clip>=0: break
+	if game.guide:
+		var prev:=ball_pos
+		for i in range(r.cursor,maxi(-1,r.cursor-42),-1):
+			var f=r.frames[i]
+			var weight:float=1.-(r.time+float(r.frames[0].time)-f.time)/.21
+			if weight<=0: break
+			var q:=cam.unproject_position(f.point)
+			draw_line(prev,q,Color(LIME,weight*.85),1.+3.*weight,true)
+			prev=q
+			if f.clip>=0: break
 	draw_arc(ball_pos,12,0,TAU,40,INK,4,true)
 	draw_arc(ball_pos,12,0,TAU,40,LIME,2,true)
 	panel(36,30,289,64,NAVY,10)

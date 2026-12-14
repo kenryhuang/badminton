@@ -6,7 +6,7 @@ const DIM=Color("8baacc")
 const BASE=Color("091930")
 const RULE=Color("2a4361")
 func _process(dt):
-	if not visible or page not in [HOME,PLAYER,VENUE]: return
+	if not visible or game.settings.opened or page not in [HOME,PLAYER,VENUE]: return
 	for athlete in game.players:
 		if athlete.visible: athlete.pose(dt)
 
@@ -105,7 +105,6 @@ func start_game():
 	for athlete in game.players: athlete.show()
 	var a=game.arena
 	a.bird.show()
-	a.ring.show()
 	a.footprint.show()
 	a.cam_z=12.02
 	a.focus_y=1.18
@@ -208,7 +207,7 @@ func _draw():
 	txt(107,60,"AERO",36,WHITE,true)
 	line(220,29,220,60,Color("47617d"))
 	txt(246,54,"羽球巡回赛",21)
-	txt(1338,53,"v0.24",18,LIME,true)
+	txt(1338,53,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
 	if page!=HOME:
 		txt(1042,54,Tour.MODES[mode]+"    /    单打    /    三局两胜",18,PAPER)
 	else: txt(1076,54,"S I N G L E S    /    2 0 2 6",16,WHITE,true)

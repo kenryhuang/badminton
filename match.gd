@@ -6,8 +6,10 @@ const Arena=preload("res://arena.gd")
 const Replay=preload("res://replay.gd")
 const Tour=preload("res://tour.gd")
 const Menu=preload("res://menu.gd")
+const Settings=preload("res://settings.gd")
 @export var launch_tour:=false
 var menu
+var settings:=Settings.new()
 var tour
 var profiles:=[]
 var energy:=[1.,1.]
@@ -48,6 +50,7 @@ var power:=.5
 var last_power:=-1.0
 var assist:=true
 var guide:=true
+var player_guide:=true
 var pause:=false
 var landing:=Vector3.ZERO
 var prediction=[]
@@ -133,6 +136,8 @@ func _ready():
 	add_child(layer)
 	layer.add_child(hud)
 	hud.game=self
+	settings.game=self
+	settings.load_preferences()
 	create_audio()
 	configure_audio_timing()
 	reset()
@@ -149,6 +154,8 @@ func _ready():
 		menu.game=self
 		layer.add_child(menu)
 		menu.open_home()
+		menu.visibility_changed.connect(settings.queue_redraw)
+	layer.add_child(settings)
 
 func apply_profile(i:int,p:Dictionary):
 	var a=players[i]
@@ -301,6 +308,7 @@ func _notification(what):
 		if charging: clear_choice()
 
 func _input(event):
+	if settings.handle(event): return
 	if menu and menu.visible:
 		menu.handle(event)
 		return
@@ -355,12 +363,10 @@ func _input(event):
 	if key==KEY_F2 and phase==READY:
 		pose_view=(pose_view+1)%3
 		return
-	if key==KEY_TAB: guide=not guide
-	if key==KEY_M:
-		assist=not assist
-		if phase==PLAY and receiver==0 and not jump_order and not step_chosen:
-			plan_stance(planned_hand)
-			preview_wait=0.
+	if key==KEY_TAB:
+		var enabled:=not (guide or player_guide)
+		settings.apply_options(enabled,enabled,assist)
+	if key==KEY_M: settings.apply_options(guide,player_guide,not assist)
 	if key==KEY_V: review_swing=not review_swing
 	if key==KEY_T: speed=1.0 if speed<1 else .82
 	if key==KEY_BACKSPACE:
@@ -978,7 +984,7 @@ func tick(dt:float,wall_dt:float=-1):
 	if capture: replay.capture(self,dt,rally!=before)
 
 func _physics_process(delta):
-	if replay.active or (menu and menu.visible): return
+	if settings.opened or replay.active or (menu and menu.visible): return
 	if tour and phase==OVER and not pause and tour.d.pause_kind in ["game","interval"]:
 		rest_clock-=delta
 		if rest_clock<=0: continue_point()
@@ -993,7 +999,7 @@ func _physics_process(delta):
 	if not pause: tick(delta*playback_rate(),delta)
 
 func _process(dt):
-	if menu and menu.visible: return
+	if settings.opened or (menu and menu.visible): return
 	if replay.active:
 		replay.advance(self,dt)
 		return

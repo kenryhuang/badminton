@@ -189,13 +189,16 @@ func advance():
 
 # Portable fallback when the host blocks the application data directory.
 func paths()->Array:
-	if not file_path.begins_with("user://"): return [file_path]
+	return storage_paths(file_path)
+
+static func storage_paths(path:String)->Array:
+	if not path.begins_with("user://"): return [path]
 	var exe:=OS.get_executable_path()
 	var folder:=exe.get_base_dir() if exe.get_file().to_lower()=="aero.exe" else ProjectSettings.globalize_path("res://build")
-	var local:=folder.path_join(file_path.get_file())
-	var a:=FileAccess.get_modified_time(file_path) if FileAccess.file_exists(file_path) else 0
+	var local:=folder.path_join(path.get_file())
+	var a:=FileAccess.get_modified_time(path) if FileAccess.file_exists(path) else 0
 	var b:=FileAccess.get_modified_time(local) if FileAccess.file_exists(local) else 0
-	return [local,file_path] if b>a else [file_path,local]
+	return [local,path] if b>a else [path,local]
 
 func save_progress()->bool:
 	for path in paths():
