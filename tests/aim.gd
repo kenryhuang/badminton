@@ -29,7 +29,7 @@ func incoming():
 	g.receiver=0
 	g.players[0].position=Vector3(0,0,3.6)
 	var p:=Vector3(0,2.42,-4.5)
-	g.ball=F.shot(p,F.CLEAR,-1,.2,0,1)
+	g.ball=F.shot(p,F.CLEAR,-1,.07,0,.5)
 	g.plan()
 
 func take_shot(direction:int)->Vector3:
@@ -44,15 +44,18 @@ func take_shot(direction:int)->Vector3:
 	g.update_aim_preview(1)
 	check(g.aim_path.size()>2,"missing prediction")
 	var preview:Vector3=g.aim_velocity
+	var contact:Vector3=g.aim_path[0]
+	var predicted:Vector3=g.aim_path[-1]
 	for i in 500:
 		if g.receiver!=0 or g.phase!=g.PLAY: break
 		g.tick(DT,DT)
 	check(g.receiver==1 and g.rally==1,"no contact")
 	check(g.slot<0 and g.aim==0 and g.depth_aim==0 and g.steer_keys.is_empty(),"aim leaked")
 	check(is_equal_approx(g.last_power,.5),"adjusting aim changed power")
-	check(preview.angle_to(g.ball.v)<deg_to_rad(3.0),"preview direction")
+	check(contact.distance_to(g.start)<.04 and predicted.distance_to(g.landing)<.05,"preview geometry differs from actual shot")
+	check(preview.is_equal_approx(g.ball.v) and is_equal_approx(g.launch,preview.length()*3.6),"preview velocity")
 	print("launch ",direction," yaw %.2f elevation %.2f landing "%[rad_to_deg(atan2(g.ball.v.x,-g.ball.v.z)),g.pitch],g.landing)
-	return Vector3(g.landing.x,-g.landing.z,g.ball.v.length())
+	return Vector3(g.landing.x,-g.landing.z,g.launch/3.6)
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -110,10 +113,12 @@ func run():
 	var down:=take_shot(KEY_S)
 	check(left.x< -1.8 and right.x>1.8,"left/right landing")
 	check(up.y>center.y+.18 and down.y<center.y-1,"deep and short targets")
-	check(up.z>down.z,"a deeper clear needs more speed")
+	check(is_equal_approx(up.z,down.z) and is_equal_approx(center.z,right.z),"aim changed launch speed")
+	check(take_shot(KEY_LEFT).is_equal_approx(left) and take_shot(KEY_UP).is_equal_approx(up),"arrow steering")
 	g.server=0
 	g.reset()
 	key(KEY_J)
+	for i in 36: g.tick(DT,DT)
 	tap(KEY_W)
 	key(KEY_J,false)
 	key(KEY_D)
@@ -132,9 +137,9 @@ func run():
 	for kind in F.DATA.size():
 		var origin:=Vector3(.3,1.7,1.5 if kind in [F.CROSS,F.NET,F.BLOCK,F.KILL,F.LIFT] else 4.0)
 		g.aim=-1
-		var v1:Vector3=g.player_flight(origin,kind,Vector3.ZERO,1,.5).v
+		var v1:Vector3=g.player_flight(origin,kind,.5).v
 		g.aim=1
-		var v2:Vector3=g.player_flight(origin,kind,Vector3.ZERO,1,.5).v
+		var v2:Vector3=g.player_flight(origin,kind,.5).v
 		check(v1.x<0 and v2.x>0,"steering ignored for "+F.NAMES[kind])
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))

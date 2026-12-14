@@ -1,24 +1,50 @@
 extends SceneTree
 const F=preload("res://flight.gd")
+var errors:=0
+
+func check(ok:bool,label:String):
+	if not ok:
+		errors+=1
+		if errors<=8: push_error(label)
+
+func finish(f):
+	while not (f.landed or f.hit_net) and f.elapsed<5.: f.step()
+	return f
+
 func _init():
-	var errors:=0
+	var samples:=0
 	for k in F.DATA.size():
-		var a:=Vector3(.8,2.54,5.2)
-		if k in [2,8]: a.y=1.34
-		if k>=4: a.z=1.28
-		if k in [4,5,6,8]: a.y=1.05
-		if k in [9,10]: a=Vector3(.5,1.09,3.0)
-		var previous:=0.0
-		var results:=[]
-		for level in [0.,.25,.50,.75,1.]:
-			var f=F.shot(a,k,1,-2 if k==6 else -.8,0,1,level)
-			var b:Vector3=f.v
-			while not (f.landed or f.hit_net) and f.elapsed<5: f.step()
-			results.append("%.1f / %.2f"%[b.length()*3.6,-f.p.z])
-			if not f.landed or f.p.z>=0 or f.p.z< -6.7 or b.length()<=previous:
-				errors+=1
-				print("Failed ",F.NAMES[k]," ",level," ",f.p)
-			previous=b.length()
-		print(F.NAMES[k]," ",results)
+		var p:=Vector3(.8,2.4,4.5)
+		if k in [F.LIFT,F.NET,F.CROSS,F.BLOCK]: p=Vector3(.5,1.05,1.28)
+		if k==F.KILL: p.z=1.28
+		if k>=F.SERVE: p=Vector3(.5,1.09,3.)
+		for x in [-1.,0.,1.]:
+			for d in [-1.,0.,1.]:
+				var previous:=0.
+				var unit:Vector3=F.shot(p,k,1,x,d,0.).v.normalized()
+				for level in [0.,.25,.5,.75,1.]:
+					var v:Vector3=F.shot(p,k,1,x,d,level).v
+					var other:Vector3=F.shot(Vector3(p.x,p.y,-p.z),k,-1,x,d,level).v
+					check(v.z<0 and other.is_equal_approx(Vector3(v.x,v.y,-v.z)),"wrong court side")
+					check(is_equal_approx(v.length(),F.launch_speed(k,level)),"aim changed speed")
+					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
+					check(v.normalized().distance_to(unit)<.00001,"power changed direction")
+					if k in [F.CLEAR,F.LIFT]: check(v.y>0,"upward stroke")
+					if k in [F.DROP,F.SMASH,F.KILL]: check(v.y<0,"downward stroke")
+					if k==F.DRIVE and d==0: check(is_zero_approx(v.y),"drive not flat")
+					previous=v.length()
+					samples+=1
+	var low:=Vector3(0,1.15,4)
+	for slot in [2,5]:
+		check(F.choose(slot,low,Vector3.DOWN)==F.BLOCK,"low ball cannot be sliced downward")
+	var origin:=Vector3(0,2.4,3.8)
+	var light=finish(F.shot(origin,F.CLEAR,1,0,0,0.))
+	var heavy=finish(F.shot(origin,F.CLEAR,1,0,0,1.))
+	check(light.landed and heavy.landed and heavy.p.z<light.p.z-1.,"clear range")
+	check(heavy.p.z< -6.7,"power should be able to overshoot")
+	origin.y=1.34
+	check(finish(F.shot(origin,F.DRIVE,1,0,0,.5)).hit_net,"low drive should hit net")
+	check(finish(F.shot(origin,F.DRIVE,1,0,1,.5)).landed,"raised drive did not pass")
+	print(samples," launch combinations per side")
 	print("Power tests failed: ",errors)
-	quit(errors)
+	quit(mini(1,errors))

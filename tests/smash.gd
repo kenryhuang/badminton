@@ -8,14 +8,14 @@ func check(ok:bool,label:String):
 		push_error(label)
 
 func measure(p:Vector3,kind:int,steer:float,power:float,lateral:float)->Vector2:
-	var goal:=F.player_depth(p,kind,steer,power,p.y>2.68)
-	var b=F.shot(p,kind,1,lateral,0,1.,power,goal)
+	var b=F.shot(p,kind,1,lateral,steer,power,p.y>2.68)
 	var speed:float=b.v.length()
 	var crossing:=0.
 	while not (b.landed or b.hit_net) and b.elapsed<3:
 		b.step()
 		if b.net_height>=0 and crossing==0: crossing=b.elapsed
-	check(b.landed and absf(b.p.z+goal)<.045 and absf(b.p.x-lateral)<.045,"missed target %s, %s"%[goal,b.p])
+	check(b.landed and b.p.z<0 and crossing>0.,"nominal flight in net")
+	check(is_equal_approx(speed,F.launch_speed(kind,power)),"angle changed speed")
 	check(b.v.length()<speed*.45,"insufficient deceleration")
 	return Vector2(speed,crossing)
 
@@ -27,7 +27,7 @@ func run():
 		var smash:=measure(p,F.SMASH,0,.5,.23)
 		print("contact %.2f m, smash %.0f km/h to net %.1f ms"%[p.y,smash.x*3.6,smash.y*1000])
 		check(smash.x>baseline.x*1.4 and smash.y<baseline.y*.94,"smash must beat a high drive")
-		for x in [-2.38,.23,2.38]:
+		for x in [-.8,.23,.8]:
 			for steer in [-1.,0.,1.]:
 				var previous:=0.
 				for charge in [.15,.5,1.]:

@@ -56,6 +56,7 @@ var delay:=0.0
 # One input belongs to one shot. Horizontal steering blends the default
 # line toward a sideline. Positive depth is toward the far baseline.
 const STEER_KEYS=[KEY_A,KEY_D,KEY_W,KEY_S]
+const ARROW_AIM={KEY_LEFT:KEY_A,KEY_RIGHT:KEY_D,KEY_UP:KEY_W,KEY_DOWN:KEY_S}
 var aim:=0.0
 var depth_aim:=0.0
 const NORMAL_REACH=2.44
@@ -71,6 +72,7 @@ var last_jump:=false
 var steer_keys:Dictionary={}
 var aim_path:=PackedVector3Array()
 var aim_velocity:=Vector3.ZERO
+var aim_kind:=F.CLEAR
 var aim_result:=""
 var preview_wait:=0.0
 var speed:=.82
@@ -87,7 +89,7 @@ var recording:=false
 var random=RandomNumberGenerator.new()
 
 func _ready():
-	get_window().title="AERO v%s · 羽球练习赛 · 音画同步版"%ProjectSettings.get_setting("application/config/version")
+	get_window().title="AERO v%s · 羽球练习赛 · 出拍控制版"%ProjectSettings.get_setting("application/config/version")
 	random.randomize()
 	arena=Arena.new()
 	add_child(arena)
@@ -215,7 +217,7 @@ func _input(event):
 		server=0
 		reset()
 	if pause: return
-	if key in STEER_KEYS:
+	if key in STEER_KEYS or (assist and ARROW_AIM.has(key)):
 		if phase==PLAY or (phase==READY and server==0):
 			steer_keys[key]=0.0
 			if aiming(): adjust_angle(key,0.0)
@@ -259,27 +261,22 @@ func _input(event):
 			if receiver==0: lock_stance()
 
 func adjust_angle(key:int,held_delta:float):
+	if ARROW_AIM.has(key):
+		if not assist or steer_keys.has(ARROW_AIM[key]): return
+		key=ARROW_AIM[key]
 	# The key-down edge also catches taps shorter than one physics tick.
 	if key==KEY_A or key==KEY_D:
 		var step:=.36 if held_delta==0 else held_delta*3.2
 		aim=clampf(aim+(-step if key==KEY_A else step),-1,1)
-		if steer_keys.has(KEY_A) and steer_keys.has(KEY_D): aim=0
+		if (steer_keys.has(KEY_A) or steer_keys.has(KEY_LEFT)) and (steer_keys.has(KEY_D) or steer_keys.has(KEY_RIGHT)): aim=0
 	else:
 		var step:=.32 if held_delta==0 else held_delta*3.4
 		depth_aim=clampf(depth_aim+(-step if key==KEY_S else step),-1,1)
-		if steer_keys.has(KEY_W) and steer_keys.has(KEY_S): depth_aim=0
+		if (steer_keys.has(KEY_W) or steer_keys.has(KEY_UP)) and (steer_keys.has(KEY_S) or steer_keys.has(KEY_DOWN)): depth_aim=0
 	if held_delta==0: preview_wait=0
 
-func horizontal_target(origin:Vector3,kind:int,incoming:Vector3)->float:
-	var usual:=clampf(origin.x*.51+incoming.x*1.54,-1.86,1.86)
-	if kind==F.CROSS: usual=-signf(origin.x if absf(origin.x)>.05 else 1.0)*2.27
-	if kind>=F.SERVE: usual=-signf(origin.x)*1.43
-	return lerpf(usual,signf(aim)*2.38,absf(aim))
-
-func player_flight(origin:Vector3,kind:int,incoming:Vector3,quality:float,strength:float):
-	var target:=horizontal_target(origin,kind,incoming)
-	var goal:=F.player_depth(origin,kind,depth_aim,strength,jump_order)
-	return F.shot(origin,kind,1,target,0,quality,strength,goal)
+func player_flight(origin:Vector3,kind:int,strength:float):
+	return F.shot(origin,kind,1,aim,depth_aim,strength,jump_order)
 
 func update_aim_preview(dt:float):
 	# A preselected shot has no contact point until the AI has returned.
@@ -296,7 +293,8 @@ func update_aim_preview(dt:float):
 	if serving:
 		kind=F.SHORT if (serve_short if serve_clock>=0 else slot==2) else F.SERVE
 		if serve_clock>=0: strength=serve_strength
-	var ghost=player_flight(origin,kind,expected_velocity.normalized(),1.0,strength)
+	aim_kind=kind
+	var ghost=player_flight(origin,kind,strength)
 	aim_velocity=ghost.v
 	aim_path.clear()
 	aim_path.append(origin)
@@ -305,7 +303,7 @@ func update_aim_preview(dt:float):
 		if ghost.landed or ghost.hit_net: break
 		if i%10==9: aim_path.append(ghost.p)
 	aim_path.append(ghost.p)
-	aim_result="可能下网" if ghost.hit_net else ("可能出界" if absf(ghost.p.x)>2.59 or ghost.p.z< -6.7 or ghost.p.z>=0 else "预计落点")
+	aim_result="可能下网" if ghost.hit_net or ghost.p.z>=0 else ("可能出界" if absf(ghost.p.x)>2.59 or ghost.p.z< -6.7 else "预计落点")
 
 func wind_up(short_serve:bool,strength:=.5):
 	pose_view=0
@@ -316,27 +314,22 @@ func wind_up(short_serve:bool,strength:=.5):
 
 func serve(short_serve:bool,force_ratio:=.5):
 	var short_ball:=short_serve if server==0 else random.randf()<.43
-	fire(server,F.SHORT if short_ball else F.SERVE,-signf(ball.p.x)*1.43,0,1,1,force_ratio)
+	fire(server,F.SHORT if short_ball else F.SERVE,1,force_ratio)
 
-func fire(index:int,kind:int,x:float,d:float,quality:float,h:int,force_ratio:=.5):
+func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	var a=players[index]
 	var origin:Vector3=ball.p
-	var outgoing=player_flight(origin,kind,ball.v.normalized(),quality,force_ratio) if index==0 else F.shot(origin,kind,a.side,x,d,quality,force_ratio)
+	var outgoing=player_flight(origin,kind,force_ratio) if index==0 else F.shot(origin,kind,a.side,steer,depth,force_ratio)
 	var vector:Vector3=outgoing.v
 	last_power=force_ratio if index==0 and slot>0 else -1.0
 	if recording: print("DEMO ",timer," ",index," ",F.NAMES[kind]," ",origin," ",vector.length()*3.6)
-	if kind<F.SERVE:
-		# Late contact / fast incoming shuttles reduce control of the outgoing angle.
-		vector=vector.rotated(Vector3.UP,random.randf_range(-.077,.077)*(1-quality))
-		vector.y+=random.randf_range(-1.14,.69)*(1-quality)
 	last_jump=index==0 and jump_order and a.position.y>.12
 	if index==0: jump_order=false
-	a.strike(origin,h,kind,force_ratio)
+	a.strike(origin,h,kind,force_ratio,vector)
 	if not sound_sent: play_sound(impact_sound(kind,last_power,last_jump))
 	sound_sent=false
 	phase=PLAY
 	ball=outgoing
-	ball.v=vector
 	receiver=1-index
 	rally+=1
 	launch=vector.length()*3.6
@@ -358,7 +351,7 @@ func stance_for(a)->int:
 
 func plan():
 	earliest_hit=0.0
-	var ghost=F.new(ball.p,ball.v,ball.drag)
+	var ghost=F.new(ball.p,ball.v)
 	reaction=.095 if receiver==0 else random.randf_range(.14,.27)
 	candidates.clear()
 	high_points.clear()
@@ -494,9 +487,9 @@ func limit_stance(mark:Vector3,current_x:float)->Vector3:
 	return mark
 
 func movement(dt:float):
-	# Arrow keys always move. WASD stops contributing movement as soon as
-	# a shot is selected, including the interval after releasing the key.
+	# In manual mode the arrows remain available for footwork.
 	var manual:=Vector3(int(Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_LEFT)),0,int(Input.is_key_pressed(KEY_DOWN))-int(Input.is_key_pressed(KEY_UP)))
+	if aiming() and assist: manual=Vector3.ZERO
 	if receiver==0 and slot<0 and (Input.is_key_pressed(KEY_SPACE) or automation):
 		start_aim()
 		slot=0
@@ -528,14 +521,15 @@ func movement(dt:float):
 			if side!=planned_hand: plan_stance(side)
 		if i==receiver:
 			var shot:int=selected if i==0 else F.choose(0,intercept,expected_velocity)
-			a.prepare(intercept,planned_hand,maxf(meet,earliest_hit)-ball.elapsed-dt,shot,power if i==0 else .5,i==1 or locked_hand!=0)
+			var outgoing:=F.direction(intercept,shot,1,aim,depth_aim,jump_order) if i==0 else Vector3.ZERO
+			a.prepare(intercept,planned_hand,maxf(meet,earliest_hit)-ball.elapsed-dt,shot,power if i==0 else .5,i==1 or locked_hand!=0,outgoing)
 
 func ai_slot(p:Vector3,roll:float)->int:
 	if absf(p.z)<2.18:
 		return 4 if p.y>1.97 else (1 if roll<.54 else (5 if roll<.73 else 2))
 	if p.y>1.98:
 		return 1 if roll<.44 or rally<2 else (2 if roll<.71 else (3 if roll<.83 else 4))
-	return 3 if roll<.63 else 1
+	return 3 if p.y>1.46 and roll<.63 else 1
 
 func return_ball():
 	var a=players[receiver]
@@ -552,17 +546,21 @@ func return_ball():
 	if relative.x*h<0: return
 	var slot_used:=ai_slot(p,random.randf()) if receiver==1 else slot
 	var kind:=F.choose(slot_used,p,ball.v)
-	var incoming:Vector3=ball.v.normalized()
-	var lateral:=0.0
-	var length_shift:=0.0
-	if receiver==1:
-		lateral=random.randf_range(.95,2.39)*(-1 if random.randf()<.5 else 1)
-		length_shift=random.randf_range(-.21,.21)
-		if kind==F.CROSS: lateral=-signf(p.x if absf(p.x)>.05 else 1.0)*2.27
-	var difficulty:=maxf(0,ball.v.length()-7)*.016+absf(incoming.x)*.22+maxf(0,gap-.77)*.63
-	difficulty+=a.run*.27
-	difficulty+=maxf(0,ball.elapsed-meet)*1.38+(.12 if h<0 else 0.0)
-	fire(receiver,kind,lateral,length_shift,clampf(1-difficulty,.13,1),h,power if receiver==0 else .5)
+	if receiver==0:
+		fire(0,kind,h,power)
+		return
+	# The opponent chooses the same three controls as the player.
+	var direction:float=-signf(p.x) if absf(p.x)>.9 else (-1. if random.randf()<.5 else 1.)
+	var steer:=direction*random.randf_range(.32,.77)
+	var depth:=random.randf_range(-.17,.17)
+	var strength:=random.randf_range(.41,.60)
+	match kind:
+		F.CLEAR: strength=clampf(.5+.09*(absf(p.z)-4.5),.22,.66)
+		F.DRIVE: depth=clampf((1.92-p.y)*1.5,0.,1.)
+		F.DROP: strength=clampf(.48+.10*(absf(p.z)-4.),.38,.95)
+		F.CROSS: steer=0.
+		F.SMASH: strength=.6
+	fire(1,kind,h,strength,steer,depth)
 
 func finish(fault:bool,reason:String):
 	winner=receiver if fault else 1-receiver
@@ -611,7 +609,9 @@ func tick(dt:float,wall_dt:float=-1):
 		var a=players[server]
 		if serve_clock>=0:
 			serve_clock-=dt
-			a.prepare(ball.p,1,serve_clock,F.SHORT if serve_short else F.SERVE,serve_strength,true)
+			var service:=F.SHORT if serve_short else F.SERVE
+			var outgoing:=F.direction(ball.p,service,1,aim,depth_aim) if server==0 else Vector3.ZERO
+			a.prepare(ball.p,1,serve_clock,service,serve_strength,true,outgoing)
 			if serve_clock<=0:
 				serve_clock=-1
 				serve(serve_short,serve_strength)

@@ -23,7 +23,9 @@ func feed(depth:float,x:=.45,kind:=F.CLEAR):
 	g.random.seed=157
 	g.players[0].position=Vector3(0,0,3.65)
 	var p:=Vector3(.15,2.42,-4.5)
-	g.ball=F.shot(p,kind,-1,x,depth-float(F.DATA[kind][0]),1)
+	# Deterministic feeds specified by launch inputs, with approximate depths.
+	var force:float=.38 if kind==F.DROP else (.1667 if depth<5. else (.5 if depth<6. else .81))
+	g.ball=F.shot(p,kind,-1,.11 if x>0 else -.29,0,force)
 	g.plan()
 
 func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
