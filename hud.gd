@@ -135,6 +135,7 @@ func _draw():
 	panel(30,625,349,156)
 	txt(49,656,label,19,CYAN)
 	var hand_label:="正手" if g.planned_hand==1 else "反手"
+	if g.round_head: hand_label="头顶正手"
 	var locked:bool=incoming and g.locked_hand!=0
 	if locked: hand_label+="已锁定"
 	txt(129,655,hand_label if incoming else "按住蓄力",16,LIME if locked else PALE)
@@ -203,19 +204,22 @@ func _draw():
 func stroke_readout(a):
 	var t:float=a.stroke_time
 	var stage:="架拍"
+	if a.pivot>.01 and t<-.19: stage="转身跨步" if a.pivot<.98 else "背网架拍"
 	if t>-.19: stage="倒拍" if a.current_style==a.Stroke.OVERHEAD else "引拍"
 	if t>=-.105: stage="提肘"
 	if t>=-.052: stage="挥拍"
 	if t>=0.: stage="触球"
 	if t>.008: stage="随挥"
 	if t>.18: stage="收拍"
-	if t>.33: stage="回位"
+	if t>.07 and a.pivot>.01: stage="转身回位"
+	if t>.375: stage="回位"
 	var s:Vector3=a.shoulder_position
 	var e:Vector3=a.elbow_position
 	var w:Vector3=a.grip_position
 	var r:Vector3=a.sweet_spot
 	panel(1172,421,238,114)
-	txt(1192,451,("正手  ·  " if a.stroke_hand==1 else "反手  ·  ")+stage,19,LIME)
+	var side_label:="头顶正手" if a.around_head else ("正手" if a.stroke_hand==1 else "反手")
+	txt(1192,451,side_label+"  ·  "+stage,19,LIME)
 	txt(1192,484,"大臂与小臂",17,PALE)
 	txt(1192,516,"小臂与拍杆",17,PALE)
 	txt(1330,484,"%.0f°"%rad_to_deg((s-e).angle_to(w-e)),19,WHITE)

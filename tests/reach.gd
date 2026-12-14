@@ -29,6 +29,7 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	var a=g.players[0]
 	var base:Vector3=a.position
 	var hand:int=g.locked_hand
+	var overhead_left:bool=g.round_head
 	g.update_aim_preview(1.)
 	var expected:Vector3=g.aim_velocity
 	for i in 600:
@@ -38,7 +39,8 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	check(g.rally==1 and g.receiver==1,"miss "+label)
 	if g.rally!=1: return
 	count+=1
-	check(hand==a.struck_hand and hand==(-1 if delta.x<-.0001 else 1),"changed hands "+label)
+	check(hand==a.struck_hand and hand==(-1 if delta.x<-.0001 and not overhead_left else 1),"changed hands "+label)
+	if overhead_left: check(delta.x>=-1. and g.start.y>1.80,"invalid round-head "+label)
 	var tip:Vector3=a.to_global(a.rig.get_bone_global_pose(a.bones["Grip"])*Vector3(0,.535,0))
 	var dist:=tip.distance_to(g.start)
 	worst=maxf(worst,dist)
