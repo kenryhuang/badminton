@@ -18,3 +18,8 @@ static func singles_out(p:Vector3)->bool:
 static func height(x:float)->float:
 	var t:=minf(absf(x)/DOUBLES,1.)
 	return lerpf(CENTER,POST,t*t)
+
+
+static func service_out(p:Vector3,side:int,score:int)->bool:
+	var box:=side if score%2==0 else -side
+	return singles_out(p) or -p.z*side<SHORT_SERVICE-.000001 or p.x*box>LINE*.5+.000001

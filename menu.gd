@@ -1,0 +1,386 @@
+extends "res://hud.gd"
+const Tour=preload("res://tour.gd")
+enum {HOME,PLAYER,VENUE,DRAW,REPLACE}
+const PAPER=Color("eaf4ff")
+const DIM=Color("8baacc")
+const BASE=Color("091930")
+const RULE=Color("2a4361")
+func _process(dt):
+	if not visible or page not in [HOME,PLAYER,VENUE]: return
+	for athlete in game.players:
+		if athlete.visible: athlete.pose(dt)
+
+var page:=HOME
+var mode:=0
+var hero_id:=0
+var venue:=0
+var focus:=0
+var panel_id:=0
+var event
+var saved
+var areas:=[]
+var fade:=GradientTexture2D.new()
+
+func _ready():
+	super()
+	var blend:=Gradient.new()
+	blend.offsets=PackedFloat32Array([0.,.31,.60,1.])
+	blend.colors=PackedColorArray([Color("040e21"),Color("06152af9"),Color("08183068"),Color("04163105")])
+	fade.gradient=blend
+	fade.width=1024
+	fade.height=2
+
+func open_home():
+	if saved==null:
+		var old=Tour.new()
+		if old.load_progress(): saved=old
+	game.pause=false
+	game.tour=null
+	game.profiles=[]
+	game.server=0
+	game.scores=[0,0]
+	game.best=0
+	game.reset()
+	game.hud.hide()
+	show()
+	transition(HOME,3 if saved and not saved.d.done else 0)
+
+func transition(next:int,index:=0):
+	page=next
+	focus=index
+	areas.clear()
+	preview()
+	queue_redraw()
+
+func preview():
+	var a=game.arena
+	var cam:Camera3D=a.cam
+	var p=game.players[0]
+	var q=game.players[1]
+	p.visible=page in [PLAYER,HOME,VENUE]
+	q.visible=page in [HOME,VENUE]
+	a.bird.hide()
+	a.ring.hide()
+	a.footprint.hide()
+	a.spot.hide()
+	a.reach_ring.hide()
+	for item in a.traces+a.path: item.hide()
+	for athlete in game.players:
+		athlete.reset_motion()
+		athlete.serving=false
+		athlete.pose(0.)
+	var h:=Tour.hero(focus if page==PLAYER else (0 if page==HOME else hero_id))
+	p.uniform(h.kit,h.trim)
+	q.uniform("ff483d","ffcc56")
+	a.set_venue(focus if page==VENUE else (0 if page==HOME else venue))
+	cam.fov=39
+	p.position=Vector3(.64,0,3.75)
+	q.position=Vector3(-.55,0,-3.6)
+	if page==PLAYER:
+		p.position=Vector3(0,0,4.25)
+		cam.position=Vector3(-1.84,1.54,.09)
+		cam.look_at(Vector3(.02,1.,4.25))
+	elif page==VENUE:
+		cam.position=Vector3(6.9,7.6,10.2)
+		cam.look_at(Vector3(-2.88,.05,1.3))
+	else:
+		cam.position=Vector3(-4.5,4.15,10.2)
+		cam.look_at(Vector3(-2.42,1.21,.5))
+
+func show_draw(t):
+	event=t
+	saved=t
+	mode=t.d.mode
+	venue=t.d.venue
+	hero_id=t.d.id
+	game.tour=null
+	game.hud.hide()
+	show()
+	panel_id=0
+	transition(DRAW)
+
+func start_game():
+	hide()
+	game.hud.show()
+	for athlete in game.players: athlete.show()
+	var a=game.arena
+	a.bird.show()
+	a.ring.show()
+	a.footprint.show()
+	a.cam_z=12.02
+	a.focus_y=1.18
+	if mode==Tour.PRACTICE:
+		game.tour=null
+		game.players[0].reach_radius=game.player_reach
+		game.players[0].height_m=game.player_height_m
+		game.players[1].reach_radius=game.opponent_reach
+		game.players[0].uniform("0988fc","50f5ff")
+		game.arena.set_venue(0)
+		game.players[1].uniform("ff483d","ffcc56")
+		game.reset()
+	else: game.play_event(event)
+
+func create_event():
+	var t:=Tour.new()
+	t.new_event(mode,hero_id,venue)
+	game.save_ok=t.save_progress()
+	show_draw(t)
+
+func accept():
+	match page:
+		HOME:
+			if focus==3:
+				show_draw(saved)
+				return
+			mode=focus
+			if mode==Tour.PRACTICE: start_game()
+			else: transition(PLAYER,hero_id)
+		PLAYER:
+			hero_id=focus
+			transition(VENUE,venue)
+		VENUE:
+			venue=focus
+			if saved and not saved.d.done: transition(REPLACE)
+			else: create_event()
+		REPLACE: create_event()
+		DRAW:
+			if event.d.done: open_home()
+			else: start_game()
+
+func back():
+	match page:
+		PLAYER: transition(HOME,mode)
+		VENUE: transition(PLAYER,hero_id)
+		REPLACE: transition(VENUE,venue)
+		DRAW: open_home()
+
+func select_option(i:int):
+	if focus==i: return
+	focus=i
+	if page in [PLAYER,VENUE]: preview()
+	queue_redraw()
+
+func handle(e):
+	if e is InputEventMouseMotion or e is InputEventMouseButton:
+		for area in areas:
+			if not area[0].has_point(e.position): continue
+			var id:int=area[1]
+			if id>=0: select_option(id)
+			if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
+				if id==-2: back()
+				elif id==-3: cycle_draw()
+				else: accept()
+			return
+		return
+	if not e is InputEventKey or e.echo or not e.pressed: return
+	match e.keycode:
+		KEY_ESCAPE,KEY_BACKSPACE: back()
+		KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: accept()
+		KEY_TAB,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_W,KEY_S,KEY_A,KEY_D:
+			if page==DRAW: cycle_draw()
+			elif page!=REPLACE:
+				var n:int=[4 if saved else 3,4,3][page]
+				var delta:=-1 if e.keycode in [KEY_UP,KEY_LEFT,KEY_A,KEY_W] else 1
+				select_option(posmod(focus+delta,n))
+		KEY_F11:
+			var w=get_window()
+			w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+
+func cycle_draw():
+	panel_id=(panel_id+1)%(3 if event.groups() else (4 if mode==Tour.CHAMP else 2))
+	queue_redraw()
+
+func line(x:float,y:float,x2:float,y2:float,c:=RULE,w:=1.):
+	draw_line(Vector2(x,y),Vector2(x2,y2),c,w,true)
+
+func action(x:int,y:int,w:int,s:String,id:int,active:=false):
+	areas.append([Rect2(x,y,w,54),id])
+	panel(x,y,w,54,LIME if active else Color("1b3552"),7)
+	txt(x+w*.5,y+35,s,19,INK if active else WHITE,false,true)
+
+func _draw():
+	areas.clear()
+	if page in [DRAW,REPLACE]: draw_rect(Rect2(0,0,1440,810),Color("051123ea"))
+	elif page==PLAYER: draw_texture_rect(fade,Rect2(0,0,890,810),false)
+	else: draw_texture_rect(fade,Rect2(0,0,1440,810),false)
+	draw_rect(Rect2(0,0,1440,88),Color("061327ce"))
+	stripe(66,56,LIME)
+	txt(107,60,"AERO",36,WHITE,true)
+	line(220,29,220,60,Color("47617d"))
+	txt(246,54,"羽球巡回赛",21)
+	txt(1338,53,"v0.24",18,LIME,true)
+	if page!=HOME:
+		txt(1042,54,Tour.MODES[mode]+"    /    单打    /    三局两胜",18,PAPER)
+	else: txt(1076,54,"S I N G L E S    /    2 0 2 6",16,WHITE,true)
+	match page:
+		HOME: home()
+		PLAYER: selection()
+		VENUE: selection()
+		REPLACE:
+			txt(720,335,"已有未结束的赛事",40,WHITE,false,true)
+			txt(720,397,"开始新赛事会替换「%s · %s」的进度。"%[Tour.MODES[saved.d.mode],saved.stage()],22,PALE,false,true)
+			action(482,450,220,"返回选场   Esc",-2)
+			action(729,450,230,"替换并抽签   Enter",-1,true)
+		DRAW: draw_event()
+	if page not in [DRAW,REPLACE]:
+		draw_rect(Rect2(0,710,1440,100),Color("061327ee"))
+		if page!=HOME: action(68,733,168,"返回   Esc",-2)
+		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击",17,PALE)
+		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else ("选择赛场     →" if page==PLAYER else "生成签表     →"),-1,true)
+
+func icon(x:float,y:float,id:int,c:Color):
+	if id==0:
+		draw_polyline(PackedVector2Array([Vector2(x-12,y-13),Vector2(x+12,y-13),Vector2(x+10,y),Vector2(x,y+7),Vector2(x-10,y),Vector2(x-12,y-13)]),c,2.6,true)
+		for i in [-1,1]:
+			line(x+12*i,y-9,x+19*i,y-9,c,2.5)
+			line(x+19*i,y-9,x+17*i,y-2,c,2.5)
+			line(x+17*i,y-2,x+9*i,y+2,c,2.5)
+		line(x,y+6,x,y+14,c,3.)
+		line(x-10,y+14,x+10,y+14,c,3.)
+	elif id==1:
+		for i in [-1,1]:
+			for j in [-1,1]: line(x-18,y+i*10+j*5,x-6,y+i*10+j*5,c,2.6)
+			line(x-6,y+i*5,x-6,y+i*15,c,2.6)
+			line(x-6,y+i*10,x+6,y+i*10,c,2.6)
+		line(x+6,y-10,x+6,y+10,c,2.6)
+		line(x+6,y,x+18,y,c,2.6)
+	else:
+		draw_arc(Vector2(x,y),16,0,TAU,48,c,2.6,true)
+		if id==2: draw_arc(Vector2(x,y),8,0,TAU,32,c,2.3,true)
+		draw_circle(Vector2(x,y),3,c)
+		if id==3:
+			line(x,y,x,y-10,c,2.4)
+			line(x,y,x+8,y+4,c,2.4)
+
+func home():
+	txt(68,151,"01    /    COMPETITION",17,CYAN,true)
+	txt(64,219,"选择赛制",52)
+	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","自由对打 · 不限比分"]
+	var labels=Tour.MODES.duplicate()
+	if saved:
+		labels.append("赛事回顾" if saved.d.done else "继续赛事")
+		desc.append(Tour.MODES[saved.d.mode]+" · "+(saved.d.outcome if saved.d.done else saved.stage()))
+	for j in labels.size():
+		var y:int=260+j*101
+		var on:=j==focus
+		var c:=INK if on else WHITE
+		areas.append([Rect2(68,y,473,89),j])
+		panel(68,y,473,89,LIME if on else Color("132b47ee"),9)
+		icon(115,y+45,j,c if on else CYAN)
+		txt(159,y+38,labels[j],25,c)
+		txt(159,y+67,desc[j],17,Color("27431c") if on else PALE)
+		txt(491,y+55,"›",37,c,true)
+	if not saved: txt(70,620,"每局 21 分    /    三局两胜",19,PALE)
+
+func stats(x:int,y:int,p:Dictionary,w:int):
+	var values=["%d cm"%p.height,"%.2f m"%(p.reach*.01),"%.2f m/s"%p.speed,str(p.stamina),str(p.power)]
+	for i in 5:
+		var yy:=y+i*48
+		txt(x,yy,["身高","臂展","移动速度","耐力","力量"][i],18,PALE)
+		var fraction:float=[p.height/205.,p.reach/170.,p.speed/5.6,p.stamina*.01,p.power*.01][i]
+		panel(x+97,yy-11,w-203,6,RULE,3)
+		panel(x+97,yy-11,(w-203)*fraction,6,CYAN if i<3 else LIME,3)
+		txt(x+w-85,yy,values[i],18,WHITE,true)
+
+func selection():
+	var choose:=page==PLAYER
+	txt(68,151,"02    /    PLAYER" if choose else "03    /    VENUE",17,CYAN,true)
+	txt(64,219,"选择球员" if choose else "选择赛场",52)
+	for j in (4 if choose else 3):
+		var y:int=262+j*95
+		var on:=j==focus
+		areas.append([Rect2(68,y,413,80),j])
+		panel(68,y,413,80,LIME if on else Color("132b47f5"),8)
+		txt(95,y+49,"0%d"%(j+1),21,INK if on else DIM,true)
+		txt(155,y+50,Tour.HEROES[j][0] if choose else Tour.VENUES[j],26,INK if on else WHITE)
+		if choose: txt(364,y+48,Tour.HEROES[j][1],19,INK if on else PALE)
+		else: draw_circle(Vector2(438,y+40),13,Color(game.arena.SURFACES[j][0]))
+	if choose:
+		panel(950,238,422,346,Color("091a32f6"))
+		txt(980,291,"球员属性",25)
+		txt(1250,291,"右手持拍",17,CYAN)
+		line(980,312,1342,312)
+		stats(980,360,Tour.hero(focus),362)
+	else:
+		txt(70,615,"参赛球员    "+Tour.HEROES[hero_id][0]+"    /    "+Tour.HEROES[hero_id][1],21)
+		txt(70,654,"标准单打场地    13.40 m × 5.18 m",17,PALE)
+
+func draw_event():
+	var d:Dictionary=event.d
+	var done:bool=d.done
+	var group:bool=event.groups()
+	txt(68,144,Tour.VENUES[venue]+"    /    "+Tour.MODES[mode],19,CYAN)
+	txt(65,210,d.outcome if done else event.stage(),45,LIME if done else WHITE)
+	txt(1296,192,"赛程   %02d / %02d"%[d.round+1,5 if mode==0 else 4],19,PALE,false,true)
+	panel(68,246,735,432,BASE)
+	panel(826,246,546,432,Color("112843"))
+	var history:bool=panel_id==(2 if group else 1)
+	var show_groups:bool=group or panel_id>=2
+	var group_index:int=panel_id if group else panel_id-2
+	txt(98,292,"我的战绩" if history else (["A 组排名","B 组排名"][group_index] if show_groups else "本轮对阵"),24)
+	action(598,256,177,"切换视图   Tab",-3)
+	line(98,322,773,322)
+	if history:
+		if d.history.is_empty(): txt(100,396,"首场比赛尚未结束",20,PALE)
+		for j in d.history.size():
+			var r=d.history[j]
+			var y:int=373+j*63
+			txt(98,y,r.stage,18,PALE)
+			txt(283,y,r.name,20)
+			txt(388,y,score_line(r.sets),20,WHITE,true)
+			txt(730,y,"胜" if r.won else "负",20,LIME if r.won else RED)
+	elif show_groups:
+		var rows=event.standings(group_index*4)
+		for j in 5: txt([100,161,382,514,653][j],361,["位","球员","胜 / 负","净胜局","净胜分"][j],17,DIM)
+		for j in rows.size():
+			var row=rows[j]
+			var y:int=414+j*55
+			if row.id==0: panel(88,y-32,693,46,Color("1a3a53"),5)
+			txt(105,y,str(j+1),22,LIME if j<2 else DIM,true)
+			txt(161,y,d.roster[row.id].name+("   ·   我" if row.id==0 else ""),21,CYAN if row.id==0 else WHITE)
+			txt(392,y,"%d / %d"%[row.won,row.lost],21,WHITE,true)
+			txt(531,y,"%+d"%row.gd,21,WHITE,true)
+			txt(677,y,"%+d"%row.pd,21,WHITE,true)
+		txt(98,650,"每组前两名出线，半决赛由小组第一对阵另一组第二。",17,PALE)
+	else:
+		var pairs=event.pairs()
+		for j in pairs.size():
+			var pair=pairs[j]
+			var y:int=356+j*40
+			if 0 in pair: panel(90,y-26,688,36,Color("1a3a53"),4)
+			txt(105,y,"%02d"%(j+1),17,PALE,true)
+			txt(179,y,d.roster[pair[0]].name,19,CYAN if pair[0]==0 else WHITE)
+			txt(375,y,"VS",16,DIM,true)
+			txt(519,y,d.roster[pair[1]].name,19,CYAN if pair[1]==0 else WHITE)
+			if 0 in pair: txt(681,y,"本场",17,LIME)
+		if pairs.size()<8: txt(98,643,"胜者晋级下一轮" if pairs.size()>1 else "决赛胜者获得冠军",17,PALE)
+	if done:
+		txt(864,299,"赛事战绩",25)
+		if d.outcome=="冠军": icon(1315,291,0,LIME)
+		var wins:=0
+		for r in d.history:
+			if r.won: wins+=1
+		txt(865,396,"%d 胜    %d 负"%[wins,d.history.size()-wins],41,LIME)
+		txt(865,462,"最后一场    "+d.roster[0].name+"  vs  "+d.history.back().name,20)
+		txt(865,515,score_line(d.sets),27,WHITE,true)
+		txt(865,627,"按 Tab 查看每场比分",19,PALE)
+	else:
+		var p=event.profile(event.rival())
+		txt(860,296,"本场对手",20,PALE)
+		txt(860,352,p.name,36)
+		txt(998,349,p.style,19,CYAN)
+		txt(1254,349,"LV. %d"%p.level,23,LIME,true)
+		line(860,374,1336,374)
+		stats(861,417,p,474)
+		txt(861,654,"我方    "+d.roster[0].name+"    /    "+d.roster[0].style,18,PALE)
+	action(68,721,180,"主菜单   Esc",-2)
+	var bottom:="已保存赛事进度" if game.save_ok else "进度仅在本次运行中保留"
+	if d.active and not done: bottom+="     ·     局数 %d – %d      比分 %d – %d"%(d.games+d.score)
+	elif not d.history.is_empty(): bottom+="     ·     上场 "+score_line(d.history.back().sets)
+	txt(280,756,bottom,18,PALE)
+	action(1074,721,298,"返回主菜单     →" if done else ("继续比赛     →" if d.active else "开始比赛     →"),-1,true)
+
+func score_line(sets:Array)->String:
+	var parts=[]
+	for s in sets: parts.append("%d-%d"%s)
+	return "    ".join(parts)

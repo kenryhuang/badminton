@@ -495,3 +495,15 @@ func pose(dt:float):
 		if path.size()>9: path.pop_back()
 	elif not path.is_empty(): path.pop_back()
 	strike_age+=dt
+
+
+func uniform(base:String,trim:String):
+	# Preserve the original Blender surfaces for practice and subsequent selections.
+	for part in model.find_children("*","MeshInstance3D",true,false):
+		for i in part.mesh.get_surface_count():
+			var mat=part.mesh.surface_get_material(i)
+			if mat==null or not mat.resource_name in ["0988FC","50F5FF","0948B8","FF483D","FFCC56","B22246"]: continue
+			var kit=mat.duplicate()
+			kit.albedo_color=Color(trim) if mat.resource_name in ["50F5FF","FFCC56"] else Color(base)
+			if mat.resource_name in ["0948B8","B22246"]: kit.albedo_color=Color(base).darkened(.46)
+			part.set_surface_override_material(i,kit)
