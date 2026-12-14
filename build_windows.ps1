@@ -53,12 +53,12 @@ try {
     } finally { $stream.Dispose() }
 
     # Exercise the staged executable itself without an adjacent Aero.pck.
-    foreach ($case in @('wrist','swing','pivot','step','tour','settings','stance','motion','smash','power','aim','replay','reach','court_test','audio_timing')) {
+    foreach ($case in @('wrist','swing','pivot','step','tour','settings','stance','motion','smash','power','controls','flight_test','jump','aim','replay','reach','court_test','audio_timing')) {
         $log = "$build\verify-$case.log"
         if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
         $argsList = "--headless --log-file `"$log`" -s `"$PSScriptRoot\tests\$case.gd`" --quit-after 20"
         $proc = Start-Process -FilePath $exe -WorkingDirectory $stage -ArgumentList $argsList -WindowStyle Hidden -Wait -PassThru
-        $expected = if ($case -eq 'wrist') { 'guard samples \d+ failures 0' } elseif ($case -eq 'motion') { 'Rig contacts checked: 40  failed: 0' } elseif ($case -eq 'smash') { 'Smash tests failed: 0' } elseif ($case -eq 'court_test') { 'Court tests failed: 0' } elseif ($case -eq 'audio_timing') { 'Audio timing tests failed: 0' } else { "$case tests failed: 0" }
+        $expected = if ($case -eq 'wrist') { 'guard samples \d+ failures 0' } elseif ($case -eq 'motion') { 'Rig contacts checked: 40  failed: 0' } elseif ($case -eq 'controls') { 'Input tests failed: 0' } elseif ($case -eq 'flight_test') { 'Flight tests failed: 0' } elseif ($case -eq 'smash') { 'Smash tests failed: 0' } elseif ($case -eq 'court_test') { 'Court tests failed: 0' } elseif ($case -eq 'audio_timing') { 'Audio timing tests failed: 0' } else { "$case tests failed: 0" }
         if ($proc.ExitCode -ne 0 -or (Select-String -Quiet -Path $log -Pattern 'SCRIPT ERROR') -or !(Select-String -Quiet -Path $log -Pattern $expected)) { throw "$case failed" }
     }
     # Publish the exact tested engine and pack to both everyday launch paths.

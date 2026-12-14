@@ -83,7 +83,10 @@ func test_game():
 	check(not m.visible and g.players[0].visible and g.players[1].visible and g.hud.visible,"match visible")
 	check(g.players[0].reach_radius==1.61 and g.run_speed(0)==4.22,"attributes")
 	var v=g.player_flight(Vector3(0,2.4,4),g.F.SMASH,.5).v.length()
-	check(v>94,"power")
+	check(v>g.F.launch_speed(g.F.SMASH,.5),"power bonus")
+	var full:float=g.player_flight(Vector3(0,2.4,4),g.F.SMASH,1.).v.length()
+	check(is_equal_approx(full*3.6,350.),"tournament smash speed limit")
+	check(full>g.player_flight(Vector3(0,2.4,4),g.F.SMASH,.99).v.length(),"late charge still matters")
 	g.spend(0,.5)
 	check(g.run_speed(0)<4.22,"fatigue")
 	var first_end=t.d.end

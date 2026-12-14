@@ -105,7 +105,7 @@ var aim_velocity:=Vector3.ZERO
 var aim_kind:=F.CLEAR
 var aim_result:=""
 var preview_wait:=0.0
-var speed:=.82
+var speed:=1.0
 var review_swing:=false
 var sounds=[]
 const SYNC_FILE:="user://audio_sync.cfg"
@@ -212,7 +212,11 @@ func height_delta(i:int)->float:
 
 func apply_power(outgoing,i:int,kind:int):
 	if tour and kind in [F.SMASH,F.KILL,F.CLEAR,F.DRIVE,F.LIFT]:
-		outgoing.v*=clampf(1.+(profiles[i].power-84)*.0035,.88,1.07)*(.90+.1*energy[i])
+		var base:float=outgoing.v.length()
+		var bonus:=clampf((profiles[i].power-84)*.0035,-.12,.07)
+		# Taper positive bonuses near the ceiling so the last bit of charge still counts.
+		var gain:=minf(base*bonus,(F.MAX_KMH/3.6-base)*.5)
+		outgoing.v=outgoing.v.normalized()*(base+gain)*(.90+.1*energy[i])
 	return outgoing
 
 func spend(i:int,amount:float):

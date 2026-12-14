@@ -12,6 +12,10 @@ func finish(f):
 	return f
 
 func _init():
+	for kind in [F.SMASH,F.DRIVE,F.KILL,F.CLEAR,F.SERVE]:
+		check(is_equal_approx(F.launch_speed(kind,.1)*3.6,100.),"10% launch "+F.NAMES[kind])
+	for pair in [[0.,80.],[.1,100.],[.25,175.],[.5,300.],[.75,325.],[1.,350.]]:
+		check(is_equal_approx(F.launch_speed(F.SMASH,pair[0])*3.6,pair[1]),"smash curve "+str(pair[0]))
 	var samples:=0
 	for k in F.DATA.size():
 		var p:=Vector3(.8,2.4,4.5)
@@ -22,11 +26,12 @@ func _init():
 			for d in [-1.,0.,1.]:
 				var previous:=0.
 				var unit:Vector3=F.shot(p,k,1,x,d,0.).v.normalized()
-				for level in [0.,.25,.5,.75,1.]:
+				for level in [0.,.1,.25,.5,.75,1.]:
 					var v:Vector3=F.shot(p,k,1,x,d,level).v
 					var other:Vector3=F.shot(Vector3(p.x,p.y,-p.z),k,-1,x,d,level).v
 					check(v.z<0 and other.is_equal_approx(Vector3(v.x,v.y,-v.z)),"wrong court side")
 					check(is_equal_approx(v.length(),F.launch_speed(k,level)),"aim changed speed")
+					check(v.length()*3.6<=350.001,"launch cap "+F.NAMES[k])
 					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
 					check(v.normalized().distance_to(unit)<.00001,"power changed direction")
 					if k in [F.CLEAR,F.LIFT]: check(v.y>0,"upward stroke")

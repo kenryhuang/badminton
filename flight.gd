@@ -6,20 +6,21 @@ const K := 0.245
 const GRAV := Vector3(0,-9.81,0)
 const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","高发球","短发球"]
 enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SERVE, SHORT }
-# Tap, half charge and full charge in m/s, then horizontal steering limit in degrees.
-# No aiming input, quality roll or target position is used to compute speed.
+# Speeds at 0%, 10%, 50%, 100% charge (km/h), then steering limit (degrees).
+# Keep touch shots slow enough to play just over the net.
+const MAX_KMH:=350.
 const DATA := [
-	[26.,44.,62.,16.],   # clear
-	[14.,28.,36.,23.],   # drop
-	[21.,38.,55.,18.],   # drive
-	[58.,94.,114.,18.],  # smash
-	[15.,30.,46.,21.],   # lift
-	[4.6,7.,10.,36.],    # net
-	[5.5,9.,13.,57.],    # cross
-	[18.,42.,68.,35.],   # kill
-	[8.,15.,26.,26.],    # block
-	[28.,40.,55.,21.],   # high serve
-	[9.,13.5,18.,32.]    # short serve
+	[90.,100.,158.4,240.,16.],     # clear
+	[50.4,60.48,100.8,129.6,23.],  # drop
+	[80.,100.,180.,270.,18.],      # drive
+	[80.,100.,300.,MAX_KMH,18.],   # smash
+	[54.,64.8,108.,175.,21.],      # lift
+	[16.56,18.288,25.2,36.,36.],   # net
+	[19.8,22.32,32.4,46.8,57.],    # cross
+	[72.,100.,200.,300.,35.],      # kill
+	[28.8,33.84,54.,93.6,26.],     # block
+	[90.,100.,144.,210.,21.],      # high serve
+	[32.4,35.64,48.6,64.8,32.]     # short serve
 ]
 var p := Vector3.ZERO
 var v := Vector3.ZERO
@@ -58,8 +59,10 @@ func step()->void:
 
 static func launch_speed(kind:int,power:float)->float:
 	var row:Array=DATA[kind]
-	var t:=clampf(power,0.,1.)*2.
-	return lerpf(row[0],row[1],t) if t<1. else lerpf(row[1],row[2],t-1.)
+	var t:=clampf(power,0.,1.)
+	if t<=.1: return lerpf(row[0],row[1],t/.1)/3.6
+	if t<=.5: return lerpf(row[1],row[2],(t-.1)/.4)/3.6
+	return lerpf(row[2],row[3],(t-.5)/.5)/3.6
 
 # Signed world-space bearing, measured from the forward direction of each side.
 static func bearing(origin:Vector3,kind:int,steer:float)->float:
@@ -68,7 +71,7 @@ static func bearing(origin:Vector3,kind:int,steer:float)->float:
 	if kind==CROSS: center=across*39.
 	if kind==SERVE: center=across*14.
 	if kind==SHORT: center=across*24.
-	return lerpf(center,signf(steer)*float(DATA[kind][3]),minf(absf(steer),1.))
+	return lerpf(center,signf(steer)*float(DATA[kind][4]),minf(absf(steer),1.))
 
 # W flattens a high arc or eases a downward stroke. S does the opposite.
 # A higher contact opens a steeper attack cone. Neither power nor the
@@ -92,9 +95,9 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 		SMASH:
 			# From the back line a standing stroke has less downward range.
 			var rear:=smoothstep(4.65,5.95,z)
-			var base:=.85 if jump else .785-.13*rear
+			var base:=.82 if jump else .74-.21*rear
 			var deep:=.43 if jump else .57-.1*rear
-			var steep:=.92 if jump else .85-.13*rear
+			var steep:=.865 if jump else .79-.21*rear
 			return -attack*lerpf(base,deep if d>0 else steep,absf(d))
 		KILL: return -attack*clampf(.71-d*(.32 if jump else .21),.28,.94)
 		BLOCK: return clampf(scoop+4.+d*7.,-8.,78.)
