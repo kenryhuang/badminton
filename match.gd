@@ -70,6 +70,7 @@ var pitch:=0.0
 var start:=Vector3.ZERO
 var timer:=0.0
 var delay:=0.0
+var trail_time:=0.
 # One input belongs to one shot. Horizontal steering blends the default
 # line toward a sideline. Positive depth is toward the far baseline.
 const TAP_STEP:=.08
@@ -83,7 +84,7 @@ var depth_aim:=0.0
 @export_range(.5,2.,.01) var opponent_reach:float=Athlete.DEFAULT_REACH
 const NORMAL_REACH=2.44
 const JUMP_REACH=2.98
-const JUMP_G=9.81
+const JUMP_G=Athlete.JUMP_G
 @export_group("玩家跨步")
 @export_range(1.20,2.30,.01) var player_height_m:=1.80
 @export_range(.25,1.20,.01) var player_step_ratio:=1.0
@@ -107,6 +108,7 @@ var aim_result:=""
 var preview_wait:=0.0
 var speed:=1.0
 var review_swing:=false
+var show_rig:=false
 var sounds=[]
 const SYNC_FILE:="user://audio_sync.cfg"
 const MAX_LEAD_MS:=200
@@ -253,6 +255,7 @@ func reset():
 	var s=players[server]
 	ball=F.new(s.to_global(Vector3(.206,1.09,-.575)),Vector3.ZERO)
 	arena.tail.clear()
+	trail_time=0.
 	arena.update_view(self,0)
 
 func aiming()->bool:
@@ -275,6 +278,7 @@ func clear_choice():
 		if jump_time<0 and players[0].position.y<=0:
 			jump_time=2
 			players[0].knee_bend=0
+			players[0].launch_time=-1.
 		if phase==PLAY and receiver==0:
 			plan_stance(stance_for(players[0]))
 	steer_keys.clear()
@@ -325,6 +329,10 @@ func _input(event):
 			if phase==READY:
 				if pause: clear_choice()
 				else: wind_up(slot==2,power)
+		return
+	if key==KEY_B:
+		show_rig=not show_rig
+		hud.queue_redraw()
 		return
 	if replay.active:
 		if key in [KEY_SPACE,KEY_ESCAPE]: replay.stop(self)
@@ -497,6 +505,7 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	if last_jump:
 		last=("正手" if h==1 else "反手")+("跳杀" if kind in [F.SMASH,F.KILL] else "腾空"+F.NAMES[kind])
 	arena.tail.clear()
+	trail_time=0.
 	# A selected angle and locked power survive the opponent's contact.
 	if index==0: clear_choice()
 	preview_wait=0
@@ -684,22 +693,22 @@ func request_jump():
 	meet=sample[2]
 	destination=stance_mark(intercept,locked_hand,1)
 	jump_height=intercept.y-2.37
-	jump_time=ball.elapsed-meet
+	jump_time=ball.elapsed+delay-meet
 	selected=F.choose(slot,intercept,expected_velocity)
 	preview_wait=0.0
 
+# Include the unconsumed fraction of the 240 Hz flight tick. At quarter
+# speed several animation updates can otherwise share the same flight time.
 func update_jump(dt:float):
 	if jump_time>=.6: return
 	var a=players[0]
-	var span:=sqrt(2.0*jump_height/JUMP_G)
-	jump_time=ball.elapsed+dt-meet if jump_order else jump_time+dt
-	a.position.y=maxf(0,jump_height-.5*JUMP_G*jump_time*jump_time)
-	var bend_time:float=absf(jump_time)-span
-	a.knee_bend=.105*sin(PI*clampf(bend_time/.145,0,1))
+	jump_time=ball.elapsed+delay+dt-meet if jump_order else jump_time+dt
+	var span:float=a.jump_pose(jump_height,jump_time)
 	if jump_time>span and jump_order:
 		jump_order=false
 	if jump_time>span+.145:
 		a.knee_bend=0
+		a.launch_time=-1.
 		jump_time=2
 
 func plan_stance(hand:int):
@@ -835,7 +844,7 @@ func movement(dt:float):
 			if i==0 and not assist and moved:
 				manual_intercept()
 				selected=F.choose(maxi(0,slot),intercept,expected_velocity)
-			var until:float=maxf(meet,earliest_hit)-ball.elapsed-dt
+			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt
 			if not stepping: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
 			if i==0:
 				var outgoing:=F.direction(intercept,selected,1,aim,depth_aim,jump_order,behind_body(intercept))
@@ -913,8 +922,10 @@ func finish(fault:bool,reason:String):
 # integrates exactly the same ramp as the simulation.
 func review_span()->float:
 	if phase==PLAY and receiver==0 and locked_hand!=0:
+		if jump_order and selected==F.SMASH: return .48
 		if step_used and step_chosen: return players[0].step_duration+.21
 		return .52 if locked_hand<0 and intercept.y>1.80 else .17
+	if players[0].landing_span>0. and players[0].strike_age<.64: return .49
 	return .42 if players[0].struck_hand<0 and players[0].hit.y>1.80 and phase==PLAY else .17
 
 func playback_rate()->float:
@@ -939,6 +950,10 @@ func seconds_to_contact()->float:
 
 func tick(dt:float,wall_dt:float=-1):
 	var capture:=phase==PLAY or (phase==READY and serve_clock>=0)
+	# A winning smash can reach the floor before the player's second
+	# foot lands. Save the remaining live poses with the shuttle at rest.
+	if phase==OVER and winner==0 and players[0].landing_span>0. and players[0].strike_age<.51:
+		capture=true
 	var before:=rally
 	timer+=dt
 	update_jump(dt)
@@ -981,8 +996,12 @@ func tick(dt:float,wall_dt:float=-1):
 				# Leave the shuttle at the strings for the impact frame even
 				# when a low scoop fell on an odd 240 Hz trajectory sample.
 				if rally!=before: break
-		arena.tail.push_front(ball.p)
-		if arena.tail.size()>12: arena.tail.pop_back()
+		# Retain the original trail duration at higher motion rates.
+		trail_time+=held
+		if trail_time>=1./120. or arena.tail.is_empty():
+			trail_time=fmod(trail_time,1./120.)
+			arena.tail.push_front(ball.p)
+			if arena.tail.size()>12: arena.tail.pop_back()
 	cue_impact(dt,held)
 	for a in players: a.pose(dt)
 	if capture: replay.capture(self,dt,rally!=before)

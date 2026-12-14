@@ -47,6 +47,8 @@ func stripe(x:float,y:float,c:Color):
 func _draw():
 	if game==null or game.ball==null: return
 	var g=game
+	if g.show_rig:
+		for athlete in g.players: draw_rig(athlete,g.arena.cam)
 	if g.replay.active:
 		draw_replay()
 		return
@@ -210,6 +212,37 @@ func corner_controls(incoming:bool):
 	small_key(1313,744,"T",false,32)
 	txt(1354,760,"常速" if g.speed==1 else "慢速",15)
 
+# Project actual bone poses, including poses restored from replay snapshots.
+const LINKS:=[
+	["Hip","Lumbar","Chest","Thorax","CollarL","Neck","Head","Crown"],
+	["Hip","ThighL","CalfL","ShoeL","ToeL","ToeLTip"],
+	["Hip","ThighR","CalfR","ShoeR","ToeR","ToeRTip"],
+	["ArmL","ScapulaL","CollarL","ScapulaR","ArmR"],
+	["ArmL","WristL","HandL","PalmL"],
+	["ArmR","WristR","HandR","Grip","Strings"]]
+
+func draw_rig(a,cam:Camera3D,width:=2.4):
+	var xy:={}
+	var sk:Skeleton3D=a.rig
+	for name in a.bones:
+		var pose:=sk.global_transform*sk.get_bone_global_pose(a.bones[name])
+		xy[name]=cam.unproject_position(pose.origin)
+		match name:
+			"Grip": xy["Strings"]=cam.unproject_position(pose*(Vector3.UP*a.Stroke.LENGTH))
+			"HandL": xy["PalmL"]=cam.unproject_position(pose*(Vector3.UP*.085))
+			"Head": xy["Crown"]=cam.unproject_position(pose*(Vector3.UP*.25))
+			"ToeL","ToeR": xy[name+"Tip"]=cam.unproject_position(pose*(Vector3.UP*.099))
+	for link in LINKS:
+		var color:=LIME if link.back()=="Strings" else CYAN
+		for i in range(1,link.size()):
+			var p:Vector2=xy[link[i-1]]
+			var q:Vector2=xy[link[i]]
+			draw_line(p,q,INK,width+2.6,true)
+			draw_line(p,q,color,width,true)
+	for name in ["Hip","Lumbar","Chest","Thorax","Neck","ArmL","ArmR","WristL","WristR","HandL","Grip","ThighL","ThighR","CalfL","CalfR","ShoeL","ShoeR","Strings"]:
+		draw_circle(xy[name],width*1.85,INK,true,-1,true)
+		draw_circle(xy[name],width*1.22,LIME if name in ["ArmR","WristR","Grip","Strings"] else WHITE,true,-1,true)
+
 func stroke_readout(a):
 	var t:float=a.stroke_time
 	var stage:="架拍"
@@ -331,7 +364,7 @@ func help_screen():
 	for j in 4:
 		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
 		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
-	txt(356,714,"选招后遇高球，按空格起跳。未选招时空格智能回击，发球时空格发高球。",17,LIME)
+	txt(356,714,"B 显示骨骼    空格发高球或智能回击，选招后遇高球可按空格起跳。",17,LIME)
 
 func profile(p:Vector3)->Vector2:
 	return Vector2(1291-p.z*14.7,317-p.y*minf(11,75/maxf(1,game.apex)))
@@ -368,7 +401,7 @@ func draw_replay():
 	panel(36,30,289,64,NAVY,10)
 	stripe(56,71,LIME)
 	txt(101,71,"得分回放",25,WHITE)
-	txt(239,71,"%.1f×"%r.RATE,25,LIME,true)
+	txt(228,71,"%.2f×"%r.RATE,25,LIME,true)
 	panel(562,30,316,64,NAVY,10)
 	txt(591,70,"玩家",21,CYAN)
 	txt(720,72,"%d    :    %d"%game.scores,29,WHITE,true,true)

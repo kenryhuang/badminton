@@ -111,5 +111,28 @@ func run():
 		if g.receiver==1: break
 		g.tick(DT,DT)
 	check(g.last_jump and g.last_power>.99,"queued jump did not hit")
+	# Check both the legacy clock and the game's 240 Hz clock. At 1/4
+	# speed several distinct skeleton poses must fit in one flight step.
+	for hz in [120,240]:
+		for rate in [1.,.25]:
+			feed(6.12)
+			key(KEY_I)
+			key(KEY_SPACE)
+			key(KEY_SPACE,false)
+			var prior:float=-1.
+			var samples:=0
+			var dt:float=rate/hz
+			for i in int(4./dt):
+				g.tick(dt,1./hz)
+				var t:float=g.players[0].stroke_time
+				if t>-.32 and t<-.004:
+					if samples>0: check(absf(t-prior-dt)<.00001,"uneven jump clock")
+					samples+=1
+				prior=t
+				if g.receiver==1: break
+			check(samples>=floori(.315/dt) and g.last_jump,"jump incomplete")
+			var a=g.players[0]
+			check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"high-rate contact")
+			print("Jump clock ",hz," Hz at ",rate,"x samples ",samples)
 	print("Jump tests failed: ",errors)
 	quit(mini(1,errors))

@@ -1,9 +1,9 @@
 extends RefCounted
 ## Visual snapshots only. Playback never advances the shuttle, AI, RNG or score.
-const RATE:=.4
+const RATE:=.25
 const LEAD_IN:=.55
 const HOLD:=.65
-const LIMIT:=1200
+const LIMIT:=2400
 
 class Pose:
 	var position:Vector3
