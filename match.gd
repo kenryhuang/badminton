@@ -54,10 +54,20 @@ var start:=Vector3.ZERO
 var timer:=0.0
 var delay:=0.0
 # One input belongs to one shot. Horizontal steering blends the default
-# line toward a sideline. Vertical trim rotates the actual launch velocity.
+# line toward a sideline. Positive depth is toward the far baseline.
 const STEER_KEYS=[KEY_A,KEY_D,KEY_W,KEY_S]
 var aim:=0.0
-var tilt:=0.0
+var depth_aim:=0.0
+const NORMAL_REACH=2.44
+const JUMP_REACH=2.98
+const JUMP_G=9.81
+var high_points:Array=[]
+var jump_order:=false
+var jump_queued:=false
+var jump_time:=2.0
+var jump_height:=0.0
+var jump_hint:=""
+var last_jump:=false
 var steer_keys:Dictionary={}
 var aim_path:=PackedVector3Array()
 var aim_velocity:=Vector3.ZERO
@@ -71,7 +81,7 @@ var recording:=false
 var random=RandomNumberGenerator.new()
 
 func _ready():
-	get_window().title="AERO v%s · 羽球练习赛 · WASD 瞄准版"%ProjectSettings.get_setting("application/config/version")
+	get_window().title="AERO v%s · 羽球练习赛 · 击球音效版"%ProjectSettings.get_setting("application/config/version")
 	random.randomize()
 	arena=Arena.new()
 	add_child(arena)
@@ -96,6 +106,12 @@ func _ready():
 		trial()
 
 func reset():
+	jump_order=false
+	jump_queued=false
+	last_jump=false
+	jump_time=2.0
+	jump_height=0
+	high_points.clear()
 	pose_view=0
 	phase=READY
 	serve_clock=-1
@@ -121,9 +137,18 @@ func aiming()->bool:
 	return (phase==READY and server==0 and (slot>=0 or serve_clock>=0)) or (phase==PLAY and slot>=0)
 
 func clear_choice():
+	jump_queued=false
+	jump_hint=""
+	if jump_order:
+		jump_order=false
+		if jump_time<0 and players[0].position.y<=0:
+			jump_time=2
+			players[0].knee_bend=0
+		if phase==PLAY and receiver==0:
+			plan_stance(stance_for(players[0]))
 	steer_keys.clear()
 	aim=0
-	tilt=0
+	depth_aim=0
 	aim_path.clear()
 	preview_wait=0
 	locked_hand=0
@@ -209,6 +234,9 @@ func _input(event):
 	if phase==PLAY and key in SLOTS:
 		if key!=KEY_SPACE:
 			begin_charge(SLOTS.find(key))
+		elif slot>=0:
+			if receiver==0: request_jump()
+			else: jump_queued=true
 		else:
 			start_aim()
 			charging=false
@@ -224,9 +252,9 @@ func adjust_angle(key:int,held_delta:float):
 		aim=clampf(aim+(-step if key==KEY_A else step),-1,1)
 		if steer_keys.has(KEY_A) and steer_keys.has(KEY_D): aim=0
 	else:
-		var step:=1.0 if held_delta==0 else held_delta*22.0
-		tilt=clampf(tilt+(-step if key==KEY_S else step),-8,8)
-		if steer_keys.has(KEY_W) and steer_keys.has(KEY_S): tilt=0
+		var step:=.32 if held_delta==0 else held_delta*3.4
+		depth_aim=clampf(depth_aim+(-step if key==KEY_S else step),-1,1)
+		if steer_keys.has(KEY_W) and steer_keys.has(KEY_S): depth_aim=0
 	if held_delta==0: preview_wait=0
 
 func horizontal_target(origin:Vector3,kind:int,incoming:Vector3)->float:
@@ -235,14 +263,10 @@ func horizontal_target(origin:Vector3,kind:int,incoming:Vector3)->float:
 	if kind>=F.SERVE: usual=-signf(origin.x)*1.43
 	return lerpf(usual,signf(aim)*2.38,absf(aim))
 
-func player_launch(origin:Vector3,kind:int,incoming:Vector3,quality:float,strength:float)->Vector3:
+func player_flight(origin:Vector3,kind:int,incoming:Vector3,quality:float,strength:float):
 	var target:=horizontal_target(origin,kind,incoming)
-	var v:=F.solve(origin,kind,1,target,0,quality,strength)
-	if tilt==0: return v
-	# Rotate in the outgoing flight plane. Do not add power when lifting.
-	var elevation:=clampf(asin(v.normalized().y)+deg_to_rad(tilt),deg_to_rad(-85),deg_to_rad(85))
-	var forward:=Vector3(v.x,0,v.z).normalized()
-	return v.length()*(forward*cos(elevation)+Vector3.UP*sin(elevation))
+	var goal:=F.player_depth(origin,kind,depth_aim,strength,jump_order)
+	return F.shot(origin,kind,1,target,0,quality,strength,goal)
 
 func update_aim_preview(dt:float):
 	# A preselected shot has no contact point until the AI has returned.
@@ -259,8 +283,8 @@ func update_aim_preview(dt:float):
 	if serving:
 		kind=F.SHORT if (serve_short if serve_clock>=0 else slot==2) else F.SERVE
 		if serve_clock>=0: strength=serve_strength
-	aim_velocity=player_launch(origin,kind,expected_velocity.normalized(),1.0,strength)
-	var ghost=F.new(origin,aim_velocity)
+	var ghost=player_flight(origin,kind,expected_velocity.normalized(),1.0,strength)
+	aim_velocity=ghost.v
 	aim_path.clear()
 	aim_path.append(origin)
 	for i in 1200:
@@ -284,16 +308,20 @@ func serve(short_serve:bool,force_ratio:=.5):
 func fire(index:int,kind:int,x:float,d:float,quality:float,h:int,force_ratio:=.5):
 	var a=players[index]
 	var origin:Vector3=ball.p
-	var vector:=player_launch(origin,kind,ball.v.normalized(),quality,force_ratio) if index==0 else F.solve(origin,kind,a.side,x,d,quality,force_ratio)
+	var outgoing=player_flight(origin,kind,ball.v.normalized(),quality,force_ratio) if index==0 else F.shot(origin,kind,a.side,x,d,quality,force_ratio)
+	var vector:Vector3=outgoing.v
 	last_power=force_ratio if index==0 and slot>0 else -1.0
 	if recording: print("DEMO ",timer," ",index," ",F.NAMES[kind]," ",origin," ",vector.length()*3.6)
 	if kind<F.SERVE:
 		# Late contact / fast incoming shuttles reduce control of the outgoing angle.
 		vector=vector.rotated(Vector3.UP,random.randf_range(-.077,.077)*(1-quality))
 		vector.y+=random.randf_range(-1.14,.69)*(1-quality)
+	last_jump=index==0 and jump_order and a.position.y>.12
+	if index==0: jump_order=false
 	a.strike(origin,h,kind,force_ratio)
 	phase=PLAY
-	ball=F.new(origin,vector)
+	ball=outgoing
+	ball.v=vector
 	receiver=1-index
 	rally+=1
 	launch=vector.length()*3.6
@@ -301,7 +329,9 @@ func fire(index:int,kind:int,x:float,d:float,quality:float,h:int,force_ratio:=.5
 	pitch=rad_to_deg(asin(vector.normalized().y))
 	last=("正手" if h==1 else "反手")+F.NAMES[kind]
 	if kind>=F.SERVE: last=F.NAMES[kind]
-	play_sound(1 if kind in [F.SMASH,F.KILL] else 0)
+	if last_jump:
+		last=("正手" if h==1 else "反手")+("跳杀" if kind in [F.SMASH,F.KILL] else "腾空"+F.NAMES[kind])
+	play_sound(impact_sound(kind,last_power,last_jump))
 	arena.tail.clear()
 	# A selected angle and locked power survive the opponent's contact.
 	if index==0: clear_choice()
@@ -314,9 +344,10 @@ func stance_for(a)->int:
 
 func plan():
 	earliest_hit=0.0
-	var ghost=F.new(ball.p,ball.v)
+	var ghost=F.new(ball.p,ball.v,ball.drag)
 	reaction=.095 if receiver==0 else random.randf_range(.14,.27)
 	candidates.clear()
+	high_points.clear()
 	var samples=[]
 	var step:=0
 	while not (ghost.landed or ghost.hit_net) and ghost.elapsed<5:
@@ -325,7 +356,10 @@ func plan():
 		if step%4: continue
 		samples.append(ghost.p)
 		var p:Vector3=ghost.p
-		if p.z*players[receiver].side<.32 or p.y>2.62 or p.y<.27: continue
+		if p.z*players[receiver].side<.32 or p.y<.27: continue
+		if receiver==0 and p.y>=2.68 and p.y<=JUMP_REACH and ghost.v.y<0:
+			high_points.append([p,ghost.v,ghost.elapsed])
+		if p.y>(NORMAL_REACH if receiver==0 else 2.62): continue
 		candidates.append([p,ghost.v,ghost.elapsed])
 	landing=ghost.p
 	apex=ghost.peak
@@ -339,7 +373,62 @@ func plan():
 			start_aim()
 			slot=0
 		if slot>=0: lock_stance()
+		if jump_queued: request_jump()
 	selected=F.choose(maxi(0,slot),intercept,expected_velocity)
+
+func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
+	var side:=hand*team
+	var body_x:=p.x-STANCE_GAP*side
+	body_x=minf(body_x,landing.x) if side>0 else maxf(body_x,landing.x)
+	var space:=lerpf(.92,.51,smoothstep(1.33,2.12,p.y))
+	return Vector3(clampf(body_x,-2.76,2.76),0,team*clampf(absf(p.z)+space,.62,6.93))
+
+# Select a real earlier point on the incoming shuttle's descending path.
+# The launch must leave enough time to reach the apex and the correct side.
+func jump_sample()->Array:
+	if jump_order or jump_time<.45 or locked_hand==0: return []
+	for sample in high_points:
+		var p:Vector3=sample[0]
+		var eta:float=sample[2]-ball.elapsed
+		var rise:=sqrt(2.0*(p.y-2.37)/JUMP_G)
+		if eta<rise or sample[2]>=meet or sample[2]<earliest_hit: continue
+		var mark:=stance_mark(p,locked_hand,1)
+		var run_time:float=players[0].position.distance_to(mark)/4.69
+		if run_time+maxf(0,reaction-ball.elapsed)>eta+.01: continue
+		if absf(mark.x-p.x)>.63: continue
+		return sample
+	return []
+
+func request_jump():
+	jump_queued=false
+	if jump_order: return
+	var sample:=jump_sample()
+	if sample.is_empty():
+		jump_hint="来球偏低" if high_points.is_empty() else "起跳时机不足"
+		return
+	jump_order=true
+	intercept=sample[0]
+	expected_velocity=sample[1]
+	meet=sample[2]
+	destination=stance_mark(intercept,locked_hand,1)
+	jump_height=intercept.y-2.37
+	jump_time=ball.elapsed-meet
+	selected=F.choose(slot,intercept,expected_velocity)
+	preview_wait=0.0
+
+func update_jump(dt:float):
+	if jump_time>=.6: return
+	var a=players[0]
+	var span:=sqrt(2.0*jump_height/JUMP_G)
+	jump_time=ball.elapsed+dt-meet if jump_order else jump_time+dt
+	a.position.y=maxf(0,jump_height-.5*JUMP_G*jump_time*jump_time)
+	var bend_time:float=absf(jump_time)-span
+	a.knee_bend=.105*sin(PI*clampf(bend_time/.145,0,1))
+	if jump_time>span and jump_order:
+		jump_order=false
+	if jump_time>span+.145:
+		a.knee_bend=0
+		jump_time=2
 
 func plan_stance(hand:int):
 	var a=players[receiver]
@@ -356,11 +445,7 @@ func plan_stance(hand:int):
 		if when<ball.elapsed-F.DT: continue
 		# The landing point chooses the hand. A diagonal return can be
 		# intercepted well before landing, so align the racket at contact.
-		var side:int=hand*a.side
-		var body_x:=p.x-STANCE_GAP*side
-		body_x=minf(body_x,landing.x) if side>0 else maxf(body_x,landing.x)
-		var space:=lerpf(.92,.51,smoothstep(1.33,2.12,p.y))
-		var mark:=Vector3(clampf(body_x,-2.76,2.76),0,a.side*clampf(absf(p.z)+space,.62,6.93))
+		var mark:=stance_mark(p,hand,a.side)
 		var run_time:float=a.position.distance_to(mark)/(4.69 if receiver==0 else 3.7)
 		var cost:=maxf(0,run_time+maxf(reaction,ball.elapsed)-when)*7.5+absf(p.y-2.39)*.24+when*.34
 		if cost<best_cost:
@@ -421,6 +506,8 @@ func movement(dt:float):
 			mark=Vector3(0,0,a.side*3.19)
 			rate=3.27
 		if i==0 and receiver==0: mark=limit_stance(mark,a.position.x)
+		# Do not start running back to base while still descending.
+		if i==0 and a.position.y>0 and not jump_order: mark=a.position
 		a.move_to(mark,rate,dt)
 		if i==0 and receiver==0 and locked_hand==0:
 			var side:=stance_for(a)
@@ -433,7 +520,8 @@ func return_ball():
 	var a=players[receiver]
 	var p:Vector3=ball.p
 	var relative:Vector3=a.to_local(p)
-	if p.z*a.side<.22 or p.y>2.67 or p.y<.19: return
+	var reach:float=2.67 if receiver==1 else NORMAL_REACH+a.position.y
+	if p.z*a.side<.22 or p.y>reach or p.y<.19: return
 	var gap:=Vector2(relative.x,relative.z).length()
 	# Even a reachable smash can pass a player who has not reacted yet.
 	if ball.elapsed<reaction+.05: return
@@ -496,6 +584,7 @@ func seconds_to_contact()->float:
 
 func tick(dt:float,wall_dt:float=-1):
 	timer+=dt
+	update_jump(dt)
 	# Use real key duration even during swing slow motion.
 	var held:=wall_dt if wall_dt>=0 else dt/speed
 	if aiming():
@@ -549,29 +638,62 @@ func _process(dt):
 		update_aim_preview(dt)
 	hud.queue_redraw()
 
+# The default power on automatic returns is not a held key.
+func impact_sound(kind:int,manual_power:float,airborne:bool)->int:
+	var smash:=kind==F.SMASH or (kind==F.KILL and airborne)
+	return 1 if smash or manual_power>=.5-.00001 else 0
+
+# Dry cork slap. A broadband crack and a short low-mid punch share one onset.
+func hard_hit_sound()->AudioStreamWAV:
+	var wav:=AudioStreamWAV.new()
+	wav.format=AudioStreamWAV.FORMAT_16_BITS
+	wav.mix_rate=48000
+	var rng:=RandomNumberGenerator.new()
+	rng.seed=1327
+	var pcm:=PackedByteArray()
+	var count:=roundi(.042*wav.mix_rate)
+	pcm.resize(2*count)
+	var fast:=0.
+	var slow:=0.
+	for i in count:
+		var t:=float(i)/wav.mix_rate
+		var noise:=rng.randf_range(-1,1)
+		fast+=.61*(noise-fast)
+		slow+=.16*(noise-slow)
+		var snap:=1.65*(fast-slow)*exp(-202*t)+.38*(noise-fast)*exp(-530*t)
+		var thump:=.64*sin(TAU*(585.-13100.*t)*t)*exp(-290*t)
+		var crack:=.40*sin(TAU*(2175.-25500.*t)*t)*exp(-405*t)
+		var y:=tanh(2.6*(snap+thump+crack))*minf(1.,t*24000.)*exp(-42*t)
+		pcm.encode_s16(i*2,roundi(y*31000))
+	wav.data=pcm
+	return wav
+
 func create_audio():
-	var rng=RandomNumberGenerator.new()
+	var rng:=RandomNumberGenerator.new()
 	rng.seed=331
 	for j in 4:
-		var wav=AudioStreamWAV.new()
+		var voice:=AudioStreamPlayer.new()
+		add_child(voice)
+		sounds.append(voice)
+		if j==1:
+			voice.stream=hard_hit_sound()
+			continue
+		var wav:=AudioStreamWAV.new()
 		wav.format=AudioStreamWAV.FORMAT_16_BITS
 		wav.mix_rate=24000
-		var data=PackedByteArray()
+		var data:=PackedByteArray()
 		data.resize(14400)
 		for i in 7200:
 			var t:=i/24000.0
 			var y:=0.0
-			if j<2:
-				y=(.36*sin(TAU*(860-2600*t)*t)+.57*rng.randf_range(-1,1))*exp(-t*(49 if j else 80))
+			if j==0:
+				y=(.36*sin(TAU*(860-2600*t)*t)+.57*rng.randf_range(-1,1))*exp(-t*80)
 			else:
 				var hz:float=(660 if t<.095 else 988) if j==2 else (440 if t<.095 else 330)
 				y=.19*sin(TAU*hz*t)*exp(-9*fmod(t,.095))*clampf((.25-t)*12,0,1)
 			data.encode_s16(i*2,roundi(y*26500))
 		wav.data=data
-		var voice=AudioStreamPlayer.new()
-		add_child(voice)
 		voice.stream=wav
-		sounds.append(voice)
 
 func play_sound(idx:int):
 	if DisplayServer.get_name()!="headless" and (not automation or recording): sounds[idx].play()
@@ -584,6 +706,7 @@ func trial():
 	var reasons={}
 	var worst:=0.0
 	var dist_count:=0
+	var jumps:=0
 	var points:=200
 	for i in points:
 		reset()
@@ -596,12 +719,17 @@ func trial():
 				# Also exercise partial turns and combined vertical steering.
 				if i>=100:
 					aim*=.72
-					tilt=[1.0,0.0,-1.0][(i+rally)%3]
+					depth_aim=[.55,0.0,-.55][(i+rally)%3]
+				if i%2==0 and slot==4:
+					lock_stance()
+					request_jump()
 			var before=rally
 			tick(1.0/120)
 			if rally!=before:
-				counts[last]=counts.get(last,0)+1
 				var striker=players[1-receiver]
+				if last_jump: jumps+=1
+				var technique:String=("正手" if striker.struck_hand>0 else "反手")+F.NAMES[striker.struck_kind]
+				counts[technique]=counts.get(technique,0)+1
 				var error:float=striker.to_global(striker.sweet_spot).distance_to(start)
 				if error>.005:
 					dist_count+=1
@@ -614,8 +742,8 @@ func trial():
 		reasons[result]=reasons.get(result,0)+1
 		total+=rally
 	print("max contact error ",worst," miss count ",dist_count)
-	print(points," points; total ",total," best ",best," score ",scores," ",reasons," ",counts)
-	get_tree().quit(0 if total>120 and dist_count==0 and counts.size()==18 and scores[0]>0 and scores[1]>0 else 2)
+	print(points," points; jumps ",jumps," total ",total," best ",best," score ",scores," ",reasons," ",counts)
+	get_tree().quit(0 if total>120 and jumps>0 and dist_count==0 and counts.size()==18 and scores[0]>0 and scores[1]>0 else 2)
 
 func preview():
 	automation=true

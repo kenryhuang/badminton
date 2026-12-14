@@ -22,13 +22,14 @@ func tap(code:int):
 	key(code,false)
 
 func incoming():
+	g.server=1
 	g.reset()
 	g.random.seed=157
 	g.phase=g.PLAY
 	g.receiver=0
 	g.players[0].position=Vector3(0,0,3.6)
 	var p:=Vector3(0,2.42,-4.5)
-	g.ball=F.new(p,F.solve(p,F.CLEAR,-1,.2,0,1))
+	g.ball=F.shot(p,F.CLEAR,-1,.2,0,1)
 	g.plan()
 
 func take_shot(direction:int)->Vector3:
@@ -47,11 +48,11 @@ func take_shot(direction:int)->Vector3:
 		if g.receiver!=0 or g.phase!=g.PLAY: break
 		g.tick(DT,DT)
 	check(g.receiver==1 and g.rally==1,"no contact")
-	check(g.slot<0 and g.aim==0 and g.tilt==0 and g.steer_keys.is_empty(),"aim leaked")
+	check(g.slot<0 and g.aim==0 and g.depth_aim==0 and g.steer_keys.is_empty(),"aim leaked")
 	check(is_equal_approx(g.last_power,.5),"adjusting aim changed power")
 	check(preview.angle_to(g.ball.v)<deg_to_rad(3.0),"preview direction")
 	print("launch ",direction," yaw %.2f elevation %.2f landing "%[rad_to_deg(atan2(g.ball.v.x,-g.ball.v.z)),g.pitch],g.landing)
-	return Vector3(g.landing.x,g.pitch,g.ball.v.length())
+	return Vector3(g.landing.x,-g.landing.z,g.ball.v.length())
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -70,14 +71,14 @@ func run():
 	var hand:int=g.locked_hand
 	tap(KEY_D)
 	tap(KEY_W)
-	check(g.aim>0 and g.tilt>0,"sub-frame diagonal tap")
+	check(g.aim>0 and g.depth_aim>0,"sub-frame diagonal tap")
 	var first:float=g.aim
 	key(KEY_D)
 	for i in 26: g.tick(DT,DT)
 	key(KEY_D,false)
 	check(g.aim>first and g.locked_hand==hand and g.players[0].position.x==x,"steering moved player")
 	tap(KEY_BACKSPACE)
-	check(not g.aiming() and g.tilt==0 and g.aim==0,"cancel")
+	check(not g.aiming() and g.depth_aim==0 and g.aim==0,"cancel")
 	# No second key-down is required when switching from feet to aim.
 	key(KEY_D)
 	key(KEY_W)
@@ -85,16 +86,16 @@ func run():
 	var before:Vector3=g.players[0].position
 	key(KEY_L)
 	for i in 24: g.tick(DT,DT)
-	check(g.players[0].position==before and g.aim>.36 and g.tilt>1,"held keys did not transfer to aim")
+	check(g.players[0].position==before and g.aim>.36 and g.depth_aim>.32,"held keys did not transfer to aim")
 	key(KEY_L,false)
 	key(KEY_D,false)
 	key(KEY_W,false)
 	var held_power:float=g.power
 	var held_aim:float=g.aim
-	var held_tilt:float=g.tilt
+	var held_depth_aim:float=g.depth_aim
 	tap(KEY_S)
 	tap(KEY_A)
-	check(g.power==held_power and g.tilt<held_tilt and g.aim<held_aim,"release must lock power only")
+	check(g.power==held_power and g.depth_aim<held_depth_aim and g.aim<held_aim,"release must lock power only")
 	var line:float=g.aim
 	key(KEY_UP)
 	for i in 4: g.tick(DT,DT)
@@ -108,8 +109,9 @@ func run():
 	var up:=take_shot(KEY_W)
 	var down:=take_shot(KEY_S)
 	check(left.x< -1.8 and right.x>1.8,"left/right landing")
-	check(up.y>center.y+5 and down.y<center.y-5,"up/down pitch")
-	check(absf(up.z-down.z)<.2,"pitch altered speed")
+	check(up.y>center.y+.18 and down.y<center.y-1,"deep and short targets")
+	check(up.z>down.z,"a deeper clear needs more speed")
+	g.server=0
 	g.reset()
 	key(KEY_J)
 	tap(KEY_W)
@@ -119,7 +121,7 @@ func run():
 		g.tick(DT,DT)
 		if g.phase==g.PLAY: break
 	key(KEY_D,false)
-	check(g.pitch>49.5 and g.ball.v.x>0,"steer through serve windup")
+	check(-g.landing.z>4.75 and g.ball.v.x>0,"steer through serve windup")
 	tap(KEY_K)
 	tap(KEY_A)
 	for i in 600:
@@ -130,9 +132,9 @@ func run():
 	for kind in F.DATA.size():
 		var origin:=Vector3(.3,1.7,1.5 if kind in [F.CROSS,F.NET,F.BLOCK,F.KILL,F.LIFT] else 4.0)
 		g.aim=-1
-		var v1:Vector3=g.player_launch(origin,kind,Vector3.ZERO,1,.5)
+		var v1:Vector3=g.player_flight(origin,kind,Vector3.ZERO,1,.5).v
 		g.aim=1
-		var v2:Vector3=g.player_launch(origin,kind,Vector3.ZERO,1,.5)
+		var v2:Vector3=g.player_flight(origin,kind,Vector3.ZERO,1,.5).v
 		check(v1.x<0 and v2.x>0,"steering ignored for "+F.NAMES[kind])
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))

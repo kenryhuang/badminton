@@ -26,7 +26,7 @@ func incoming(x:float,from_x:float=0):
 	game.receiver=0
 	player.position=Vector3(0,0,3.5)
 	var origin:=Vector3(from_x,2.45,-4.8)
-	game.ball=F.new(origin,F.solve(origin,F.CLEAR,-1,x,0,1))
+	game.ball=F.shot(origin,F.CLEAR,-1,x,0,1)
 	game.plan()
 
 func exercise():
