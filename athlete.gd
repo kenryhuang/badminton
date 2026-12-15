@@ -1,4 +1,7 @@
 extends Node3D
+const Footwork=preload("res://footwork.gd")
+var footwork:=Footwork.new()
+var foot_mix:=0.
 const Stroke=preload("res://stroke.gd")
 const F=preload("res://flight.gd")
 # Horizontal racket coverage in metres. The feet translate the centre,
@@ -142,7 +145,13 @@ func release_step(dt:float):
 	step_blend=move_toward(step_blend,0.,dt*4.7)
 	if step_blend<=0.: step_duration=0.
 
+func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float):
+	footwork=Footwork.new()
+	footwork.begin(self,landing,point,mark,reaction,eta,speed)
+
 func reset_motion():
+	footwork=Footwork.new()
+	foot_mix=0.
 	step_duration=0.
 	step_blend=0.
 	step_time=0.
@@ -397,6 +406,13 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		var turning:=pivot*(2.62 if s>0 else 2.18)
 		shoe_yaw=lerpf(-s*.21,2.62 if s>0 else 2.18,pivot)
 		bend=Basis(Vector3.UP,turning)*Vector3(.26*s,0,-1)
+	if foot_mix>0.:
+		var i:=1 if s>0 else 0
+		foot=foot.lerp(footwork.shoes[i],foot_mix)
+		foot.y+=sin(PI*footwork.recovery)*footwork.lunge*(.116 if s>0 else .059)
+		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],foot_mix)
+		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.angles[i])
+		bend=bend.normalized().slerp(pole,foot_mix)
 	if step_blend>0.:
 		var progress:=step_time/step_duration
 		var travel:=global_basis.inverse()*(step_to-step_from)
@@ -452,11 +468,20 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		elevation*=1.-smash_air
 	var heel:=maxf(point_toes,minf(.57,elevation*5.2))
 	var toe:=maxf(point_toes,minf(heel,maxf(0.,elevation-.068)*2.8))
+	if s>0 and foot_mix>0.:
+		var rock:=footwork.heel_roll*foot_mix
+		heel=lerpf(heel,-.19,rock)
+		toe=lerpf(toe,-.14,rock)
 	orient("Shoe"+key,facing*Basis(Vector3.RIGHT,-heel))
 	orient("Toe"+key,facing*Basis(Vector3.RIGHT,-toe))
 
-func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float):
-	var grip:=shoulder+(goal-shoulder).limit_length(Stroke.ARM-.001)
+func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float,ribs:Basis,support:float):
+	# Ease into full extension as the balance arm rises to guide a high ball.
+	var reach_to:=goal-shoulder
+	var extra:=reach_to.length()-(Stroke.ARM-.031)
+	if extra>0.:
+		reach_to=reach_to.normalized()*(Stroke.ARM-.001-.03*exp(-extra/.03))
+	var grip:=shoulder+reach_to
 	var elbow:=joint(shoulder,grip,Vector3(-.78,-.88,.56),Stroke.UPPER,Stroke.FOREARM)
 	var arm:=(elbow-shoulder).normalized()
 	var fore:=(grip-elbow).normalized()
@@ -468,7 +493,25 @@ func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float):
 		var f:=Vector3(.18,.85,-.50).normalized().slerp(Vector3(.69,.29,-.67).normalized(),fold)
 		arm=arm.slerp(u,guide)
 		fore=fore.slerp(f,guide)
-	skin_arm("L",down_axis(arm),down_axis(fore))
+	var wrist_frame:=Basis.IDENTITY
+	if support>0.:
+		# Use the chest's horizontal axes, so a low reach does not swing
+		# the free hand across the spine. Flex the elbow toward the front.
+		var angle:=atan2(-ribs.x.z,ribs.x.x)
+		var heading:=Basis(Vector3.UP,angle)
+		var reach:=maxf(footwork.lunge*foot_mix,step_blend)
+		var sway:=sin(gait)*run*(1.-reach)
+		var open:=deg_to_rad(33.+29.*reach+4.*sway)
+		var upper:=Vector3(-sin(open),-cos(open),.09+.10*reach+.10*sway).normalized()
+		var inside:=Vector3(0,.27,-1.).slide(upper).normalized()
+		var flex:=deg_to_rad(64.-33.*reach-5.*sway)
+		var lower:=upper*cos(flex)+inside*sin(flex)
+		arm=arm.slerp(heading*upper,support)
+		fore=fore.slerp(heading*lower,support)
+		# Transport the wrist with the forearm instead of rolling it
+		# around a fixed court axis as the player changes direction.
+		wrist_frame=Basis(Vector3.UP,angle*support)
+	skin_arm("L",down_axis(arm),wrist_frame*down_axis(wrist_frame.transposed()*fore))
 
 # Parallel transport instead of rebuilding a rotation from DOWN to a
 # nearly vertical UP each frame. This removes the half-turn singularity.
@@ -647,6 +690,42 @@ func pose(dt:float):
 		hip.x=lerpf(hip.x,weight_offset.x,step_blend)
 		hip.z=lerpf(hip.z,weight_offset.z,step_blend)
 		hip.y-=step_blend*(.044+.065*sin(PI*step_time/step_duration))
+	# Shift the pelvis over the loaded foot before pushing off. A pickup
+	# rotates the racket hip toward the contact, never the hit target.
+	if footwork.active and not approaching and strike_age>.055:
+		footwork.release(dt)
+	foot_mix=footwork.amount*(1.-smash_air)*(1.-step_blend) if footwork.active else 0.
+	if high_back and not footwork.net: foot_mix*=1.-smoothstep(.05,.83,pivot)
+	if foot_mix>0.:
+		var pressure:=footwork.load*foot_mix
+		# The gameplay reach centre advances faster than the pelvis on
+		# push-off. Keep it independent of the planted animation.
+		hip-=weight_offset*foot_mix*(1.-smoothstep(-.30,-.11,t))
+		hip-=footwork.direction*.071*pressure
+		hip.y+=footwork.bounce*foot_mix
+		var orient:=footwork.orientation*foot_mix*(1.-pivot)
+		pelvis_yaw=lerp_angle(pelvis_yaw,footwork.opening_yaw*.76,orient)
+		yaw=lerp_angle(yaw,footwork.opening_yaw,orient)
+		if footwork.rear and not follow:
+			var turn:=footwork.turn*(1.-pivot)*foot_mix
+			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
+			yaw=lerp_angle(yaw,turn,clampf(absf(turn),0.,1.))
+		var forward:=footwork.lunge*foot_mix
+		if forward>0.:
+			var heading:=Footwork.yaw(footwork.reach)
+			pelvis_yaw=lerp_angle(pelvis_yaw,heading+.64,forward)
+			yaw=lerp_angle(yaw,heading+.32,forward*.74)
+			lean=lerpf(lean,-.39-.20*low,forward)
+			var center:=weight_offset*.39+footwork.reach*.113
+			center.y=.633-.11*low
+			hip=hip.lerp(center,forward)
+		# Flex at the hip to avoid pulling a planted ankle off the court.
+		for i in 2:
+			var socket:=hip+Vector3.RIGHT.rotated(Vector3.UP,pelvis_yaw)*(.109 if i==1 else -.109)
+			var ankle:=footwork.shoes[i]
+			var span2:=Footwork.flat(socket-ankle).length_squared()
+			var ceiling:=ankle.y+sqrt(maxf(.21,.834*.834-span2))
+			hip.y=lerpf(hip.y,minf(hip.y,ceiling),foot_mix)
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
@@ -767,26 +846,29 @@ func pose(dt:float):
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-free_collar.x*.145-free_scapula.x*.086
 	var balance:=Vector3(-.39,.99,-.43+cos(gait)*run*.18)
-	var guide:=Vector3(-.21,1.77,-.52) if overhead and h==1 else Vector3(-.53,1.05,.22)
-	if h<0: guide=Vector3(.33,1.09,.31)
-	if compact and not service: guide=Vector3(-.54,1.17,.34)
-	if shot==F.DRIVE: guide=Vector3(-.59,1.24,-.07)
-	if service: guide=Vector3(.206,1.09,-.575)
-	var retract:=Vector3(-.38,1.03,-.21) if h>0 else Vector3(.52,1.14,.18)
-	balance=balance.lerp(guide.lerp(retract,release),weight if not service else maxf(weight,1.0-release))
-	if overhead and h==1 and not compact:
+	var support:=0.
+	if service:
+		balance=balance.lerp(Vector3(.206,1.09,-.575).lerp(Vector3(-.38,1.03,-.21),release),maxf(weight,1.-release))
+	elif overhead and h==1 and not compact:
+		if footwork.active and approaching:
+			support=smoothstep(.0,.10,footwork.age)*(1.-smoothstep(-.68,-.37,t))
+		var guide:=Vector3(-.21,1.77,-.52)
+		balance=balance.lerp(guide.lerp(Vector3(-.38,1.03,-.21),release),weight)
 		var guide_up:=left+Vector3(-.07,.552,-.366)
 		var fold:=left+ribs*Vector3(.19,-.242,-.233)
 		balance=balance.lerp(guide_up,clampf(load+.50*bow,0,1))
 		var draw_in:=smoothstep(-.164,-.04,t) if smash else smoothstep(-.145,-.028,t)
 		balance=balance.lerp(fold,draw_in*(1.-smoothstep(.04,.275,t)))
-	if under and not service: balance+=Vector3(-.08,.08,.26)*drive
-	if pivot>0.: balance=balance.lerp(left+chest*Vector3(-.30,-.34,-.24),pivot)
+	else:
+		support=smoothstep(.0,.58,weight)
+		if footwork.active and approaching:
+			support=maxf(support,smoothstep(0.,.084,footwork.age))
+		if high_back: support=maxf(support,smoothstep(.0,.4,pivot))
 	var pointing:=smoothstep(-.405,-.235,t)*(1.-smoothstep(.09,.32,t)) if smash else 0.
 	var fold_arm:=smoothstep(-.196,-.025,t)
 	# The guide hand comes down while the racket is still pointing up.
 	fold_arm=lerpf(fold_arm,smoothstep(-.214,-.064,t),smash_air)
-	free_arm(left,balance,pointing,fold_arm)
+	free_arm(left,balance,pointing,fold_arm,ribs,support)
 	var load_weight:=weight if t<0 else 0.0
 	var frame:=Stroke.guard_frame(style,h,load_weight)
 	if high_back:

@@ -1,9 +1,10 @@
 """Run art/sample.gd first, then blender -b --factory-startup -P art/bake.py."""
-import bpy, json, pathlib, math
+import bpy, json, pathlib, math, sys
 from mathutils import Vector, Matrix, Quaternion
 
 root=pathlib.Path(__file__).resolve().parents[1]
-data=json.loads((root/'build/poses.json').read_text(encoding='utf8'))
+steps='--footwork' in sys.argv
+data=json.loads((root/('build/footwork.json' if steps else 'build/poses.json')).read_text(encoding='utf8'))
 bpy.ops.wm.open_mainfile(filepath=str(root/'art/ace.blend'))
 bpy.context.preferences.filepaths.save_version=0
 scene=bpy.context.scene
@@ -42,7 +43,7 @@ rest={n:bones[n].bone.matrix_local.to_3x3() for n in data['names']}
 anim=rig.animation_data_create()
 scene.render.fps=120
 scene.frame_start=1
-scene.frame_end=600
+scene.frame_end=max(len(clip['frames']) for clip in data['actions'])
 worst=0
 clips=[]
 for idx,clip in enumerate(data['actions']):
@@ -68,7 +69,7 @@ for idx,clip in enumerate(data['actions']):
                 p.location=rest[n].transposed() @ (c @ Vector(row[4:])-p.bone.head_local)
                 p.keyframe_insert(data_path='location',frame=f,group=n)
     scene.frame_set(1)
-    scene.frame_set(333)
+    scene.frame_set(clip.get('impact',333))
     err=(racket.matrix_world @ Vector((0,0,.535))-c @ Vector(clip['target'])).length
     print(action.name,'impact error',err)
     worst=max(worst,err)
@@ -76,12 +77,23 @@ for idx,clip in enumerate(data['actions']):
     anim.action=None
 print('Actions checked',len(clips),'worst error',worst)
 anim.action=clips[-1]
-for label,frame in [('向右半侧身',93),('微屈膝',141),('双脚起跳',177),('抬肘架拍',213),
-                    ('反弓收腿',249),('左臂下收',265),('倒拍',281),('顶肘',293),
-                    ('前臂伸展',309),('正面击球',333),('高肘下压',369),('高肘收拍',421),('回到准备位',523),
-                    ('左脚落地',493),('右脚承重',533),('回位',577)]:
-    scene.timeline_markers.new(label,frame=frame)
-scene.frame_set(333)
+if steps:
+    # Each action has its own contact time and covers the recovery.
+    for action,clip in zip(clips,data['actions']):
+        action.use_frame_range=True
+        action.frame_start=1
+        action.frame_end=len(clip['frames'])
+        for name,f in [('开合启动',1),('蹬地',24),('击球',clip['impact']),('回位',clip['impact']+60)]:
+            action.pose_markers.new(name).frame=f
+    anim.action=clips[4]
+    scene.frame_set(data['actions'][4]['impact'])
+else:
+    for label,frame in [('向右半侧身',93),('微屈膝',141),('双脚起跳',177),('抬肘架拍',213),
+                        ('反弓收腿',249),('左臂下收',265),('倒拍',281),('顶肘',293),
+                        ('前臂伸展',309),('正面击球',333),('高肘下压',369),('高肘收拍',421),('回到准备位',523),
+                        ('左脚落地',493),('右脚承重',533),('回位',577)]:
+        scene.timeline_markers.new(label,frame=frame)
+    scene.frame_set(333)
 bpy.context.view_layer.objects.active=rig
 bpy.ops.object.select_all(action='DESELECT')
 rig.select_set(True)
@@ -92,10 +104,11 @@ for area in bpy.context.screen.areas:
         space.shading.color_type='MATERIAL'
         space.overlay.show_floor=True
         view=space.region_3d
-        view.view_location=Vector((0,0,1.46))
-        view.view_distance=4.95
+        view.view_location=Vector((-0.93,1.,.94)) if steps else Vector((0,0,1.46))
+        view.view_distance=6.65 if steps else 4.95
         view.view_rotation=Vector((3.3,-3.0,.92)).to_track_quat('Z','Y')
         view.view_perspective='ORTHO'
     elif area.type=='DOPESHEET_EDITOR':
         area.spaces.active.mode='ACTION'
-bpy.ops.wm.save_as_mainfile(filepath=str(root/'build/Aero-v0.39-Strokes.blend'),compress=True)
+output='build/Aero-v0.43-Footwork.blend' if steps else 'build/Aero-v0.39-Strokes.blend'
+bpy.ops.wm.save_as_mainfile(filepath=str(root/output),compress=True)

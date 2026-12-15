@@ -14,7 +14,14 @@ function Publish-AeroFile([string]$Source, [string]$Target) {
         return
     }
     $previous = "$Target.previous"
-    Move-Item -LiteralPath $Target -Destination $previous -Force
+    try {
+        Move-Item -LiteralPath $Target -Destination $previous -Force -ErrorAction Stop
+    } catch {
+        # An earlier build can still be mapped by Windows under the backup name.
+        if (!(Test-Path -LiteralPath $previous) -or !(Test-Path -LiteralPath $Target)) { throw }
+        $previous = "$Target.previous.$([Guid]::NewGuid().ToString('N'))"
+        Move-Item -LiteralPath $Target -Destination $previous -ErrorAction Stop
+    }
     try {
         Move-Item -LiteralPath $pending -Destination $Target
     } catch {
@@ -53,7 +60,7 @@ try {
     } finally { $stream.Dispose() }
 
     # Exercise the staged executable itself without an adjacent Aero.pck.
-    foreach ($case in @('wrist','swing','pivot','step','tour','settings','stance','motion','smash','power','controls','flight_test','jump','aim','replay','reach','court_test','audio_timing')) {
+    foreach ($case in @('wrist','swing','pivot','step','footwork','start','tour','settings','stance','motion','smash','power','controls','flight_test','jump','aim','replay','reach','court_test','audio_timing')) {
         $log = "$build\verify-$case.log"
         if (Test-Path -LiteralPath $log) { Remove-Item -LiteralPath $log }
         $argsList = "--headless --log-file `"$log`" -s `"$PSScriptRoot\tests\$case.gd`" --quit-after 20"

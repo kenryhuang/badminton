@@ -101,6 +101,8 @@ var jump_height:=0.0
 var jump_hint:=""
 var last_jump:=false
 var steer_keys:Dictionary={}
+var approach_started:=false
+var rear_backhand:=false
 var aim_path:=PackedVector3Array()
 var aim_velocity:=Vector3.ZERO
 var aim_kind:=F.CLEAR
@@ -262,6 +264,7 @@ func aiming()->bool:
 	return (phase==READY and server==0 and (slot>=0 or serve_clock>=0)) or (phase==PLAY and slot>=0)
 
 func clear_choice():
+	rear_backhand=false
 	# A queued step can be withdrawn. A step already taken counts for
 	# the rally even if the player reselects the stroke.
 	if step_used and step_chosen and players[0].step_time==0.:
@@ -370,6 +373,7 @@ func _input(event):
 		if phase==PLAY or (phase==READY and server==0):
 			steer_keys[key]=0.0
 			if aiming(): adjust_angle(key,0.0)
+			elif phase==PLAY and receiver==0: start_approach()
 		return
 	if serve_clock>=0: return
 	if key==KEY_F2 and phase==READY:
@@ -514,21 +518,44 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 func stance_for(a)->int:
 	var dx:float=(landing.x-a.reach_center().x)*a.side
 	if dx>=0.: return FOREHAND
-	if a.side<0 or dx < -ROUND_HEAD_LIMIT: return BACKHAND
+	if a.side<0 or dx < -ROUND_HEAD_LIMIT or (assist and rear_backhand): return BACKHAND
 	# Test the remaining incoming path, not its apex on the opponent's side.
 	# A low left drive still needs the backhand. Once locked, never reclassify.
 	var first:=maxf(reaction+.05,ball.elapsed+(.108 if slot>=0 else F.DT))
+	var left_rear:bool=landing.z-a.reach_center().z>Athlete.Footwork.LEVEL_BAND
 	for sample in candidates:
 		var p:Vector3=sample[0]
 		if sample[2]<first or p.y<=1.80: continue
-		if not assist and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
+		# A left rear overhead needs time to pad, turn and get under the shuttle.
+		# The last reachable high sample is the deadline, not the landing time.
+		if left_rear:
+			var travel:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
+			var setup:=.18 if not approach_started else maxf(.09,.18-a.footwork.age)
+			if sample[2]-ball.elapsed<setup+maxf(0.,travel-.62)/run_speed(0): continue
+		# The player can still run until shot selection freezes manual travel.
+		if not assist and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
 		return FOREHAND
 	return BACKHAND
 
 func wants_round_head(a,h:int)->bool:
 	return a.side==1 and h==FOREHAND and landing.x<a.reach_center().x
 
+# Predict on the opponent's stroke, plant only on the first movement command.
+# A preselected return also starts the approach when assistance is enabled.
+func start_approach():
+	if approach_started: return
+	approach_started=true
+	var a=players[receiver]
+	if receiver==0 and locked_hand==0:
+		plan_stance(stance_for(a))
+	a.plan_footwork(landing,intercept,destination,reaction,meet-ball.elapsed,run_speed(receiver))
+	# Assisted travel closes the lateral gap by design. Do not undo the
+	# chosen backhand just because its run has succeeded.
+	rear_backhand=receiver==0 and assist and a.footwork.entry==Athlete.Footwork.BACK_TURN
+
 func plan():
+	approach_started=false
+	rear_backhand=false
 	step_used=false
 	earliest_hit=0.0
 	var ghost=F.new(ball.p,ball.v)
@@ -567,6 +594,7 @@ func plan():
 		if jump_queued: request_jump()
 		if step_queued: request_step()
 	selected=F.choose(maxi(0,slot),intercept,expected_velocity)
+	if receiver==1 or (slot<0 and not steer_keys.is_empty()): start_approach()
 
 func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
 	var side:=hand*team
@@ -787,6 +815,7 @@ func lock_stance():
 	if locked_hand!=planned_hand or old_round!=round_head: plan_stance(locked_hand)
 	players[0].hand=locked_hand
 	manual_intercept()
+	if assist: start_approach()
 
 func limit_stance(mark:Vector3,current_x:float)->Vector3:
 	# Stop at the prepared position. If already inside the racket gap,
@@ -799,16 +828,21 @@ func limit_stance(mark:Vector3,current_x:float)->Vector3:
 
 func movement(dt:float):
 	# Once a shot is selected both direction sets steer the shuttle.
-	var manual:=Vector3(int(Input.is_key_pressed(KEY_RIGHT))-int(Input.is_key_pressed(KEY_LEFT)),0,int(Input.is_key_pressed(KEY_DOWN))-int(Input.is_key_pressed(KEY_UP)))
-	if aiming(): manual=Vector3.ZERO
+	var manual:=Vector3.ZERO
 	if receiver==0 and slot<0 and (Input.is_key_pressed(KEY_SPACE) or automation):
 		start_aim()
 		slot=0
 	if not aiming():
-		manual.x+=int(steer_keys.has(KEY_D))-int(steer_keys.has(KEY_A))
-		manual.z+=int(steer_keys.has(KEY_S))-int(steer_keys.has(KEY_W))
+		for arrow in ARROW_AIM:
+			if steer_keys.has(arrow) or steer_keys.has(ARROW_AIM[arrow]) or Input.is_key_pressed(arrow) or Input.is_physical_key_pressed(ARROW_AIM[arrow]):
+				match arrow:
+					KEY_LEFT: manual.x-=1.
+					KEY_RIGHT: manual.x+=1.
+					KEY_UP: manual.z-=1.
+					KEY_DOWN: manual.z+=1.
 	if receiver==0:
 		if slot>=0: lock_stance()
+		if manual!=Vector3.ZERO or (slot>=0 and assist): start_approach()
 		selected=F.choose(maxi(0,slot),intercept,expected_velocity)
 	for i in 2:
 		var a=players[i]
@@ -819,7 +853,7 @@ func movement(dt:float):
 			mark+=manual
 			mark.x=clampf(mark.x,-3.23,3.23)
 			mark.z=clampf(mark.z,.36,7.21)
-		elif i==receiver and ball.elapsed>reaction:
+		elif i==receiver and approach_started and ball.elapsed>reaction:
 			mark=destination
 		elif i!=receiver and ball.elapsed>.22:
 			mark=Vector3(0,0,a.side*3.19)
@@ -835,12 +869,22 @@ func movement(dt:float):
 				if a.step_time>=a.step_duration: step_hint="右脚已落地"
 		else:
 			a.release_step(dt)
-			a.move_to(mark,rate,dt)
+			var travel_rate:=rate
+			if i==receiver and approach_started and a.footwork.active:
+				# Accelerate out of the split instead of running through the hop.
+				var split:float=a.footwork.split_time
+				var progress:float=(a.footwork.age+dt*.5)/split
+				var manual_start:=manual!=Vector3.ZERO and i==0
+				travel_rate*=smoothstep(0.,1.,progress*progress) if manual_start else smoothstep(.55,1.,progress)
+			a.move_to(mark,travel_rate,dt)
 		spend(i,a.position.distance_to(before_move)*.006)
 		if i==0 and receiver==0 and locked_hand==0:
 			var side:=stance_for(a)
 			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)
 		if i==receiver:
+			if i==0 and not approach_started and slot<0:
+				a.step_balance(dt,false,intercept,landing,0.)
+				continue
 			if i==0 and not assist and moved:
 				manual_intercept()
 				selected=F.choose(maxi(0,slot),intercept,expected_velocity)
@@ -856,6 +900,8 @@ func movement(dt:float):
 				random.state=state
 				var outgoing:=F.direction(intercept,choice[0],-1,choice[2],choice[3])
 				a.prepare(intercept,planned_hand,until,choice[0],choice[1],true,outgoing)
+			var automatic:=i==1 or (assist and manual==Vector3.ZERO and not step_chosen)
+			a.footwork.update(a,dt,intercept,destination,until,rate,automatic)
 		else:
 			a.step_balance(dt,false,intercept,landing,0.)
 
