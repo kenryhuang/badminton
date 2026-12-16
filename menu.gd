@@ -114,6 +114,8 @@ func start_game():
 		game.players[0].reach_radius=game.player_reach
 		game.players[0].height_m=game.player_height_m
 		game.players[1].reach_radius=game.opponent_reach
+		game.players[1].height_m=1.80
+		for player in game.players: game.apply_stride(player,{})
 		game.players[0].uniform("0988fc","50f5ff")
 		game.arena.set_venue(0)
 		game.players[1].uniform("ff483d","ffcc56")
@@ -232,7 +234,7 @@ func _draw():
 		DRAW: draw_event()
 	if page not in [DRAW,REPLACE]:
 		draw_rect(Rect2(0,710,1440,100),Color("061327ee"))
-		if page==HOME: action(732,733,286,"六点步伐练习    G",-4)
+		if page==HOME: action(732,733,286,"八点步伐练习    G",-4)
 		if page!=HOME: action(68,733,168,"返回   Esc",-2)
 		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击",17,PALE)
 		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else ("选择赛场     →" if page==PLAYER else "生成签表     →"),-1,true)

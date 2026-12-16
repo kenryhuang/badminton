@@ -58,7 +58,7 @@ func route(auto_move:bool,s:int,front:bool,hold:bool)->Vector3:
 		check(player.footwork==w,"restarted when selecting shot")
 	check(g.rally==1 and g.foot_phase==g.FootPhase.RECOVER,"miss or no recovery")
 	check(player.position.distance_to(target)<.12,"did not finish run")
-	check(player.struck_hand==s,"changed hands on the way")
+	check(player.struck_hand==(s if front else 1),"changed hands on the way")
 	if front: check(w.lunge>.9,"missing final right-foot lunge")
 	return before
 
@@ -86,6 +86,10 @@ func recover(auto_move:bool):
 		if g.receiver==0 or g.phase!=g.PLAY: break
 		advance(1)
 	check(g.phase==g.PLAY and g.receiver==0,"no opponent return")
+	if auto_move:
+		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"auto missed incoming return")
+		key(KEY_A,false)
+		return
 	var prior:Vector3=player.position
 	advance(32)
 	check(g.foot_phase==g.FootPhase.WAIT and prior.is_equal_approx(player.position),"held recovery key carried over")
@@ -109,6 +113,9 @@ func run():
 			for front in [false,true]:
 				var tap:=route(auto_move,s,front,false)
 				check(tap.is_equal_approx(route(auto_move,s,front,true)),"tap and hold differ")
+		if auto_move:
+			recover(true)
+			continue
 		feed(auto_move,-1,false)
 		key(KEY_D)
 		advance(14)

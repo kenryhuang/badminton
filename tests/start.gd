@@ -23,7 +23,7 @@ func feed(s:int,x:float,z:float):
 	game.reset()
 	game.phase=game.PLAY
 	game.receiver=0
-	game.assist=true
+	game.assist=false
 	a.serving=false
 	game.ball=F.shot(Vector3(s*1.14,2.42,-4.85),F.CLEAR,-1,s*.32,0.,.66)
 	game.plan()
@@ -84,6 +84,7 @@ func split(s:int,z:float,level:=false):
 
 func rear(left:float,entry:int,mixed:bool):
 	feed(-1,left,3.75 if mixed else 2.45)
+	if entry==W.BACK_TURN: game.locked_hand=game.BACKHAND
 	key(KEY_A)
 	key(KEY_A,false)
 	var w=a.footwork
@@ -118,6 +119,29 @@ func rear(left:float,entry:int,mixed:bool):
 		check(front_arc and a.struck_hand==-1 and a.pivot>.9,"turn from front to backhand")
 	if mixed: check(together and passed,"feet must close before passing")
 
+func clear_pressure():
+	# Hold the same bearing while changing time and distance.
+	feed(1,2.1,2.45)
+	a.hand=1
+	var route:=Vector3(.55,0,.835).normalized()
+	for span in [2.50,3.10,3.68,3.70,4.60,5.90,6.15]:
+		var mark:Vector3=a.position+route*span
+		var high:=mark+Vector3(.47,2.37,-.52)
+		for slow in [true,false]:
+			var w=W.new()
+			w.begin(a,mark,high,mark,.095,span/5.5+(.99 if slow else .18),5.5)
+			check(w.long_cross==slow,"clear timing selection")
+			if not slow: continue
+			var prev:=[w.split_foot(-1),w.split_foot(1)]
+			for n in range(1,ceili(span/.01)+1):
+				w.distance=minf(span,n*.01)
+				for i in 2:
+					var shoe:Vector3=w.moving_foot(i*2-1,w.distance)
+					check(shoe.distance_to(prev[i])<.05,"broken crossover path")
+					prev[i]=shoe
+				check(prev[0].distance_to(prev[1])>.19,"overlap during crossover")
+			check(prev[1].distance_to(W.REAR_STANCE)<.001,"wrong final confirmation")
+
 func run():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
@@ -146,5 +170,6 @@ func run():
 	key(KEY_S,false)
 	check(a.footwork.active and a.position.z>game.landing.z-2.,"manual start")
 	check(W.choose_pattern(2.26,.49)==W.CHASSE and W.choose_pattern(2.26,.90)==W.CROSSOVER,"flight time must affect footwork")
+	clear_pressure()
 	print("Start tests failed: ",errors)
 	quit(int(errors>0))

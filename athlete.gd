@@ -15,6 +15,10 @@ const SWING_LEAD:=.19
 const STEP_START:=.105
 const STEP_SPEED:=6.2
 var height_m:=1.80
+var chasse_frequency:=1.
+var crossover_length:=1.
+var push_strength:=1.
+var braking_strength:=1.
 var step_ratio:=1.0
 # One right-foot plant, in the same space as move_to(). The new base
 # survives the stroke. Only the leg pose blends back after contact.
@@ -145,9 +149,9 @@ func release_step(dt:float):
 	step_blend=move_toward(step_blend,0.,dt*4.7)
 	if step_blend<=0.: step_duration=0.
 
-func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float):
+func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.):
 	footwork=Footwork.new()
-	footwork.begin(self,landing,point,mark,reaction,eta,speed)
+	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
 
 func reset_motion():
 	footwork=Footwork.new()
@@ -258,11 +262,13 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	hand=h
 	struck_hand=h
 	struck_kind=shot
+	footwork.struck=true
 	smash_contact=null
 	landing_span=0.
 	if shot==F.SMASH and h>0 and position.y>.12:
 		landing_span=sqrt(2.*position.y/JUMP_G)
-		split_stance=1.
+		split_stance=0. if footwork.china_jump else 1.
+	if h>0 and shot in [F.CLEAR,F.SMASH,F.DROP]: footwork.begin_exchange(self)
 	struck_power=strength
 	hit=to_local(point)
 	prep=0
@@ -486,6 +492,10 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		# Do not rotate the shoe twice as the legs fold and the ankle rises.
 		elevation*=1.-smash_air
 	var heel:=maxf(point_toes,minf(.57,elevation*5.2))
+	if footwork.malay_pad and foot_mix>0.:
+		var lift:=footwork.heel_lift[1 if s>0 else 0]
+		if footwork.exchange: lift*=1.-smoothstep(0.,.052,strike_age)
+		heel=maxf(heel,lift*foot_mix)
 	var toe:=maxf(point_toes,minf(heel,maxf(0.,elevation-.068)*2.8))
 	if s>0 and foot_mix>0.:
 		var rock:=footwork.heel_roll*foot_mix
@@ -636,6 +646,10 @@ func pose(dt:float):
 	# A high backhand is played with the back to the net. Keep player
 	# coordinates fixed so the contact, footwork and camera agree.
 	var turn_in:=smoothstep(-.54,-.195,t) if high_back else 0.
+	# Let the approach own the backhand turn. Keep the foot planted
+	# through impact even when the shuttle takes longer to descend.
+	if high_back and footwork.turn_step and (approaching or follow):
+		turn_in=footwork.rear_pivot
 	var turn_out:=smoothstep(.038,.375,t)
 	var desired:=turn_in*(1.-turn_out)
 	pivot=move_toward(pivot,desired,dt*7.5)
@@ -711,10 +725,19 @@ func pose(dt:float):
 		hip.y-=step_blend*(.044+.065*sin(PI*step_time/step_duration))
 	# Shift the pelvis over the loaded foot before pushing off. A pickup
 	# rotates the racket hip toward the contact, never the hit target.
-	if footwork.active and not approaching and strike_age>.055:
+	if footwork.active and footwork.exchange:
+		footwork.exchange_feet(self,strike_age)
+	elif footwork.active and not approaching and strike_age>.055:
 		footwork.release(dt)
-	foot_mix=footwork.amount*(1.-smash_air)*(1.-step_blend) if footwork.active else 0.
-	if high_back and not footwork.net: foot_mix*=1.-smoothstep(.05,.83,pivot)
+		if footwork.china_jump and not footwork.active:
+			launch_time=-1.
+			knee_bend=0.
+	var lateral_jump:=footwork.china_jump and footwork.active
+	foot_mix=footwork.amount*(1. if lateral_jump or (approaching and follow) else 1.-smash_air)*(1.-step_blend) if footwork.active else 0.
+	if footwork.exchange and footwork.active:
+		if landing_span>0.: foot_mix=footwork.amount*smoothstep(-.102,0.,land)
+		hip.x=lerpf(hip.x,-.094,foot_mix*smoothstep(.0,footwork.support_at,strike_age))
+	if high_back and not footwork.net and not footwork.turn_step and not (approaching and follow): foot_mix*=1.-smoothstep(.05,.83,pivot)
 	if not (footwork.active and approaching):
 		hip.y+=run*(.007+.027*cos(2.*gait-.39))*(1.-foot_mix)
 	if foot_mix>0.:
@@ -739,11 +762,22 @@ func pose(dt:float):
 		# and striking pose take over without shifting either ankle.
 		if footwork.net and not footwork.parallel:
 			lean-=deg_to_rad(7.)*orient*(1.-drive)
-		if footwork.rear and not follow:
+		if footwork.rear_forehand and not follow:
+			var align:=foot_mix*(1.-smoothstep(-.32,-.115,t))
+			var sway:=.086*(footwork.swing[0]-footwork.swing[1])*(1.-footwork.finish)
+			var chest_align:=align
+			if footwork.malay_pad:
+				# Hold the loaded stance until the stroke unwinds it once.
+				sway=0.
+				align=foot_mix*(1.-smoothstep(-.255,-.14,t))
+				chest_align=foot_mix*(1.-smoothstep(-.219,-.104,t))
+			pelvis_yaw=lerp_angle(pelvis_yaw,-deg_to_rad(66.)+sway,align*footwork.hip_turn)
+			yaw=lerp_angle(yaw,-deg_to_rad(72.)+sway*.54,chest_align*footwork.shoulder_turn)
+		elif footwork.rear and not follow:
 			var turn:=footwork.turn*(1.-pivot)*foot_mix
 			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
 			yaw=lerp_angle(yaw,turn,clampf(absf(turn),0.,1.))
-		if footwork.right_rear and not footwork.planted and not follow:
+		if footwork.rear_forehand and not footwork.planted and not follow:
 			# Load the right leg, then let the stroke or take-off transfer weight.
 			var set_right:=footwork.finish*foot_mix*(1.-smoothstep(-.30,-.13,t))
 			hip.x=lerpf(hip.x,.094,set_right)
@@ -801,12 +835,15 @@ func pose(dt:float):
 				hip.y=lerpf(hip.y,.869-.053*flex+.024*smoothstep(-.058,.016,launch_time),plant_load)
 				hip.x=lerpf(hip.x,weight_offset.x+.024,plant_load)
 				hip.z=lerpf(hip.z,weight_offset.z+.018,plant_load)
-			if landing_span>0. and follow:
+			if landing_span>0. and follow and not lateral_jump:
 				var brake:=smoothstep(-.155,.0,land)*(1.-smoothstep(.006,.105,land))
 				var transfer:=smoothstep(.014,.095,land)*(1.-smoothstep(.097,.172,land))
 				hip+=Vector3(-.125,.028,.082)*brake+Vector3(.086,0,-.089)*transfer
 		else:
 			bow=strength*smoothstep(-.39,-.16,t)*(1.-smoothstep(-.145,-.052,t))*(.62+.56*air)
+		if lateral_jump:
+			var catch:=smoothstep(-.045,.075,land)*(1.-smoothstep(.075,.24,land)) if follow else 0.
+			hip+=Vector3(.08,-.08,.047)*catch
 		recoil=finish*strength
 		reach_up=load*(.72+.28*air)
 		hip.z-=.062*bow
@@ -890,7 +927,8 @@ func pose(dt:float):
 	overhead_plant=move_toward(overhead_plant,set_goal,dt*7.2)
 	var release_feet:=lerpf(smoothstep(-.18,.065,t),smoothstep(.034,.270,launch_time),smash_air)
 	var side_plant:=smoothstep(0.,1.,overhead_plant)*(1.-release_feet)
-	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,waist.get_euler().y,lunge,smash_air,side_plant)
+	var leg_air:=0. if lateral_jump else smash_air
+	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,waist.get_euler().y,lunge,leg_air,side_plant)
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-free_collar.x*.145-free_scapula.x*.086
 	var balance:=Vector3(-.39,.99,-.43+cos(gait)*run*.18)

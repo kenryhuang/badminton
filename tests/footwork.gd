@@ -32,7 +32,7 @@ func check_balance(tag:String):
 	if player.footwork.lunge>.85 and player.foot_mix>.9:
 		check((hand-shoulder).dot(chest.x)<-.35 and hand.y<shoulder.y,"open the free arm"+tag)
 
-func feed(team:int,s:int,k:int):
+func feed(team:int,s:int,k:int,wide:bool):
 	game.reset()
 	game.phase=game.PLAY
 	game.receiver=team
@@ -42,19 +42,22 @@ func feed(team:int,s:int,k:int):
 	var side:int=player.side
 	# Start outside standing reach so even the short feed requires a lunge.
 	var base:=Vector3(s*[1.02,.4,-.57,0.][k],0,[2.38,2.98,3.92,3.12][k])
+	if wide: base.x-=.30*s
 	player.position=base*side
 	player.pose(0.)
 	var from:=Vector3(s*1.42,1.13,-1.26) if k<3 else Vector3(s*1.14,2.42,-4.85)
 	var world:=Vector3(from.x*side,from.y,from.z*side)
-	game.ball=F.shot(world,F.NET if k<3 else F.CLEAR,-side,s*(.18 if k<3 else .32),0,.34 if k<3 else .66)
+	game.ball=F.shot(world,F.NET if k<3 else F.CLEAR,-side,s*(.18 if k<3 else .32*side),0,.34 if k<3 else .66)
+	# Preserve the backhand turn test even when a forehand is also reachable.
+	if team==0 and k==3 and s<0: game.locked_hand=game.BACKHAND
 	game.plan()
 	if team==0:
 		game.begin_charge(1)
 		game.charging=false
 		game.power=.52
 
-func exercise(team:int,s:int,k:int,dt:float):
-	feed(team,s,k)
+func exercise(team:int,s:int,k:int,dt:float,wide:=false):
+	feed(team,s,k,wide)
 	var tag:=" team %d side %d range %d"%[team,s,k]
 	var w=player.footwork
 	# The mirrored short feed can land almost straight ahead.
@@ -64,7 +67,10 @@ func exercise(team:int,s:int,k:int,dt:float):
 	var push:="R" if s<0 else "L"
 	var lead:="L" if s<0 else "R"
 	check(w.push==-s,"push foot"+tag)
-	if team==0: check(w.pattern==mini(k,W.CROSSOVER),"step count"+tag)
+	if team==0:
+		var expected:=mini(k,W.CHASSE) if k!=3 else (W.CHASSE_CROSS if s>0 else W.CHASSE)
+		if wide: expected=W.CROSSOVER
+		check(w.pattern==expected,"step count"+tag)
 	var split:=false
 	var lifted:=false
 	var passed:=false
@@ -75,6 +81,9 @@ func exercise(team:int,s:int,k:int,dt:float):
 	var crossed:=false
 	var caught:=false
 	var rear_turn:=false
+	var contacts:=[]
+	var footprints:=[]
+	var airborne:=[false,false]
 	var first_push:=INF
 	var arrived:=INF
 	for frame in ceili(3./dt):
@@ -86,7 +95,7 @@ func exercise(team:int,s:int,k:int,dt:float):
 			if rotations.has(name):
 				check(q.angle_to(rotations[name])<deg_to_rad(15.)*dt*240.,"rotation spike "+name+tag)
 			rotations[name]=q
-		if k<3 or s<0: check_balance(tag)
+		if k<3 or player.hand<0: check_balance(tag)
 		var r:=bone("ShoeR")
 		var l:=bone("ShoeL")
 		for i in 2:
@@ -110,12 +119,24 @@ func exercise(team:int,s:int,k:int,dt:float):
 				check((knee-ahead).dot(toe)<.215,"knee ahead of toe"+tag)
 			else:
 				check(bone("Hip").dot(w.direction)<-.018,"missing push-off load"+tag)
+		if team==0 and k==3 and w.age>=w.split_time and game.rally==0:
+			check(l.distance_to(r)>.205,"rear feet collided"+tag)
+			for side in 2:
+				var ankle:=r if side else l
+				if ankle.y>.145: airborne[side]=true
+				if airborne[side] and ankle.y<.117:
+					airborne[side]=false
+					contacts.append(side)
+					footprints.append(w.distance+ankle.dot(w.route))
+			if w.age>w.drive_start+w.lead_time+.025:
+				check(maxf(l.y,r.y)<.12,"extra lift while waiting"+tag)
+				if player.hand<0: check(player.pivot>.98,"delayed backhand pivot"+tag)
 		if not w.closing and w.distance>.48:
 			var diff:Vector3=bone("Shoe"+push)-bone("Shoe"+lead)
 			var gap:float=diff.dot(w.route)
 			if gap>.22: crossed=true
 			if absf(gap)<.14 and diff.length()<.43: caught=true
-		if k==3 and w.distance>.86 and w.turn*s<-.5: rear_turn=true
+		if k==3 and w.distance>.86 and w.turn*player.hand<-.5: rear_turn=true
 		if w.closing:
 			if r.y>.2: passed=true
 			if w.lunge>.69:
@@ -142,20 +163,27 @@ func exercise(team:int,s:int,k:int,dt:float):
 		var rear:=bone("CalfL")
 		check((bone("ThighL")-rear).angle_to(l-rear)>flex+.46,"rear leg should extend"+tag)
 		if team==0 and k==1: check(caught and not crossed,"chasse"+tag)
-		if team==0 and k==2: check(crossed,"no crossover"+tag)
+		if team==0 and k==2: check(crossed==wide,"short deadline chasse or wide crossover"+tag)
 	else:
 		if team==0:
-			# When time permits the forehand now travels farther than the circle edge.
-			var deadline:float=w.length/game.run_speed(0)+.19 if s>0 else .66
+			# The long, slow clear allows a measured stride and a planted wait.
+			var deadline:float=w.length/game.run_speed(0)*1.34+.19
 			check(first_push<=.17 and arrived<deadline,"late rear drive"+tag)
+			check(arrived>.82 if s>0 else arrived>.66,"rushed rear steps"+tag)
 			if s>0:
+				check(contacts==[0,1,0,1],"forehand footfalls "+str(contacts)+tag)
+				if footprints.size()==4:
+					check(footprints[2]-footprints[0]>2.20,"short crossover"+tag)
+				check(caught and crossed,"forehand must gather then pass"+tag)
 				check(player.position.z>game.start.z+.20,"did not get behind the shuttle"+tag)
 				check(bone("ShoeR").z>bone("ShoeL").z+.25,"lost forehand plant"+tag)
-		check(rear_turn and player.struck_hand==s,"rear approach"+tag)
-		check((player.pivot>.9)==(s<0),"backhand pivot"+tag)
+			else:
+				check(contacts==[1,0,1],"backhand footfalls "+str(contacts)+tag)
+		check(rear_turn and player.struck_hand==(1 if team==1 else s),"rear approach"+tag)
+		check((player.pivot>.9)==(player.struck_hand<0),"backhand pivot"+tag)
 	for j in ceili(.30/dt):
 		player.pose(dt)
-		if k<3 or s<0: check_balance(tag)
+		if k<3 or player.hand<0: check_balance(tag)
 	check(not w.active,"did not recover"+tag)
 	count+=1
 
@@ -170,6 +198,7 @@ func run():
 			for s in [-1,1]:
 				exercise(team,s,k,1./240.)
 				if team==0: exercise(team,s,k,1./120.)
+	for s in [-1,1]: exercise(0,s,2,1./240.,true)
 	print("Footwork cases ",count)
 	print("Footwork tests failed: ",failures)
 	quit(int(failures>0))

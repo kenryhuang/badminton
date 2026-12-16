@@ -49,7 +49,7 @@ func _draw():
 	var g=game
 	if g.show_rig:
 		for athlete in g.players: draw_rig(athlete,g.arena.cam)
-	if g.inspecting_split():
+	if g.showing_drill():
 		draw_split()
 		if g.pause: help_screen()
 		return
@@ -106,9 +106,12 @@ func _draw():
 			txt(48,240,"肘角 %d°    握拍角 %d°"%[roundi(elbow),roundi(wrist)],17,CYAN)
 			key(47,250,"F2",g.pose_view!=0,38)
 			txt(97,271,["查看持拍近景","切到侧面","返回全场"][g.pose_view],16,WHITE)
+	if live:
+		draw_footwork(incoming)
+		if incoming and g.review_swing and not g.approach_options.is_empty(): draw_options()
 	if g.split_only and ready and g.serve_clock<0:
 		panel(491,94,458,43)
-		txt(720,122,"步伐练习    1–6 选落点    G 自由对打",18,LIME,false,true)
+		txt(720,122,"步伐练习    1–8 选落点    G 自由对打",18,LIME,false,true)
 	# Top right, current velocity / initial velocity
 	panel(1172,26,238,147)
 	txt(1192,57,"实时球速",18,PALE)
@@ -180,12 +183,76 @@ func _draw():
 # and speed displays. Leave the baseline clear even before serving.
 # Read actual ankle and pelvis transforms so a reversed rig or a sliding
 # foot cannot be hidden behind an otherwise correct direction label.
+func draw_footwork(incoming:bool):
+	var g=game
+	var a=g.players[0]
+	var w=a.footwork
+	var y:=214 if g.tour else 181
+	var stage:="自动回中" if g.assist else "手动回位"
+	var label:="击球后回动"
+	var detail:="方向键移动" if not g.assist else "回到准备位置"
+	if incoming:
+		var waiting:bool=g.foot_phase==g.FootPhase.WAIT
+		var delta:Vector3=g.landing-(a.reach_center() if waiting else g.route_start)
+		var side:="左" if delta.x<0 else "右"
+		if w.is_lateral(delta.z,delta.x): side=""
+		label=side+("侧" if w.is_lateral(delta.x,delta.z) else ("前场" if delta.z<0 else "后场"))
+		if waiting:
+			stage="等待落地" if g.waiting_to_land else "原地准备" if g.aiming() else "等待启动"
+			detail="选招后方向键瞄准" if g.aiming() else "向来球方向轻按"
+		else:
+			var pattern:String=["直接一步","并步","交叉步","并步接交叉"][w.pattern]
+			if w.planted: pattern="原地接球"
+			if w.turn_step: pattern="并步转身"
+			detail=pattern+"   %.2f m"%w.length
+			if g.route_name!="": label+=" · "+g.route_name
+			stage="开合 · "+("右脚蹬地" if w.push>0 else "左脚蹬地")
+			if g.foot_phase==g.FootPhase.TRAVEL: stage="右脚跨步" if w.closing else "移动"
+			if g.foot_phase==g.FootPhase.PLANTED: stage="右脚承重" if w.net or w.rear_forehand else "到位"
+			if a.knee_bend>.05: stage="屈膝蓄力"
+			if a.position.y>.005: stage="腾空击球"
+		if g.step_chosen: stage="单次跨步"
+	elif w.exchange and a.strike_age<w.support_at+.115:
+		if a.strike_age<w.support_at:
+			stage="空中换脚" if a.landing_span>0. else ("右脚蹬转" if a.strike_age<.046 else "转髋换脚")
+		else: stage="左脚蹬地"
+	elif w.china_jump and w.active: stage="右脚落地" if a.position.y<.01 else "随挥下落"
+	elif w.lunge>.9 and a.strike_age<.22: stage="右脚蹬回"
+	panel(30,y,242,102)
+	txt(48,y+27,label,17,CYAN)
+	txt(48,y+57,stage,21,LIME)
+	txt(48,y+85,detail,16,WHITE)
+
+func draw_options():
+	var rows:Array=game.approach_options
+	var cam:Camera3D=game.arena.cam
+	var y:=96
+	panel(491,y,458,38+rows.size()*29)
+	txt(508,y+24,"启动时选位",16,PALE)
+	txt(632,y+24,"到位",16,PALE)
+	txt(710,y+24,"准备余量",16,PALE)
+	txt(804,y+24,"判断",16,PALE)
+	for i in rows.size():
+		var row:Dictionary=rows[i]
+		var chosen:bool=row.get("chosen",false)
+		var c:=LIME if chosen else (CYAN if row.ok else PALE)
+		var line:=y+51+i*29
+		txt(508,line,"%d  %s"%[i+1,row.label],16,c)
+		txt(632,line,"%.2f s"%row.run,16,c,true)
+		txt(710,line,"%+.2f s"%(row.eta-row.need),16,c,true)
+		txt(804,line,"采用" if chosen else row.reason,16,c)
+		if cam.is_position_behind(row.mark): continue
+		var q:=cam.unproject_position(row.mark)
+		draw_circle(q,12,INK)
+		draw_arc(q,12,0,TAU,32,c,2,true)
+		txt(q.x,q.y+5,str(i+1),14,c,true,true)
+
 func draw_split():
 	var g=game
 	var a=g.players[0]
 	var waiting:bool=g.foot_phase==g.FootPhase.WAIT
 	var held:bool=g.foot_phase==g.FootPhase.PLANTED
-	var delta:Vector3=g.landing-a.reach_center()
+	var delta:Vector3=(g.start if g.overhead_drill() and g.rally>0 else g.landing)-a.reach_center()
 	var original:Vector3=a.footwork.direction if not waiting else delta
 	var lateral:bool=a.Footwork.is_lateral(original.x,original.z)
 	var label:="左" if original.x<0. else "右"
@@ -211,6 +278,11 @@ func draw_split():
 		draw_circle(pos,18,CYAN if i==0 else WHITE,true,-1,true)
 		txt(pos.x,pos.y+6,"左" if i==0 else "右",16,INK,false,true)
 	var hip:Vector3=a.rig.get_bone_global_pose(a.bones["Hip"]).origin
+	var hips:=PackedVector2Array()
+	for bone in ["ThighL","ThighR"]:
+		var joint:Vector3=a.rig.get_bone_global_pose(a.bones[bone]).origin
+		hips.append(center+Vector2(joint.x,joint.z)*154.)
+	draw_line(hips[0],hips[1],LIME,4.,true)
 	draw_circle(center+Vector2(hip.x,hip.z)*154.,6,LIME,true,-1,true)
 	var w=a.footwork
 	var fixed:bool=w.split_only and not w.planted
@@ -231,22 +303,38 @@ func draw_split():
 		if held:
 			prompt="启动步定格" if fixed else ("已到位" if a.covers(g.landing) else "落点超出范围")
 			prompt+="    数字键换球  ·  空格重新发球"
-		if not w.split_only and (w.net or w.right_rear):
+		if not w.split_only and (w.net or w.rear_forehand):
 			if held:
 				action="右脚承重" if w.net else "右脚站定"
 				prompt="右脚承重    空格击球回动" if w.net else "右脚站定    J 高远球  ·  空格起跳杀球"
-			elif w.right_rear:
+			elif w.rear_forehand:
 				prompt="退至球后    J 高远球  ·  空格起跳杀球"
 			elif w.heel_roll>.5:
 				action="右脚跟着地"
-			if g.drill_choice!=0: prompt="右脚站稳后起跳" if w.right_rear and g.drill_choice==KEY_SPACE else "右脚站稳后击球"
+			if g.drill_choice!=0: prompt="右脚站稳后起跳" if w.rear_forehand and g.drill_choice==KEY_SPACE else "右脚站稳后击球"
+	if g.overhead_drill() and not fixed:
+		var china:bool=g.drill_number==g.CHINA_DRILL
+		var title:="8  中国跳" if china else "7  马来步"
+		if waiting:
+			prompt=title+("    按右或下键，向右后方腾空击球" if china else "    按左或下键，侧身头顶击球")
+		elif g.drill_done():
+			action="右脚落地" if china else "头顶正手"
+			prompt=title+"    空格重试  ·  数字键换球"
+		else:
+			if g.rally>0:
+				action="击球" if a.strike_age<.07 else ("落地缓冲" if china else "随挥")
+			elif w.age>w.split_time:
+				if china: action="向右后腾空" if a.position.y>.002 else "蹬地起跳"
+				else: action="左脚垫步" if w.distance<.20 else ("蹬转侧身" if w.distance<w.length-.04 else "头顶引拍")
+			prompt=title+"    "+action
 	txt(172,330,action+"    %.2f 米"%w.distance,19,WHITE,false,true)
-	txt(172,361,"距落点 %.2f 米   半径 %.2f 米"%[a.Footwork.flat(delta).length(),a.reach_radius],15,PALE,false,true)
+	var range_label:="距击球点" if g.overhead_drill() and g.rally>0 else "距落点"
+	txt(172,361,range_label+" %.2f 米   半径 %.2f 米"%[a.Footwork.flat(delta).length(),a.reach_radius],15,PALE,false,true)
 	panel(412,26,616,60)
 	txt(720,64,prompt,23,LIME,false,true)
-	panel(30,665,375,116)
-	txt(49,696,"1 左前       3 左后       5 左侧",18,WHITE)
-	txt(49,728,"2 右前       4 右后       6 右侧",18,WHITE)
+	panel(30,665,445,116)
+	txt(49,696,"1 左前     3 左后     5 左侧     7 马来步",18,WHITE)
+	txt(49,728,"2 右前     4 右后     6 右侧     8 中国跳",18,WHITE)
 	txt(49,760,"Shift + 方向键仅看启动    G 自由对打",16,PALE)
 	panel(1141,665,269,116)
 	txt(1161,698,"F2    全场 / 近景 / 俯视",18,WHITE)
@@ -282,7 +370,7 @@ func corner_controls(incoming:bool):
 		txt(42,761,"A / D 左右    W / S 深浅" if g.aiming() else "选招后用 WASD 调角度",14,PALE)
 	panel(1172,661,238,120)
 	small_key(1186,672,"V",g.review_swing)
-	txt(1219,688,"挥拍慢放",15,LIME if g.review_swing else WHITE)
+	txt(1219,688,"全程慢放",15,LIME if g.review_swing else WHITE)
 	txt(1343,688,"0.25×" if g.review_swing else "关闭",14,PALE)
 	draw_line(Vector2(1186,701),Vector2(1396,701),Color("29435f"),1)
 	small_key(1186,711,"M")
@@ -353,7 +441,7 @@ func stroke_readout(a):
 
 func aim_overlay():
 	var g=game
-	var y:=298 if g.phase==0 and g.serve_clock<0 else 181
+	var y:=298 if g.phase==0 else (326 if g.tour else 293)
 	var valid:bool=g.aim_path.size()>1
 	var tint:=LIME if not valid or g.aim_result=="预计落点" else RED
 	panel(30,y,242,151)
@@ -376,13 +464,14 @@ func aim_overlay():
 	draw_circle(Vector2(151+g.aim*100,y+107),5,LIME)
 	txt(48,y+137,"A 左   D 右   W 深   S 浅",16,WHITE)
 	if g.phase==1:
-		var available:bool=g.receiver==0 and not g.jump_sample().is_empty()
+		var window:Dictionary=g.jump_window()
+		var available:bool=g.receiver==0 and not window.sample.is_empty()
 		var title:="来球偏低" if g.high_points.is_empty() else "站立击球"
 		if g.receiver!=0: title="已预选起跳" if g.jump_queued else "预选起跳"
 		elif g.jump_order: title="腾空击球" if g.players[0].position.y>0 else "已安排起跳"
-		elif available: title="可起跳"
+		elif available: title="可起跳 %.2f s"%(window.remaining/g.playback_rate())
 		elif g.step_used: title="本拍已跨步"
-		elif g.jump_hint!="": title=g.jump_hint
+		elif window.reason!="": title=window.reason
 		var active:bool=g.jump_order or g.jump_queued
 		panel(30,y+159,242,118)
 		key(47,y+170,"SPACE",available or active,74)
@@ -445,7 +534,7 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 4:
 		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
-		txt(528,543+j*42,["来球时朝落点轻按启动，选招后调方向和深浅。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
+		txt(528,543+j*42,["M 开自动启动和回中，关闭后朝落点轻按启动。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 切换全程慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
 	txt(356,714,"B 显示骨骼    空格发高球或智能回击，选招后遇高球可按空格起跳。",17,LIME)
 
 func profile(p:Vector3)->Vector2:

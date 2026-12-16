@@ -62,8 +62,8 @@ func run():
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
-	incoming()
 	g.assist=false
+	incoming()
 	var x:float=g.players[0].position.x
 	key(KEY_A)
 	g.tick(DT,DT)

@@ -133,6 +133,7 @@ func approach(i:int,radius:float,dt:float):
 	key(KEY_V,false)
 	var label:=" feed %d radius %.2f dt %.4f"%[i+1,radius,dt]
 	var covered:=span<=radius
+	if i in [2,3]: target=game.intercept.slide(Vector3.UP)
 	var prior:=origin
 	var previous:={}
 	var raised:=[false,false]
@@ -149,7 +150,7 @@ func approach(i:int,radius:float,dt:float):
 			key(KEY_UP,false)
 		check(w==a.footwork,"second key reset the plan"+label)
 		check(a.position.distance_to(prior)<=game.run_speed(0)*dt+.001,"root snap"+label)
-		check(a.position.distance_to(target)<=prior.distance_to(target)+.0001,"overshoot"+label)
+		check(a.position.distance_to(game.destination)<=prior.distance_to(game.destination)+.0001,"overshoot"+label)
 		prior=a.position
 		if w.age<w.split_time: check(origin==a.position,"ran before planting"+label)
 		if w.distance>.001: onset=minf(onset,w.age-w.split_time)
@@ -181,12 +182,14 @@ func approach(i:int,radius:float,dt:float):
 		check(origin==a.position and swings==[0,0],"extra step inside radius"+label)
 	else:
 		check(onset<.035,"pause after opening"+label)
-		if i==3:
+		if i in [2,3]:
+			if i==3: check(w.long_cross and swings==[2,2],"forehand crossover count"+label)
+			else: check(w.rear_forehand and swings==[3,3],"left forehand footfalls "+str(swings)+label)
 			check(a.position.z>target.z+.035 and a.position.x<target.x,"forehand behind shuttle"+label)
 			check(bone("ShoeR").z>bone("ShoeL").z+.30,"wrong rear stance"+label)
 		else:
 			check(absf(a.position.distance_to(target)-radius+.06)<.002,"ran past the edge"+label)
-		if i<2 or i==3:
+		if i<=3:
 			check(last_lift[1]>last_lift[0]+.02,"right foot must plant last"+label)
 		if i<2: check(heel_first,"right heel must lead"+label)
 		if w.pattern==a.Footwork.DIRECT:
@@ -196,7 +199,7 @@ func approach(i:int,radius:float,dt:float):
 			check(swings[0]+swings[1]<=3,"extra chase landing"+label)
 	var end:Vector3=a.position
 	advance(720)
-	var can_play:bool=not w.split_only and (w.right_rear or w.net)
+	var can_play:bool=not w.split_only and (w.rear_forehand or w.net)
 	check(end==a.position and a.covers(target if can_play else game.ball.p) and game.phase==game.PLAY,"lost coverage"+label)
 
 func finish_drill(i:int,jump:bool,queued:bool):
@@ -236,6 +239,152 @@ func finish_drill(i:int,jump:bool,queued:bool):
 		advance(64)
 		check(a.position.distance_to(game.BASE_MARK)<set_at.distance_to(game.BASE_MARK)-.1,"no recovery")
 
+# Feed exactly the same shuttle in each player's local coordinate system.
+# Measure the real feet and strings through the return, including landing.
+func overhead(number:int,team:int,dt:float,auto:bool):
+	game.assist=auto
+	game.split_only=true
+	var code:=KEY_1+number-1
+	key(code)
+	key(code,false)
+	var b=game.players[maxi(team,0)]
+	var side:int=b.side
+	var china:=number==8
+	var direction:=KEY_RIGHT if china else KEY_LEFT
+	if team>=0:
+		var p:Vector3=game.ball.p
+		var v:Vector3=game.ball.v
+		game.split_only=false
+		game.reset()
+		b.serving=false
+		b.position=game.BASE_MARK*side
+		game.phase=game.PLAY
+		game.receiver=team
+		game.ball=game.F.new(Vector3(p.x*side,p.y,p.z*side),Vector3(v.x*side,v.y,v.z*side))
+		game.plan()
+	else:
+		check(game.drill_number==number,"wrong practice feed")
+		if not china: check(game.landing.x>-.99 and game.landing.z<5.2,"Malay feed too deep")
+		key(direction,true,true)
+		key(direction,false)
+		advance(80)
+		check(b.footwork.split_only and b.position==game.BASE_MARK,"shift must only split")
+		key(code)
+		key(code,false)
+	if team!=1:
+		if not auto or team<0: advance(48)
+		if not auto or team<0:
+			key(direction)
+			key(direction,false)
+		if team==0:
+			key(KEY_I if china else KEY_J)
+			key(KEY_I if china else KEY_J,false)
+	var w=b.footwork
+	var tag:=" feed %d team %d dt %.4f auto %s"%[number,team,dt,auto]
+	check(w.china_jump==china and w.malay_pad!=china,"wrong route"+tag)
+	check(w.push==(-1 if china else 1),"wrong push"+tag)
+	var pad:=false
+	var planted:=[Vector3.ZERO,Vector3.ZERO]
+	var bearing:=[Vector3.ZERO,Vector3.ZERO]
+	var toes:=[Vector3.ZERO,Vector3.ZERO]
+	var held:=0.
+	var turn:=false
+	var air:=false
+	var anchor:=Vector3.ZERO
+	var contact:=false
+	var past:=Vector3.ZERO
+	var first:=0
+	var mark:=Vector3.ZERO
+	for frame in ceili(2.6/dt):
+		game.tick(dt,dt)
+		var left:Vector3=b.rig.get_bone_global_pose(b.bones["ShoeL"]).origin
+		var right:Vector3=b.rig.get_bone_global_pose(b.bones["ShoeR"]).origin
+		if w.age>=w.split_time and anchor==Vector3.ZERO: anchor=b.to_global(right)
+		if not china and w.distance>.08 and w.distance<.18 and left.y>.14:
+			pad=anchor.distance_to(b.to_global(right))<.012
+		if not china and not game.rally and w.distance>=w.length-.0001:
+			for i in 2:
+				var suffix:="L" if i==0 else "R"
+				var shoe:int=b.bones["Shoe"+suffix]
+				var pose:Transform3D=b.rig.get_bone_global_pose(shoe)
+				var axis:Vector3=-(pose.basis*b.rest[shoe].transposed()).z
+				var toe:Vector3=b.rig.get_bone_global_pose(b.bones["Toe"+suffix]).origin
+				if held==0.:
+					planted[i]=b.to_global(pose.origin)
+					bearing[i]=axis
+					toes[i]=b.to_global(toe)
+				if b.time_to>.255:
+					check(axis.angle_to(bearing[i])<deg_to_rad(1.),"shoe twisted while waiting"+tag)
+					check(b.to_global(pose.origin).distance_to(planted[i])<.004,"plant slid"+tag)
+				elif b.time_to<.20:
+					check(b.to_global(toe).distance_to(toes[i])<.005,"toe drift on release"+tag)
+			held+=dt
+		if w.turn<-.63: turn=true
+		if china and b.position.y>.008:
+			var horizontal:Vector3=b.position.slide(Vector3.UP)*side
+			if air: check(horizontal.x>past.x and horizontal.z>past.z,"airborne turn"+tag)
+			air=true
+			past=horizontal
+		if game.rally>0 and not contact:
+			contact=true
+			check(b.struck_hand==1 and b.around_head!=china,"wrong hand"+tag)
+			check(b.to_global(b.sweet_spot).distance_to(game.start)<.003,"missed strings"+tag)
+			check(air==china and (not china or b.position.y>.27),"wrong elevation"+tag)
+			mark=b.position
+		if contact and china and first==0 and b.position.y<.002:
+			if right.y<.119: first=1 if left.y>.138 else -1
+		if contact and b.strike_age>=.47: break
+	check(contact and turn,"no contact or side turn"+tag)
+	if china:
+		check(first==1 and b.position.y<.001 and (b.position.x-mark.x)*side>.4,"right foot must land first"+tag)
+	else:
+		check(pad,"no grounded right push during left pad"+tag)
+		check(held>.27,"no stable Malay stance"+tag)
+	if team<0:
+		advance(80)
+		check(game.drill_done() and game.rally==1,"drill should hold after landing"+tag)
+		key(KEY_SPACE)
+		key(KEY_SPACE,false)
+		check(game.rally==0 and game.drill_number==number,"drill replay"+tag)
+
+# Ordinary rackets can produce these trajectories without drill mode.
+func rally_clear(team:int):
+	game.split_only=false
+	game.assist=true
+	game.reset()
+	var b=game.players[team]
+	var side:int=b.side
+	game.phase=game.PLAY
+	game.receiver=team
+	b.serving=false
+	b.position=game.BASE_MARK*side
+	var source:=Vector3(1.14*side,2.42,-4.85*side)
+	game.ball=game.F.shot(source,game.F.CLEAR,-side,.11*side,1.,.20)
+	game.plan()
+	if team==0: key(KEY_RIGHT)
+	check(b.footwork.china_jump,"standard attacking clear must allow China jump")
+	if team==0:
+		key(KEY_RIGHT,false)
+		key(KEY_I)
+		key(KEY_I,false)
+	for tick_no in 520:
+		advance(1)
+		if game.rally>0: break
+	check(game.rally==1 and b.position.y>.27,"ordinary rally interception")
+	# Return the ball immediately, before the striker has finished landing.
+	game.ball=game.F.shot(source,game.F.CLEAR,-side,.08*side,.1,.43)
+	game.receiver=team
+	game.plan()
+	if team==0:
+		key(KEY_RIGHT)
+		key(KEY_RIGHT,false)
+	var old=b.footwork
+	check(game.waiting_to_land,"overlapping approach")
+	advance(38)
+	check(b.position.y>.01 and b.footwork==old,"second feed interrupted flight")
+	advance(130)
+	check(b.footwork!=old and b.position.y<.001 and not game.waiting_to_land,"lost approach after landing")
+
 func run():
 	game=load("res://tour.tscn").instantiate()
 	root.add_child(game)
@@ -244,9 +393,12 @@ func run():
 	game.random.seed=72
 	if capture: game.automation=true
 	a=game.players[0]
+	game.players[1].height_m=1.94
+	game.apply_stride(a,{"push_strength":.8})
 	key(KEY_G)
 	key(KEY_G,false)
 	check(game.inspecting_split() and not game.menu.visible,"home shortcut")
+	check(is_equal_approx(game.players[1].height_m,1.8) and a.push_strength==game.push_strength,"profile leaked into practice")
 	var radius:float=a.reach_radius
 	for dt in [DT,DT*2.]:
 		for size in [.5,1.15,1.50,2.0]:
@@ -260,6 +412,8 @@ func run():
 	for queued in [false,true]:
 		finish_drill(0,false,queued)
 		finish_drill(1,false,queued)
+		finish_drill(2,false,queued)
+		finish_drill(2,true,queued)
 		finish_drill(3,false,queued)
 		finish_drill(3,true,queued)
 	for auto in [true,false]:
@@ -295,5 +449,10 @@ func run():
 	key(KEY_G,false)
 	key(KEY_G)
 	check(game.split_only and game.phase==game.READY,"toggle back to split")
+	for number in [7,8]:
+		for team in [-1,0,1]:
+			overhead(number,team,DT,true)
+			overhead(number,team,DT*2.,false)
+	for team in 2: rally_clear(team)
 	print("Split tests failed: ",errors)
 	quit(int(errors>0))
