@@ -145,6 +145,11 @@ func manual_keys():
 			check(a.position.is_equal_approx(from) and a.footwork.age>0.,"tap did not keep split")
 			feed(side,.14,dz)
 			start=a.position
+			var reverse:=KEY_DOWN if dz<0. else KEY_UP
+			key(reverse)
+			advance(4)
+			key(reverse,false)
+			check(not a.footwork.active and (a.position.z-start.z)*dz<0.,"opposite depth must walk")
 			key(lateral)
 			advance(4)
 			key(lateral,false)

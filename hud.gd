@@ -210,9 +210,14 @@ func draw_footwork(incoming:bool):
 		if waiting:
 			stage="等待落地" if g.waiting_to_land else "原地准备" if g.aiming() else "等待启动"
 			detail="选招后方向键瞄准" if g.aiming() else "左右优先，近身按前后"
-			if not g.assist and g.guide and not g.aiming() and not g.waiting_to_land:
+			if not g.assist and not g.aiming() and not g.waiting_to_land:
 				var cue:Vector3=w.start_direction(delta)
-				detail="轻按  "+START_HINT[cue]+"  启动" if START_HINT.has(cue) else "原地接球"
+				if cue.x!=0.:
+					var corner:="左" if cue.x<0. else "右"
+					label=corner+("侧" if w.is_lateral(delta.x,delta.z) else ("前场" if delta.z<0. else "后场"))
+				else:
+					label="近身" if cue.z==0. else ("近身前方" if cue.z<0. else "近身后方")
+				if g.guide: detail="轻按  "+START_HINT[cue]+"  启动" if START_HINT.has(cue) else "原地接球"
 		else:
 			var pattern:String=["直接一步","并步","交叉步","并步接交叉"][w.pattern]
 			if w.planted: pattern="原地接球"
