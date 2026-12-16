@@ -19,6 +19,8 @@ func check_guard(player,label:String):
 	var head:=grip*Vector3(0,.535,0)
 	check(grip.origin.x>0.0 and head.x<grip.origin.x-.12 and head.x>0.0,label+" inward")
 	check(head.y>grip.origin.y and head.z<grip.origin.z,label+" up and forward")
+	if label=="ready":
+		check(absf(rad_to_deg(asin(grip.basis.y.y))-60.)<.5,"neutral guard elevation")
 
 func check_overhead_turn(player,j:int):
 	var rig:Skeleton3D=player.rig
@@ -37,6 +39,9 @@ func check_overhead_turn(player,j:int):
 			var target:=90. if side=="R" else 45.
 			check(absf(heading-target)<.5,"overhead foot direction "+side)
 	# Measure the actual racket in player space, including the jump lift.
+	if j in [-60,-55,-52]:
+		var shaft:=rig.get_bone_global_pose(player.bones["Grip"]).basis.y
+		check(absf(rad_to_deg(asin(shaft.y))-60.)<1.,"early overhead guard elevation")
 	if j in [-26,-25,-24,-23]:
 		var grip:=rig.get_bone_global_pose(player.bones["Grip"]).basis
 		var pitch:=rad_to_deg(atan2(-grip.y.z,grip.y.y))
@@ -47,6 +52,41 @@ func check_overhead_turn(player,j:int):
 		var axis:Vector3=(rig.get_bone_global_pose(hip).basis*player.rest[hip].transposed()).x
 		check(angle>15. and rad_to_deg(atan2(axis.z,axis.x))<angle-12.,"hips should unwind first")
 	if j==0: check(line.z<0.,"racket shoulder should lead at contact")
+
+func check_roll(player,shot:int,around:bool,jump:bool):
+	player.reset_motion()
+	player.serving=false
+	var point:Vector3=player.to_global(Vector3(-.4 if around else .47,2.89 if jump else 2.38,-.51))
+	var direction:=F.direction(point,shot,player.side,0.,0.,jump)
+	var previous:=Basis.IDENTITY
+	var last_face:=Basis.IDENTITY
+	var roll:=0.
+	for j in range(-84,60):
+		if jump: player.jump_pose(.52,j*STEP)
+		if j<0: player.prepare(point,1,-j*STEP,shot,.8,true,direction)
+		if j==0: player.strike(point,1,shot,.8,direction)
+		player.pose(STEP)
+		var id:int=player.bones["HandR"]
+		var hand:Basis=player.rig.get_bone_global_pose(id).basis*player.rest[id].transposed()
+		var grip:Basis=player.rig.get_bone_global_pose(player.bones["Grip"]).basis
+		var palm:=-hand.x
+		var f:=-hand.y
+		if j in [-13,-12,-11]:
+			var head:Vector3=player.rig.get_bone_global_pose(player.bones["Head"]).origin
+			check(palm.dot((head-player.grip_position).normalized())>.5 and palm.x<-.9,"palm must face head on drop")
+			check(-grip.z.x<-.7,"wrong side of strings on drop")
+		if j==0: check(palm.z<-.60,"hand must turn through net at contact")
+		if j in [8,9,10]: check(palm.x>.66 and -grip.z.x>.55,"missing outward turn")
+		if j> -9 and j<=9:
+			var axial:=rad_to_deg((Quaternion(-previous.y,f)*previous.x).signed_angle_to(hand.x,f))
+			if absi(j)<6: check(axial<.2,"reversed pronation")
+			roll+=axial
+		if j> -22:
+			check(previous.get_rotation_quaternion().angle_to(hand.get_rotation_quaternion())<deg_to_rad(34.),"wrist snapped")
+			if j>6: check(last_face.get_rotation_quaternion().angle_to(grip.get_rotation_quaternion())<deg_to_rad(32.),"strings snapped during recovery")
+		previous=hand
+		last_face=grip
+	check(roll< -140. and roll> -210.,"incomplete forearm turn %.1f"%roll)
 
 func check_jump(player):
 	player.reset_motion()
@@ -208,6 +248,10 @@ func run_test():
 				check_guard(player,"recovery")
 				check(path>.12 and post>.06,"static stroke %s %s"%[h,shot])
 				check(largest<.45,"snap %s %s %.3f"%[h,shot,largest])
+		for shot in [F.CLEAR,F.DROP,F.SMASH]:
+			for around in [false,true]:
+				check_roll(player,shot,around,false)
+				if shot==F.SMASH: check_roll(player,shot,around,true)
 		check_jump(player)
 		player.free()
 	print("Rig contacts checked: ",count,"  failed: ",errors)

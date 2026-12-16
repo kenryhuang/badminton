@@ -4,6 +4,7 @@ extends RefCounted
 enum { DIRECT, CHASSE, CROSSOVER, CHASSE_CROSS }
 enum { STANDARD, MALAY, BACK_TURN }
 const LEVEL_BAND:=.14
+const CENTRAL_HALF_WIDTH:=.35
 const SIDE_SLOPE:=tan(deg_to_rad(12.))
 const NET_DEPTH:=2.55
 const FLOOR:=.11
@@ -61,7 +62,7 @@ var lift_at:=0.
 var land_at:=0.
 var push_time:=0.
 var air_speed:=0.
-const BRAKE_TIME:=.105
+var air_brake:=.105
 var long_cross:=false
 var left_cross:=false
 var gather_finish:=false
@@ -109,6 +110,58 @@ var recovery:=0.
 var end_offset:=Vector3.ZERO
 var elapsed_close:=0.
 var duration:=0.
+var braking:=1.
+var brake_extra:=0.
+var drift:=Vector3.ZERO
+var contact_offset:=Vector3.ZERO
+var last_span:=0.
+var last_plant:=Vector3.ZERO
+var tracking:=false
+var airborne:=false
+
+# Follow the racket shoe in court coordinates, including a cross step.
+# Once planted, its contribution decays even if the stance stays wide.
+func track_plant(ankle:Vector3,dt:float):
+	if not tracking:
+		last_plant=flat(ankle)
+		tracking=true
+	if ankle.y>FLOOR+.026:
+		airborne=true
+	if airborne:
+		last_span=flat(ankle).distance_to(last_plant)
+		if ankle.y<=FLOOR+.012: airborne=false
+	else:
+		last_span*=exp(-dt/.145)
+	if not airborne: last_plant=flat(ankle)
+
+# A short velocity history survives the last zero-speed sample of a
+# planned stop. A settled stroke has no remaining horizontal impulse.
+func absorb(a,velocity:Vector3):
+	brake_extra=0.
+	drift=Vector3.ZERO
+	contact_offset=a.weight_offset
+	if china_jump or a.position.y>.01: return
+	var speed:=velocity.length()
+	if speed<.075: return
+	var span:float=last_span*1.80/a.height_m
+	var load_speed:=speed/6.
+	var load_stride:=minf(1.,span/1.65)*smoothstep(.075,1.1,speed)
+	var stress:=clampf((.68*load_speed+.46*load_stride)/a.braking_strength,0.,1.)
+	brake_extra=.119*stress
+	drift=velocity.normalized()*(.142*stress)
+
+func braking_offset(t:float)->Vector3:
+	var u:=clampf(t/(.055+brake_extra),0.,1.)
+	return contact_offset+drift*u*(2.-u)
+
+func push_at()->float:
+	var plant:=support_at if exchange else (.145 if lunge>.9 else .22)
+	return plant+brake_extra
+
+func return_gain(t:float)->float:
+	var start:=push_at()
+	return smoothstep(start,start+.115+.52*brake_extra,t)
+
 
 static func flat(v:Vector3)->Vector3:
 	return Vector3(v.x,0,v.z)
@@ -119,13 +172,12 @@ static func is_lateral(dx:float,dz:float)->bool:
 	var width:=absf(dx)
 	return absf(dz)<width and absf(dz)<=maxf(LEVEL_BAND,width*SIDE_SLOPE)
 
-# A diagonal feed accepts either component or both together. On a
-# near-axis feed ignore the small transverse error in the prediction.
-static func toward(keys:Vector3,delta:Vector3)->bool:
-	if keys.is_zero_approx(): return false
-	if is_lateral(delta.x,delta.z): return keys.x*delta.x>0.
-	if is_lateral(delta.z,delta.x): return keys.z*delta.z>0.
-	return keys.x*delta.x>=0. and keys.z*delta.z>=0. and keys.dot(flat(delta))>0.
+# One fresh key press selects the approach. Keep the input lane
+# independent of the bearing used to pose the actual split step.
+static func start_direction(delta:Vector3)->Vector3:
+	if absf(delta.x)>CENTRAL_HALF_WIDTH or is_zero_approx(delta.z):
+		return Vector3.RIGHT*signf(delta.x)
+	return Vector3.BACK*signf(delta.z)
 
 static func split_duration(eta:float,run_time:float)->float:
 	# Keep the hop compact under pressure, with a longer load on high clears.
@@ -226,6 +278,7 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	net=absf(point.z)<NET_DEPTH and point.y<1.99 and contact.z<-.12
 	rear=point.y>1.80 and not parallel and direction.z>0.
 	rear_forehand=rear and a.hand>0
+	braking=a.braking_strength
 	stride_scale=a.height_m/1.80
 	cross_scale=stride_scale*a.crossover_length
 	chasse_scale=stride_scale/a.chasse_frequency
@@ -663,6 +716,9 @@ func retreat_heading(i:int,opening:float,until:float):
 
 # Constant lateral velocity in flight. The integrated push and brake ramps
 # start and end at rest, with the apex passing through the planned mark.
+static func landing_brake(speed:float,strength:float)->float:
+	return clampf((.063+.015*speed)/strength,.065,.168)
+
 func plan_china(eta:float,rise:float):
 	china_jump=true
 	origin=last
@@ -670,15 +726,16 @@ func plan_china(eta:float,rise:float):
 	land_at=eta+rise
 	push_time=clampf(lift_at-split_time,.04,.174)
 	air_speed=length/(rise+push_time*.5)
-	lead_time=land_at+BRAKE_TIME-split_time
+	air_brake=landing_brake(air_speed,braking)
+	lead_time=land_at+air_brake-split_time
 
 func china_distance(time:float)->float:
 	var t:=time-lift_at
 	if t<0.:
 		var u:=maxf(0.,1.+t/push_time)
 		return air_speed*push_time*.5*u*u
-	var braking:=clampf(time-land_at,0.,BRAKE_TIME)
-	return air_speed*(push_time*.5+minf(t,land_at-lift_at)+braking*(1.-.5*braking/BRAKE_TIME))
+	var braking:=clampf(time-land_at,0.,air_brake)
+	return air_speed*(push_time*.5+minf(t,land_at-lift_at)+braking*(1.-.5*braking/air_brake))
 
 func china_feet():
 	var through:=age-lift_at
@@ -918,12 +975,12 @@ func exchange_feet(a,t:float):
 		shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)
 		knee_yaw[i]=lerp_angle(entry_knee[i],.27 if i==0 else -.12,u)
-	amount=1.-smoothstep(.064,.16,land)
+	amount=1.-smoothstep(.064,.16,land-brake_extra)
 	if amount<=0.: active=false
 
 func release(dt:float):
 	if not active: return
-	if china_jump and age<land_at+BRAKE_TIME: return
+	if china_jump and age<land_at+air_brake: return
 	recovery=minf(1.,recovery+dt*5.4)
 	# Keep the racket foot loaded until the player has pushed away.
 	amount=minf(amount,1.-smoothstep(.34*lunge,1.,recovery))

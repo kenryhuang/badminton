@@ -11,6 +11,8 @@ const ARM=UPPER+FOREARM
 const GUARD_UPPER=Vector3(.88,-.47,.05)
 const ELBOW_DEG=65.0
 const GRIP_DEG=140.0
+const CARRY_ELEVATION=PI/3.
+const SET_PITCH=deg_to_rad(-15.)
 
 # Turn the entire guard around the shoulder. Interpolating the grip
 # alone would unfold the elbow before the stroke begins.
@@ -42,7 +44,10 @@ class Chain:
 		if normal.length_squared()<.0001: normal=Vector3.RIGHT.slide(shaft)
 		normal=normal.normalized()
 
-static func guard(frame:Basis,service:bool,roll:float)->Chain:
+static func guard(frame:Basis,service:bool,roll:float,carry_weight:float)->Chain:
+	# Pitch the whole neutral chain down from 66 to 60 degrees, keeping
+	# the elbow and wrist angles unchanged. Service has its own stance.
+	if not service: frame=frame*Basis(Vector3.RIGHT,deg_to_rad(-6.)*carry_weight)
 	var upper:=GUARD_UPPER.normalized()
 	var guide:=Vector3(-.19,.40 if service else .49,-.85)
 	var fore:=(-upper).rotated((-upper).cross(guide).normalized(),deg_to_rad(ELBOW_DEG))
@@ -52,12 +57,23 @@ static func guard(frame:Basis,service:bool,roll:float)->Chain:
 
 # Keep the elbow outside the hand as the shoulder retracts. Set the
 # shaft in the player's court frame, independently of the torso twist.
-static func high_guard(ready:Chain,amount:float)->Chain:
-	var pitch:=Basis(Vector3.RIGHT,deg_to_rad(-15.))
-	var shaft:=pitch*Vector3.UP.rotated(Vector3.BACK,deg_to_rad(8.))
+static func carry_pitch(inward:float)->float:
+	# Correct for inward cant so elevation is measured from the floor.
+	return -acos(sin(CARRY_ELEVATION)/cos(inward))
+
+static func high_guard(ready:Chain,amount:float,t:float)->Chain:
+	var inward:=deg_to_rad(8.)
+	var low:=Basis(Vector3.RIGHT,carry_pitch(inward))
+	var carry:=Chain.new(Vector3(.93,-.29,.225),Vector3(-.125,.36,-.925),
+		low*Vector3.UP.rotated(Vector3.BACK,inward),ready.twist,low.z)
+	# The split sets the carrying side. Only time to contact lifts the arm.
+	var moving:=blend(ready,carry,smoothstep(0.,.60,amount))
+	if t<=-.43: return moving
+	var pitch:=Basis(Vector3.RIGHT,SET_PITCH)
+	var shaft:=pitch*Vector3.UP.rotated(Vector3.BACK,inward)
 	var set_arm:=Chain.new(Vector3(.93,-.04,.37),Vector3(-.13,.565,-.815),
 		shaft,ready.twist,pitch.z)
-	return blend(ready,set_arm,smoothstep(0.,.60,amount))
+	return blend(moving,set_arm,smoothstep(-.43,-.22,t))
 
 # Pitch the racket behind the right shoulder, never taking the
 # shortest great-circle path past the left ear during the drop.
@@ -70,11 +86,33 @@ static func high_loop(ready:Chain,key:Chain,t:float,smash:bool):
 	var axis:=Vector3(sin(inward),cos(inward)*cos(angle),cos(inward)*sin(angle))
 	var square:=Vector3.RIGHT.cross(axis).normalized()
 	var initial:=Vector3.RIGHT.cross(ready.shaft).normalized().signed_angle_to(ready.normal,ready.shaft)
-	var face:=square.rotated(axis,lerpf(initial,-1.51,u))
+	var face:=square.rotated(axis,lerpf(initial,1.51,u))
 	var loop:=Chain.new(key.upper,key.fore,axis,key.twist,face)
 	var release:=blend(loop,key,smoothstep(bottom-.009,-.055,t))
 	key.shaft=release.shaft
 	key.normal=release.normal
+
+# Signed half turn in player space. Both ends of the swing have the
+# same string plane, so shortest-arc interpolation can choose the wrong side.
+static func inward(axis:Vector3)->Vector3:
+	var side:=Vector3.LEFT.slide(axis)
+	if side.length_squared()<.0001: return Vector3.FORWARD.slide(axis).normalized()
+	return side.normalized()
+
+static func roll_phase(t:float)->float:
+	return smoothstep(-.076,.076,t)
+
+static func turn_strings(key:Chain,hit:Chain,t:float):
+	if t<=-.118 or t>=.30: return
+	var u:=roll_phase(t)
+	# Preserve the chosen launch angle at contact. Fade its deviation
+	# from square as the shaft rolls onto its edge before and after.
+	var square:=inward(hit.shaft).rotated(hit.shaft,-PI*.5)
+	var bias:=square.signed_angle_to(-hit.normal,hit.shaft)
+	var angle:=-PI*u+bias*4.*u*(1.-u)
+	var face:=-inward(key.shaft).rotated(key.shaft,angle)
+	var weight:=smoothstep(-.118,-.094,t)*(1.-smoothstep(.145,.30,t))
+	key.normal=key.normal.rotated(key.shaft,key.normal.signed_angle_to(face,key.shaft)*weight)
 
 static func family(p:Vector3,kind:int)->int:
 	if kind>=F.SERVE: return SERVICE
@@ -261,8 +299,10 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 # The elbow starts close to the waist. The shoulder lifts first,
 # then the forearm opens and the racket head trails behind the hand.
 static func takeoff(ready:Chain,weight:float,elapsed:float,t:float)->Chain:
+	var inward:=asin(.025)
+	var pitch:=Basis(Vector3.RIGHT,lerpf(carry_pitch(inward),SET_PITCH,smoothstep(-.36,-.22,t)))
 	var low:=Chain.new(Vector3(.30,-.952,.05),Vector3(.26,.53,-.81),
-		Vector3(-.025,.966,-.259),-.30,Vector3(0,.259,.966))
+		pitch*Vector3.UP.rotated(Vector3.BACK,inward),-.30,pitch.z)
 	var cocked:=Chain.new(Vector3(.64,.05,.77),Vector3(.19,.94,-.29),
 		Vector3(-.36,.901,-.2414),-.76,Vector3(0,.259,.966))
 	var phase:=elapsed/maxf(.20,elapsed-t)

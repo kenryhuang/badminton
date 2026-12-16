@@ -191,6 +191,8 @@ func overhead_step(w)->String:
 	if w.distance>w.length-.43*w.stride_scale: return "右脚确认"
 	return "并步调整" if w.gather_finish and w.distance>w.cross_mark else "大步交叉"
 
+const START_HINT={Vector3.LEFT:"← / A",Vector3.RIGHT:"→ / D",Vector3.FORWARD:"↑ / W",Vector3.BACK:"↓ / S"}
+
 func draw_footwork(incoming:bool):
 	var g=game
 	var a=g.players[0]
@@ -207,7 +209,10 @@ func draw_footwork(incoming:bool):
 		label=side+("侧" if w.is_lateral(delta.x,delta.z) else ("前场" if delta.z<0 else "后场"))
 		if waiting:
 			stage="等待落地" if g.waiting_to_land else "原地准备" if g.aiming() else "等待启动"
-			detail="选招后方向键瞄准" if g.aiming() else "向来球方向轻按"
+			detail="选招后方向键瞄准" if g.aiming() else "左右优先，近身按前后"
+			if not g.assist and g.guide and not g.aiming() and not g.waiting_to_land:
+				var cue:Vector3=w.start_direction(delta)
+				detail="轻按  "+START_HINT[cue]+"  启动" if START_HINT.has(cue) else "原地接球"
 		else:
 			var pattern:String=["直接一步","并步","交叉步","并步接交叉"][w.pattern]
 			if w.planted: pattern="原地接球"
@@ -222,12 +227,15 @@ func draw_footwork(incoming:bool):
 			if a.knee_bend>.05: stage="屈膝蓄力"
 			if a.position.y>.005: stage="腾空击球"
 		if g.step_chosen: stage="单次跨步"
-	elif w.exchange and a.strike_age<w.support_at+.115:
+	elif w.brake_extra>.005 and a.strike_age<.065+w.brake_extra and a.position.y<.01:
+		stage="屈膝制动"
+		detail="重心缓冲   %.0f ms"%((.065+w.brake_extra-a.strike_age)*1000.)
+	elif w.exchange and a.strike_age<w.push_at()+.115:
 		if a.strike_age<w.support_at:
 			stage="空中换脚" if a.landing_span>0. else ("右脚蹬转" if a.strike_age<.046 else "转髋换脚")
 		else: stage="左脚蹬地"
 	elif w.china_jump and w.active: stage="右脚落地" if a.position.y<.01 else "随挥下落"
-	elif w.lunge>.9 and a.strike_age<.22: stage="右脚蹬回"
+	elif w.lunge>.9 and a.strike_age<.22+w.brake_extra: stage="右脚蹬回"
 	panel(30,y,242,102)
 	txt(48,y+27,label,17,CYAN)
 	txt(48,y+57,stage,21,LIME)

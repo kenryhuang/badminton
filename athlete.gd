@@ -32,6 +32,14 @@ var step_dir:=Vector3.ZERO
 var step_feet:=[Vector3.ZERO,Vector3.ZERO]
 var weight_offset:=Vector3.ZERO
 var stride:=Vector3.ZERO
+var approach_velocity:=Vector3.ZERO
+
+# Estimate horizontal approach speed in the player's own court frame.
+func track_speed(delta:Vector3,dt:float):
+	if dt<=0.: return
+	var sample:=Footwork.flat(global_basis.inverse()*delta)/dt
+	approach_velocity=approach_velocity.lerp(sample,1.-exp(-dt/.092))
+
 var side:int
 var model:Node3D
 var rig:Skeleton3D
@@ -139,13 +147,15 @@ func advance_step(dt:float):
 	var transfer:=smoothstep(0.,1.,progress)
 	run=0.
 	stride=Vector3.ZERO
+	var previous:=position
 	position=step_from.lerp(step_to,transfer)
+	track_speed(position-previous,dt)
 	weight_offset=step_weight_start*(1.-transfer)
 	step_blend=smoothstep(0.,.25,progress)
 
 func release_step(dt:float):
 	if step_duration<=0.: return
-	if strike_age<.055: return
+	if strike_age<.055+footwork.brake_extra: return
 	step_blend=move_toward(step_blend,0.,dt*4.7)
 	if step_blend<=0.: step_duration=0.
 
@@ -155,6 +165,7 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
 
 func reset_motion():
+	approach_velocity=Vector3.ZERO
 	footwork=Footwork.new()
 	foot_mix=0.
 	step_duration=0.
@@ -196,6 +207,7 @@ func move_to(mark:Vector3,speed:float,dt:float):
 	var next:=position.move_toward(mark,speed*dt)
 	run=lerpf(run,clampf(position.distance_to(next)/maxf(dt*4,.0001),0,1),minf(dt*18,1))
 	var step:=next-position
+	track_speed(step,dt)
 	# Keep steps long enough that the higher court speed does not
 	# turn recovery into a rapid shuffle.
 	gait+=step.length()*TAU/lerpf(1.82,1.53,absf(travel_axis.x))
@@ -241,6 +253,9 @@ func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 	var goal:=stride
 	if committed and eta<.29:
 		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
+	elif not committed and footwork.struck and strike_age<.065+footwork.brake_extra:
+		weight_offset=footwork.braking_offset(strike_age)
+		return
 	elif strike_age<.065:
 		return
 	weight_offset=weight_offset.move_toward(goal,dt*(TRANSFER_SPEED if committed else 2.1))
@@ -264,6 +279,8 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	struck_hand=h
 	struck_kind=shot
 	footwork.struck=true
+	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO)
+	approach_velocity=Vector3.ZERO
 	smash_contact=null
 	landing_span=0.
 	if shot==F.SMASH and h>0 and position.y>.12:
@@ -728,7 +745,7 @@ func pose(dt:float):
 	# rotates the racket hip toward the contact, never the hit target.
 	if footwork.active and footwork.exchange:
 		footwork.exchange_feet(self,strike_age)
-	elif footwork.active and not approaching and strike_age>.055:
+	elif footwork.active and not approaching and strike_age>.055+footwork.brake_extra:
 		footwork.release(dt)
 		if footwork.china_jump and not footwork.active:
 			launch_time=-1.
@@ -809,6 +826,12 @@ func pose(dt:float):
 			# Let the shin reach forward before loading the front knee.
 			center-=footwork.reach*(.098*footwork.heel_roll)
 			center.y=.633-.11*low+.048*footwork.heel_roll-.033*footwork.cushion
+			# Let the pelvis travel over the braced knee while the shoe stays fixed.
+			if footwork.struck and footwork.brake_extra>0.:
+				var decel:=footwork.braking_offset(strike_age)-footwork.contact_offset
+				var loaded:=1.-smoothstep(.0,.6,footwork.recovery)
+				center+=decel*.37*loaded
+				center.y-=.22*decel.length()*loaded
 			var push_back:=smoothstep(.0,.53,footwork.recovery)
 			center-=footwork.reach*(.112*push_back)
 			center.y+=.088*push_back
@@ -976,12 +999,13 @@ func pose(dt:float):
 		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
 	var setting:=overhead and h>0 and t<0.
-	var ready:=Stroke.guard(Basis.IDENTITY if setting else frame,service and t<0,wrist_roll)
+	var carry_weight:=1. if setting else 1.-smoothstep(0.,.6,load_weight)
+	var ready:=Stroke.guard(Basis.IDENTITY if setting else frame,service and t<0,wrist_roll,carry_weight)
 	if setting:
-		var raise:=load_weight
+		var carry:=load_weight
 		if footwork.active and footwork.rear_forehand:
-			raise=maxf(raise,.60*smoothstep(0.,footwork.split_time,footwork.age))
-		ready=Stroke.high_guard(ready,raise)
+			carry=maxf(carry,.60*smoothstep(0.,footwork.split_time,footwork.age))
+		ready=Stroke.high_guard(ready,carry,t)
 	if not follow and launch_weight>0. and t<0.:
 		ready=Stroke.takeoff(ready,launch_weight,launch_time,t)
 	var key:=ready
@@ -1003,17 +1027,16 @@ func pose(dt:float):
 				var square:=Stroke.jump_impact(point-right,impact)
 				var approach:=Stroke.whip(square,1,style,shot,t,power)
 				key=Stroke.blend(key,approach,smoothstep(-1./24.,-.006,t))
-				# Lead the turn before contact so the strings keep rotating
-				# out through impact instead of reversing on the hit frame.
-				var roll_lead:float=-t*lerpf(.86,1.04,power)*87.5*exp(56.*t)*smoothstep(-1./24.,0.,t)
-				key.normal=key.normal.rotated(key.shaft,roll_lead)
+				impact=square
 			if launch_weight<1.:
 				key=Stroke.blend(Stroke.smash_arc(t,ready,impact,power),key,launch_weight)
 		elif smash and follow and landing_span>0.:
 			key=Stroke.jump_finish(t,ready,impact,power)
 		else:
 			key=Stroke.sample(style,h,t,ready,impact,power,shot)
-	if setting: Stroke.high_loop(ready,key,t,smash)
+		if overhead and h>0:
+			if setting: Stroke.high_loop(ready,key,t,smash)
+			Stroke.turn_strings(key,impact,t)
 	shoulder_position=right
 	elbow_position=right+key.upper*Stroke.UPPER
 	grip_position=elbow_position+key.fore*Stroke.FOREARM
@@ -1025,19 +1048,29 @@ func pose(dt:float):
 			var reset:=smoothstep(.25,.49,t)
 			fore_frame=fore_frame.slerp(Basis(key.fore,key.twist)*down_axis(key.fore),reset)
 	last_twist=key.twist
-	# The neutral right palm faces local -X. Roll about the forearm only:
-	# keep the grip anchored and distribute pronation through the cuff.
-	var roll_weight:=smash_air*smoothstep(-1./24.,-.002,t)*(1.-smoothstep(.216,.365,t))
-	if smash and roll_weight>0.:
-		var outward:=Vector3(.96,-.18,-.34).normalized()
-		var facing:=Vector3.FORWARD.slerp(outward,smoothstep(-.004,.057,t))
-		var palm:=facing.slide(key.fore).normalized()
-		var correction:=(-fore_frame.x).signed_angle_to(palm,key.fore)
-		palm_roll+=wrapf(correction-palm_roll,-PI,PI)
+	# HandR faces -X at rest. Turn around the actual elbow-to-wrist
+	# axis without translating the grip or twisting the elbow crease.
+	var lower:=fore_frame
+	if overhead and h>0 and t>-.19 and t<.49:
+		var f:=key.fore
+		var palm:=Stroke.inward(f).rotated(f,-PI*Stroke.roll_phase(t))
+		var outside:=Vector3(.96,-.18,-.34).slide(f).normalized()
+		if t>.041: palm=palm.slerp(outside,smoothstep(.041,.072,t))
+		# Relax from the same outward pose on either side of the head.
+		# Carry the neutral wrist to the current axis to avoid unwinding
+		# the accumulated roll of the entire backswing during recovery.
+		if t>=.10:
+			var neutral:=Basis(ready.fore,ready.twist)*down_axis(ready.fore)
+			fore_frame=transport(neutral,f,0.)
+		var correction:=(-fore_frame.x).signed_angle_to(palm,f)
+		# Rebase while fully rolled, before relaxing into the neutral grip.
+		if t>=-.09 and t<=.13: palm_roll=correction
+		else: palm_roll+=wrapf(correction-palm_roll,-PI,PI)
+		var mix:=smoothstep(-.19,-.11,t)*(1.-smoothstep(.14,.39,t))
+		lower=Basis(f,palm_roll*mix)*fore_frame
 	else:
 		palm_roll=0.
-	var pronation:=palm_roll*roll_weight
-	skin_arm("R",down_axis(key.upper),Basis(key.fore,pronation)*fore_frame)
+	skin_arm("R",down_axis(key.upper),lower)
 	var axis:=key.shaft
 	var normal:=key.normal
 	var racket_basis:=Basis(axis.cross(normal).normalized(),axis,normal)
@@ -1052,6 +1085,9 @@ func pose(dt:float):
 		path.push_front(to_global(sweet_spot))
 		if path.size()>9: path.pop_back()
 	elif not path.is_empty(): path.pop_back()
+	if approaching and dt>0. and position.y<.01:
+		var ankle:=rig.get_bone_global_pose(bones["ShoeR"]).origin
+		footwork.track_plant(to_global(ankle),dt)
 	strike_age+=dt
 
 

@@ -121,6 +121,10 @@ func check_high_guard(b,label:String):
 	var skull:Vector3=b.rig.get_bone_global_pose(b.bones["Head"]).origin
 	var rim:=grip*Vector3(0,.665,0)
 	check(rim.x>skull.x+.125,"racket crossed head during approach"+label)
+	if b.time_to>=.44:
+		check(absf(rad_to_deg(asin(grip.basis.y.y))-60.)<1.,"moving guard elevation"+label)
+	elif b.time_to>=.19 and b.time_to<=.22:
+		check(absf(rad_to_deg(atan2(-grip.basis.y.z,grip.basis.y.y))-15.)<.5,"late guard pitch"+label)
 
 func approach(i:int,radius:float,dt:float):
 	a.reach_radius=radius

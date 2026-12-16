@@ -96,7 +96,7 @@ func recover(auto_move:bool):
 	key(KEY_A,false)
 	var delta:Vector3=g.landing-player.reach_center()
 	var code:=KEY_RIGHT if delta.x>0 else KEY_LEFT
-	if absf(delta.z)>absf(delta.x): code=KEY_DOWN if delta.z>0 else KEY_UP
+	if absf(delta.x)<=W.CENTRAL_HALF_WIDTH and not is_zero_approx(delta.z): code=KEY_DOWN if delta.z>0 else KEY_UP
 	key(code)
 	check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"new press ignored")
 	key(code,false)
@@ -122,9 +122,9 @@ func run():
 		key(KEY_D,false)
 		advance(25)
 		check(not player.footwork.active and g.foot_phase==g.FootPhase.WAIT,"wrong way started approach")
-		key(KEY_DOWN)
+		key(KEY_LEFT)
 		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork.push==1,"correction ignored")
-		key(KEY_DOWN,false)
+		key(KEY_LEFT,false)
 		recover(auto_move)
 	print("Rhythm tests failed: ",errors)
 	quit(int(errors>0))

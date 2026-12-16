@@ -86,6 +86,7 @@ var trail_time:=0.
 const TAP_STEP:=.08
 const HOLD_DELAY:=.12
 const STEER_KEYS=[KEY_A,KEY_D,KEY_W,KEY_S]
+const MOVE_AXIS={KEY_A:Vector3.LEFT,KEY_D:Vector3.RIGHT,KEY_W:Vector3.FORWARD,KEY_S:Vector3.BACK}
 const ARROW_AIM={KEY_LEFT:KEY_A,KEY_RIGHT:KEY_D,KEY_UP:KEY_W,KEY_DOWN:KEY_S}
 var aim:=0.0
 var depth_aim:=0.0
@@ -447,7 +448,7 @@ func rear_sample(a,jumping:bool)->Array:
 			if push<.115 or push>1.18 or span>1.62 or path.x<.40: continue
 			var window:=rise+minf(push,.174)*.5
 			if span/window>minf(speed*1.25,5.25): continue
-			var end:Vector3=Athlete.Footwork.flat(a.position)*a.side+path*(1.+(rise+Athlete.Footwork.BRAKE_TIME*.5)/window)
+			var end:Vector3=Athlete.Footwork.flat(a.position)*a.side+path*(1.+(rise+Athlete.Footwork.landing_brake(span/window,a.braking_strength)*.5)/window)
 			if absf(end.x)>3.17 or end.z>7.15: continue
 		else:
 			if span<.76 or span>2.52 or eta<split+span/speed+.14: continue
@@ -744,7 +745,10 @@ func _input(event):
 			if aiming(): adjust_angle(key,0.0)
 			elif phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT:
 				var delta:Vector3=landing-players[0].reach_center()
-				if Athlete.Footwork.toward(movement_keys(),delta): start_approach()
+				# Test only the new press. A held wrong key still drives free
+				# movement, but cannot block a correction or launch a route.
+				if MOVE_AXIS[ARROW_AIM.get(key,key)]==Athlete.Footwork.start_direction(delta):
+					start_approach()
 		return
 	if serve_clock>=0: return
 	if key==KEY_F2 and phase==READY:
@@ -924,11 +928,7 @@ func movement_keys()->Vector3:
 	var keys:=Vector3.ZERO
 	for arrow in ARROW_AIM:
 		if not (steer_keys.has(arrow) or steer_keys.has(ARROW_AIM[arrow])): continue
-		match arrow:
-			KEY_LEFT: keys.x-=1.
-			KEY_RIGHT: keys.x+=1.
-			KEY_UP: keys.z-=1.
-			KEY_DOWN: keys.z+=1.
+		keys+=MOVE_AXIS[ARROW_AIM[arrow]]
 	return keys
 
 func on_route()->bool:
@@ -1370,8 +1370,7 @@ func movement(dt:float):
 			mark.x=clampf(mark.x,-3.23,3.23)
 			mark.z=clampf(mark.z,.36,7.21)
 		if i!=receiver:
-			var plant:float=a.footwork.support_at if a.footwork.exchange else (.145 if a.footwork.lunge>.9 else .22)
-			rate*=smoothstep(plant,plant+.115,a.strike_age)
+			rate*=a.footwork.return_gain(a.strike_age)
 		if i==0 and receiver==0: mark=limit_stance(mark,a.position.x)
 		# Do not start running back to base while still descending.
 		if i==0 and a.position.y>0 and not jump_order: mark=a.position

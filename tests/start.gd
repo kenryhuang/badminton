@@ -119,6 +119,63 @@ func rear(left:float,entry:int,mixed:bool):
 		check(front_arc and a.struck_hand==-1 and a.pivot>.9,"turn from front to backhand")
 	if mixed: check(together and passed,"feet must close before passing")
 
+func manual_keys():
+	# Same lateral offset, even on a steep diagonal. The depth key
+	# moves the player normally. A lateral tap takes over immediately.
+	for side in [-1,1]:
+		var lateral:=KEY_LEFT if side<0 else KEY_RIGHT
+		var wrong:=KEY_D if side<0 else KEY_A
+		for dz in [-.85,2.7]:
+			var depth:=KEY_UP if dz<0. else KEY_DOWN
+			feed(side,.42,dz)
+			var start:Vector3=a.position
+			key(depth)
+			advance(6)
+			check(game.foot_phase==game.FootPhase.WAIT and (a.position.z-start.z)*dz>0.,"depth key stole a diagonal")
+			key(depth,false)
+			key(wrong)
+			advance(6)
+			check(not a.footwork.active and (a.position.x-start.x)*side<0.,"wrong key must walk away")
+			var from:Vector3=a.position
+			key(lateral)
+			key(lateral,false)
+			key(wrong,false)
+			check(game.foot_phase==game.FootPhase.SPLIT and a.footwork.push==-side,"correction while wrong key held")
+			advance(3)
+			check(a.position.is_equal_approx(from) and a.footwork.age>0.,"tap did not keep split")
+			feed(side,.14,dz)
+			start=a.position
+			key(lateral)
+			advance(4)
+			key(lateral,false)
+			check(not a.footwork.active and (a.position.x-start.x)*side>0.,"near-centre lateral must walk")
+			key(depth)
+			key(depth,false)
+			advance(1)
+			check(a.footwork.active and game.foot_phase==game.FootPhase.SPLIT,"near-centre depth tap")
+	# Moving the centre alone must change the input lane. A key held
+	# across the boundary must not start the approach without a press.
+	feed(1,.22,1.7)
+	a.weight_offset=Vector3(-.19,0,0)
+	key(KEY_RIGHT)
+	key(KEY_RIGHT,false)
+	check(a.footwork.active,"ignored actual weight centre")
+	feed(1,.39,1.7)
+	key(KEY_UP)
+	a.weight_offset=Vector3(.18,0,0)
+	advance(1)
+	check(not a.footwork.active,"held key started a route")
+	key(KEY_UP,false)
+	key(KEY_S)
+	advance(1)
+	key(KEY_S,false)
+	check(a.footwork.active,"correct WASD press after lane change")
+	check(W.start_direction(Vector3(0,0,-.4))==Vector3.FORWARD,"straight front")
+	check(W.start_direction(Vector3(.35,0,1.))==Vector3.BACK,"inside central lane")
+	check(W.start_direction(Vector3(.36,0,-4.))==Vector3.RIGHT,"outside central lane")
+	check(W.start_direction(Vector3(-.1,0,0))==Vector3.LEFT,"level ball")
+	check(W.start_direction(Vector3.ZERO)==Vector3.ZERO,"ball on centre")
+
 func clear_pressure():
 	# Hold the same bearing while changing time and distance.
 	feed(1,2.1,2.45)
@@ -148,6 +205,7 @@ func run():
 	game.set_process(false)
 	game.set_physics_process(false)
 	a=game.players[0]
+	manual_keys()
 	for s in [-1,1]:
 		for z in [-1.,-.40,.40,2.]: split(s,z)
 		for z in [-.30,0.,.30]: split(s,z,true)
@@ -158,16 +216,16 @@ func run():
 	rear(2.1,W.BACK_TURN,true)
 	feed(-1,.7,2.)
 	game.assist=false
-	key(KEY_DOWN)
+	key(KEY_LEFT)
 	check(a.footwork.entry==W.MALAY,"manual retreat can still reach an overhead")
-	key(KEY_DOWN,false)
+	key(KEY_LEFT,false)
 	feed(-1,.7,2.)
 	game.candidates=[[a.position+Vector3(-.62,2.1,1.9),Vector3.ZERO,.24]]
 	check(game.stance_for(a)==-1,"too late to get under a high return")
 	game.assist=false
-	key(KEY_S)
+	key(KEY_A)
 	advance(ceili(a.footwork.split_time/DT)+5)
-	key(KEY_S,false)
+	key(KEY_A,false)
 	check(a.footwork.active and a.position.z>game.landing.z-2.,"manual start")
 	check(W.choose_pattern(2.26,.49)==W.CHASSE and W.choose_pattern(2.26,.90)==W.CROSSOVER,"flight time must affect footwork")
 	clear_pressure()

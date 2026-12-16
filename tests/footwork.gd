@@ -181,9 +181,31 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 				check(contacts==[1,0,1],"backhand footfalls "+str(contacts)+tag)
 		check(rear_turn and player.struck_hand==(1 if team==1 else s),"rear approach"+tag)
 		check((player.pivot>.9)==(player.struck_hand<0),"backhand pivot"+tag)
-	for j in ceili(.30/dt):
-		player.pose(dt)
+	var at:Vector3=player.position
+	var center:Vector3=player.reach_center()
+	var hip:Vector3=player.to_global(bone("Hip"))
+	var toe:Vector3=player.to_global(bone("ShoeR"))
+	var moved:=false
+	var travel:=0.
+	var hip_shift:=0.
+	for j in ceili((.30+w.brake_extra)/dt):
+		var t:float=player.strike_age
+		game.tick(dt,dt)
+		if t<w.push_at():
+			check(W.flat(player.position-at).length()<.001,"premature return"+tag)
+		elif W.flat(player.position-at).length()>.001:
+			moved=true
+		if k<3 and t<.055+w.brake_extra:
+			var axis:Vector3=w.drift.normalized()*player.side
+			travel=maxf(travel,(player.reach_center()-center).dot(axis))
+			hip_shift=maxf(hip_shift,(player.to_global(bone("Hip"))-hip).dot(axis))
+			check(player.to_global(bone("ShoeR")).distance_to(toe)<.012,"sliding lunge"+tag)
 		if k<3 or player.hand<0: check_balance(tag)
+	if k<3:
+		check(moved and travel>w.drift.length()*.94,"missing weight transfer or push"+tag)
+		check(hip_shift>travel*.5,"pelvis did not follow the lunge"+tag)
+		if k==2: check(w.brake_extra>.060,"wide lunge stopped too early"+tag)
+		if k==0: check(w.brake_extra<.060,"short lunge stopped too late"+tag)
 	check(not w.active,"did not recover"+tag)
 	count+=1
 
@@ -193,6 +215,24 @@ func run():
 	game.set_process(false)
 	game.set_physics_process(false)
 	game.random.seed=41
+	# Isolate stride length, residual speed and braking ability.
+	var w=W.new()
+	var a=game.players[0]
+	w.last_span=.45
+	w.absorb(a,Vector3.FORWARD*2.)
+	var short:float=w.push_at()
+	w.last_span=1.45
+	w.absorb(a,Vector3.FORWARD*2.)
+	var wide:float=w.push_at()
+	w.absorb(a,Vector3.FORWARD*5.)
+	var fast:float=w.push_at()
+	check(short<wide and wide<fast,"stride and speed must each delay push-off")
+	a.braking_strength=1.3
+	w.absorb(a,Vector3.FORWARD*5.)
+	check(w.push_at()<fast,"braking attribute ignored")
+	a.braking_strength=1.
+	w.absorb(a,Vector3.ZERO)
+	check(w.brake_extra==0. and w.drift==Vector3.ZERO,"settled stride carried momentum")
 	for team in 2:
 		for k in 4:
 			for s in [-1,1]:
