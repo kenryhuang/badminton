@@ -37,7 +37,7 @@ func shoe(side:String)->Vector3:
 func advance(n:int):
 	for i in n: game.tick(DT,DT)
 
-func split(s:int,z:float):
+func split(s:int,z:float,level:=false):
 	feed(s,1.6,z)
 	var start:Vector3=a.position
 	advance(42)
@@ -51,11 +51,26 @@ func split(s:int,z:float):
 	key(KEY_UP)
 	key(KEY_UP,false)
 	check(w==a.footwork and w.age>0.,"second key restarted split")
-	advance(13)
+	advance(ceili(w.split_time/DT)-10)
+	check(a.position.distance_to(start)<.001,"moved before landing")
 	var diff:=shoe("R")-shoe("L")
 	check(diff.x>.19 and w.load>.94,"no split or no pressure")
-	if z==0.:
-		check(absf(diff.z)<.01,"lateral stance must be level")
+	if level:
+		check(w.parallel and not w.rear and w.entry==W.STANDARD,"side mistaken for corner")
+		check(absf(diff.z)<.01 and absf(diff.y)<.01 and diff.x>.60,"lateral stance must be level")
+		for side in ["L","R"]:
+			var toe:Vector3=a.rig.get_bone_global_pose(a.bones["Toe"+side]).origin
+			check(W.flat(toe-shoe(side)).normalized().dot(Vector3.FORWARD)>.998,"toes should face net")
+		var hip:Vector3=a.rig.get_bone_global_pose(a.bones["Hip"]).origin
+		check(hip.x*s<-.025,"must load opposite foot")
+		var support:="R" if s<0 else "L"
+		var lead:="L" if s<0 else "R"
+		var plant:Vector3=a.to_global(shoe(support))
+		while w.distance<.085 and w.age<.28: advance(1)
+		check(plant.distance_to(a.to_global(shoe(support)))<.01,"push foot slid")
+		check(shoe(lead).y>shoe(support).y+.025,"side foot should lift first")
+	elif s<0 and z<0.:
+		check(diff.z>.15 and diff.z<.25,"left-front stance needs a short stagger")
 	else:
 		check(diff.z*s*signf(z)>.22,"wrong leading foot")
 	var chest:int=a.bones["Chest"]
@@ -68,7 +83,7 @@ func split(s:int,z:float):
 	check(a.footwork==w,"aim restarted split")
 
 func rear(left:float,entry:int,mixed:bool):
-	feed(-1,left,3.2 if mixed else 2.45)
+	feed(-1,left,3.75 if mixed else 2.45)
 	key(KEY_A)
 	key(KEY_A,false)
 	var w=a.footwork
@@ -89,7 +104,7 @@ func rear(left:float,entry:int,mixed:bool):
 		var l:=shoe("L")
 		var r:=shoe("R")
 		gap=minf(gap,l.distance_to(r))
-		if i==23: fixed=a.to_global(r)
+		if i+1==ceili(w.split_time/DT): fixed=a.to_global(r)
 		if w.distance>.10 and w.distance<.2 and l.y>.148 and fixed.distance_to(a.to_global(r))<.012: padded=true
 		if a.pivot>.25 and a.pivot<.75 and r.z<l.z-.12 and r.y>.16: front_arc=true
 		var along:float=(r-l).dot(w.route)
@@ -110,7 +125,10 @@ func run():
 	game.set_physics_process(false)
 	a=game.players[0]
 	for s in [-1,1]:
-		for z in [-1.,0.,2.]: split(s,z)
+		for z in [-1.,-.40,.40,2.]: split(s,z)
+		for z in [-.30,0.,.30]: split(s,z,true)
+		check(W.is_lateral(2.5*s,.50) and not W.is_lateral(.15*s,.35),"side bearing")
+		check(not W.is_lateral(0.,.1*s),"straight feed cannot be lateral")
 	rear(.7,W.MALAY,false)
 	rear(2.1,W.BACK_TURN,false)
 	rear(2.1,W.BACK_TURN,true)
@@ -124,7 +142,7 @@ func run():
 	check(game.stance_for(a)==-1,"too late to get under a high return")
 	game.assist=false
 	key(KEY_S)
-	advance(24)
+	advance(ceili(a.footwork.split_time/DT)+5)
 	key(KEY_S,false)
 	check(a.footwork.active and a.position.z>game.landing.z-2.,"manual start")
 	check(W.choose_pattern(2.26,.49)==W.CHASSE and W.choose_pattern(2.26,.90)==W.CROSSOVER,"flight time must affect footwork")

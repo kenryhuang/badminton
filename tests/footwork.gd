@@ -40,7 +40,8 @@ func feed(team:int,s:int,k:int):
 	player=game.players[team]
 	player.serving=false
 	var side:int=player.side
-	var base:=Vector3(s*[1.02,.4,-.57,0.][k],0,[1.90,2.98,3.92,3.12][k])
+	# Start outside standing reach so even the short feed requires a lunge.
+	var base:=Vector3(s*[1.02,.4,-.57,0.][k],0,[2.38,2.98,3.92,3.12][k])
 	player.position=base*side
 	player.pose(0.)
 	var from:=Vector3(s*1.42,1.13,-1.26) if k<3 else Vector3(s*1.14,2.42,-4.85)
@@ -56,6 +57,10 @@ func exercise(team:int,s:int,k:int,dt:float):
 	feed(team,s,k)
 	var tag:=" team %d side %d range %d"%[team,s,k]
 	var w=player.footwork
+	# The mirrored short feed can land almost straight ahead.
+	var aim:Vector3=player.global_basis.inverse()*(game.landing-player.reach_center())
+	var diagonal_front:=k<3 and not W.is_lateral(aim.z,aim.x)
+	check(w.diagonal_front==diagonal_front,"front diagonal classification"+tag)
 	var push:="R" if s<0 else "L"
 	var lead:="L" if s<0 else "R"
 	check(w.push==-s,"push foot"+tag)
@@ -70,8 +75,12 @@ func exercise(team:int,s:int,k:int,dt:float):
 	var crossed:=false
 	var caught:=false
 	var rear_turn:=false
+	var first_push:=INF
+	var arrived:=INF
 	for frame in ceili(3./dt):
 		game.tick(dt,dt)
+		if w.distance>=.10: first_push=minf(first_push,w.age)
+		if w.distance>=w.length-.005: arrived=minf(arrived,w.age)
 		for name in ["ShoeL","ShoeR","ThighL","ThighR","CalfL","CalfR","ArmL","WristL","HandL"]:
 			var q:Quaternion=player.rig.get_bone_global_pose(player.bones[name]).basis.get_rotation_quaternion()
 			if rotations.has(name):
@@ -91,7 +100,16 @@ func exercise(team:int,s:int,k:int,dt:float):
 			var ahead:=bone("Shoe"+lead)
 			check(behind.dot(w.direction)<-.21 and ahead.dot(w.direction)>.21,"split direction"+tag)
 			check(behind.x*s<-.08 and behind.z*(1 if k<3 else -1)>.085,"wrong diagonal"+tag)
-			check(bone("Hip").dot(w.direction)<-.018,"missing push-off load"+tag)
+			if diagonal_front:
+				var axis:=(ahead-behind).normalized()
+				check(bone("Hip").dot(axis)>.06,"missing transfer toward lead ankle"+tag)
+				var knee:=bone("Calf"+lead)
+				var toe:=(bone("Toe"+lead)-ahead).slide(Vector3.UP).normalized()
+				var flex:=rad_to_deg((bone("Thigh"+lead)-knee).angle_to(ahead-knee))
+				check(flex>90. and flex<130.,"front support angle"+tag)
+				check((knee-ahead).dot(toe)<.215,"knee ahead of toe"+tag)
+			else:
+				check(bone("Hip").dot(w.direction)<-.018,"missing push-off load"+tag)
 		if not w.closing and w.distance>.48:
 			var diff:Vector3=bone("Shoe"+push)-bone("Shoe"+lead)
 			var gap:float=diff.dot(w.route)
@@ -126,6 +144,13 @@ func exercise(team:int,s:int,k:int,dt:float):
 		if team==0 and k==1: check(caught and not crossed,"chasse"+tag)
 		if team==0 and k==2: check(crossed,"no crossover"+tag)
 	else:
+		if team==0:
+			# When time permits the forehand now travels farther than the circle edge.
+			var deadline:float=w.length/game.run_speed(0)+.19 if s>0 else .66
+			check(first_push<=.17 and arrived<deadline,"late rear drive"+tag)
+			if s>0:
+				check(player.position.z>game.start.z+.20,"did not get behind the shuttle"+tag)
+				check(bone("ShoeR").z>bone("ShoeL").z+.25,"lost forehand plant"+tag)
 		check(rear_turn and player.struck_hand==s,"rear approach"+tag)
 		check((player.pivot>.9)==(s<0),"backhand pivot"+tag)
 	for j in ceili(.30/dt):

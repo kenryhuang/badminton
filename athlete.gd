@@ -191,7 +191,9 @@ func move_to(mark:Vector3,speed:float,dt:float):
 	var next:=position.move_toward(mark,speed*dt)
 	run=lerpf(run,clampf(position.distance_to(next)/maxf(dt*4,.0001),0,1),minf(dt*18,1))
 	var step:=next-position
-	gait+=step.length()*4.8
+	# Keep steps long enough that the higher court speed does not
+	# turn recovery into a rapid shuffle.
+	gait+=step.length()*TAU/lerpf(1.82,1.53,absf(travel_axis.x))
 	var velocity:=global_basis.inverse()*step/maxf(dt,.0001)
 	if velocity.length_squared()>.001:
 		var heading:=atan2(-velocity.x,-velocity.z)
@@ -329,14 +331,21 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var key:="R" if s>0 else "L"
 	var step_weight:=run*(1-.75*stance)*(1.0-smoothstep(0,.15,position.y))
 	var foot:=Vector3(s*(.222+.069*stance),.11+jump,.13*s)
-	# The support leg moves opposite to court travel, including sidesteps.
-	var cycle:=-s*step_weight*cos(gait)
-	foot+=travel_axis*cycle*lerpf(.305,.153,absf(travel_axis.x))
+	# During free movement, fold the shin on recovery and send the
+	# heel through after the thigh. Keep the support half-cycle flat.
+	if approaching and footwork.active: step_weight=0.
+	var lateral:=absf(travel_axis.x)
+	var stride_phase:=fposmod(gait/TAU+(.5 if s<0 else 0.),1.)
+	var heel_tuck:=smoothstep(.0,.17,stride_phase)*(1.-smoothstep(.17,.45,stride_phase))
+	var rise:=smoothstep(.0,.20,stride_phase)*(1.-smoothstep(.20,.50,stride_phase))
+	var stride_length:=lerpf(.29,.15,lateral)
+	var cycle:=-cos(TAU*stride_phase)*stride_length
+	foot+=travel_axis*(cycle-.074*heel_tuck*(1.-lateral))*step_weight
 	foot.z-=s*lead*.32
 	if lead>1.:
 		foot.z-=.072*(lead-1.)
 		if s<0: foot.y+=.060*(lead-1.)
-	foot.y+=maxf(0,s*sin(gait))*.147*step_weight
+	foot.y+=rise*lerpf(.155,.102,lateral)*step_weight
 	foot.y+=(jump+position.y)*(.36 if s>0 else .08)
 	foot.x+=.105*twist*s
 	var airborne:=smoothstep(.0,.21,position.y)
@@ -409,9 +418,11 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	if foot_mix>0.:
 		var i:=1 if s>0 else 0
 		foot=foot.lerp(footwork.shoes[i],foot_mix)
-		foot.y+=sin(PI*footwork.recovery)*footwork.lunge*(.116 if s>0 else .059)
+		# Recoil from the front foot before bringing the rear foot in.
+		var retreat:=smoothstep(.36 if s>0 else .04,.95 if s>0 else .83,footwork.recovery)
+		foot.y+=sin(PI*retreat)*footwork.lunge*(.116 if s>0 else .059)
 		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],foot_mix)
-		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.angles[i])
+		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.knee_yaw[i])
 		bend=bend.normalized().slerp(pole,foot_mix)
 	if step_blend>0.:
 		var progress:=step_time/step_duration
@@ -453,6 +464,14 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var facing:=Basis(Vector3.UP,shoe_yaw)
 	var thigh:=down_axis(knee-top)*facing
 	var calf:=down_axis(foot-knee)*facing
+	# Use one hinge for both leg bones. Yawing each segment with the
+	# shoe independently would also twist the knee during heel recovery.
+	var leg_mix:=maxf(foot_mix,step_weight*(1.-step_blend)*(1.-smash_air))
+	if leg_mix>0.:
+		var hinge:=(foot-top).cross(bend).normalized()
+		if hinge.length_squared()>.99:
+			thigh=thigh.slerp(Basis(hinge,thigh.y,hinge.cross(thigh.y)).orthonormalized(),leg_mix)
+			calf=calf.slerp(Basis(hinge,calf.y,hinge.cross(calf.y)).orthonormalized(),leg_mix)
 	orient("Thigh"+key,thigh)
 	orient("Knee"+key,bend_frame(thigh,calf))
 	orient("Calf"+key,calf)
@@ -470,8 +489,8 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var toe:=maxf(point_toes,minf(heel,maxf(0.,elevation-.068)*2.8))
 	if s>0 and foot_mix>0.:
 		var rock:=footwork.heel_roll*foot_mix
-		heel=lerpf(heel,-.19,rock)
-		toe=lerpf(toe,-.14,rock)
+		heel=lerpf(heel,-Footwork.HEEL_PITCH,rock)
+		toe=lerpf(toe,-Footwork.HEEL_PITCH,rock)
 	orient("Shoe"+key,facing*Basis(Vector3.RIGHT,-heel))
 	orient("Toe"+key,facing*Basis(Vector3.RIGHT,-toe))
 
@@ -651,7 +670,7 @@ func pose(dt:float):
 	var low:=clampf(1.1-point.y,0,.91)*drive if under else 0.0
 	lean-=low*.43*(1.-rear)
 	var jump:=maxf(0,point.y-2.24)*drive if overhead and side<0 and launch_time<-.33 else 0.0
-	var hip:=Vector3(.064*h*weight,.808+.013*sin(3.9*clock)+.036*run*absf(cos(gait)),0)
+	var hip:=Vector3(.064*h*weight,.808+.013*sin(3.9*clock),0)
 	hip.y+=jump-knee_bend+.099*drive-.078*weight-.285*low
 	hip.z+=weight*(.072-.134*release)
 	hip.x+=drive*clampf(point.x*.21,-.23,.23)
@@ -696,28 +715,54 @@ func pose(dt:float):
 		footwork.release(dt)
 	foot_mix=footwork.amount*(1.-smash_air)*(1.-step_blend) if footwork.active else 0.
 	if high_back and not footwork.net: foot_mix*=1.-smoothstep(.05,.83,pivot)
+	if not (footwork.active and approaching):
+		hip.y+=run*(.007+.027*cos(2.*gait-.39))*(1.-foot_mix)
 	if foot_mix>0.:
 		var pressure:=footwork.load*foot_mix
 		# The gameplay reach centre advances faster than the pelvis on
 		# push-off. Keep it independent of the planted animation.
 		hip-=weight_offset*foot_mix*(1.-smoothstep(-.30,-.11,t))
-		hip-=footwork.direction*.071*pressure
+		# Shift toward the bent lead knee and keep the drive leg soft.
+		var shift:=footwork.split_foot(footwork.push)*.29
+		if footwork.diagonal_front:
+			# Sit back enough that the leading shin stays behind the toe.
+			var transfer:=.10 if footwork.push>0 else .09
+			shift=Footwork.flat(footwork.split_foot(-footwork.push)).normalized()*transfer
+			shift+=Vector3.BACK.rotated(Vector3.UP,footwork.opening_pelvis)*.115
+		hip.x=lerpf(hip.x,shift.x,pressure)
+		hip.z=lerpf(hip.z,shift.z,pressure)
 		hip.y+=footwork.bounce*foot_mix
 		var orient:=footwork.orientation*foot_mix*(1.-pivot)
-		pelvis_yaw=lerp_angle(pelvis_yaw,footwork.opening_yaw*.76,orient)
+		pelvis_yaw=lerp_angle(pelvis_yaw,footwork.opening_pelvis,orient)
 		yaw=lerp_angle(yaw,footwork.opening_yaw,orient)
+		# Tip the spine into the net pickup as the feet open. The lunge
+		# and striking pose take over without shifting either ankle.
+		if footwork.net and not footwork.parallel:
+			lean-=deg_to_rad(7.)*orient*(1.-drive)
 		if footwork.rear and not follow:
 			var turn:=footwork.turn*(1.-pivot)*foot_mix
 			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
 			yaw=lerp_angle(yaw,turn,clampf(absf(turn),0.,1.))
+		if footwork.right_rear and not footwork.planted and not follow:
+			# Load the right leg, then let the stroke or take-off transfer weight.
+			var set_right:=footwork.finish*foot_mix*(1.-smoothstep(-.30,-.13,t))
+			hip.x=lerpf(hip.x,.094,set_right)
+			hip.z=lerpf(hip.z,.093,set_right)
 		var forward:=footwork.lunge*foot_mix
 		if forward>0.:
 			var heading:=Footwork.yaw(footwork.reach)
 			pelvis_yaw=lerp_angle(pelvis_yaw,heading+.64,forward)
 			yaw=lerp_angle(yaw,heading+.32,forward*.74)
 			lean=lerpf(lean,-.39-.20*low,forward)
-			var center:=weight_offset*.39+footwork.reach*.113
-			center.y=.633-.11*low
+			# Avoid stacking the reach shift and the last stride in mid-air.
+			hip-=weight_offset*.65*footwork.lunge*(1.-footwork.lunge)*foot_mix
+			var center:=weight_offset*.39+footwork.reach*.066
+			# Let the shin reach forward before loading the front knee.
+			center-=footwork.reach*(.098*footwork.heel_roll)
+			center.y=.633-.11*low+.048*footwork.heel_roll-.033*footwork.cushion
+			var push_back:=smoothstep(.0,.53,footwork.recovery)
+			center-=footwork.reach*(.112*push_back)
+			center.y+=.088*push_back
 			hip=hip.lerp(center,forward)
 		# Flex at the hip to avoid pulling a planted ankle off the court.
 		for i in 2:
@@ -725,7 +770,10 @@ func pose(dt:float):
 			var ankle:=footwork.shoes[i]
 			var span2:=Footwork.flat(socket-ankle).length_squared()
 			var ceiling:=ankle.y+sqrt(maxf(.21,.834*.834-span2))
-			hip.y=lerpf(hip.y,minf(hip.y,ceiling),foot_mix)
+			# Ease into the extension limit without lifting a planted ankle.
+			var soften:=maxf(0.,.056-absf(hip.y-ceiling))
+			var height:=minf(hip.y,ceiling)-soften*soften/(4.*.056)
+			hip.y=lerpf(hip.y,height,foot_mix)
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
@@ -862,7 +910,7 @@ func pose(dt:float):
 	else:
 		support=smoothstep(.0,.58,weight)
 		if footwork.active and approaching:
-			support=maxf(support,smoothstep(0.,.084,footwork.age))
+			support=maxf(support,smoothstep(0.,minf(.078,footwork.split_time*.73),footwork.age))
 		if high_back: support=maxf(support,smoothstep(.0,.4,pivot))
 	var pointing:=smoothstep(-.405,-.235,t)*(1.-smoothstep(.09,.32,t)) if smash else 0.
 	var fold_arm:=smoothstep(-.196,-.025,t)

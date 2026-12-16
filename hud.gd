@@ -49,6 +49,10 @@ func _draw():
 	var g=game
 	if g.show_rig:
 		for athlete in g.players: draw_rig(athlete,g.arena.cam)
+	if g.inspecting_split():
+		draw_split()
+		if g.pause: help_screen()
+		return
 	if g.replay.active:
 		draw_replay()
 		return
@@ -102,6 +106,9 @@ func _draw():
 			txt(48,240,"肘角 %d°    握拍角 %d°"%[roundi(elbow),roundi(wrist)],17,CYAN)
 			key(47,250,"F2",g.pose_view!=0,38)
 			txt(97,271,["查看持拍近景","切到侧面","返回全场"][g.pose_view],16,WHITE)
+	if g.split_only and ready and g.serve_clock<0:
+		panel(491,94,458,43)
+		txt(720,122,"步伐练习    1–6 选落点    G 自由对打",18,LIME,false,true)
 	# Top right, current velocity / initial velocity
 	panel(1172,26,238,147)
 	txt(1192,57,"实时球速",18,PALE)
@@ -171,6 +178,81 @@ func _draw():
 
 # Keep both control panels inside the same side margins as the score
 # and speed displays. Leave the baseline clear even before serving.
+# Read actual ankle and pelvis transforms so a reversed rig or a sliding
+# foot cannot be hidden behind an otherwise correct direction label.
+func draw_split():
+	var g=game
+	var a=g.players[0]
+	var waiting:bool=g.foot_phase==g.FootPhase.WAIT
+	var held:bool=g.foot_phase==g.FootPhase.PLANTED
+	var delta:Vector3=g.landing-a.reach_center()
+	var original:Vector3=a.footwork.direction if not waiting else delta
+	var lateral:bool=a.Footwork.is_lateral(original.x,original.z)
+	var label:="左" if original.x<0. else "右"
+	if absf(original.x)<.001: label="正"
+	label+=("侧" if lateral else ("前" if original.z<0. else "后"))
+	panel(30,26,285,354)
+	stripe(49,60,LIME)
+	txt(85,60,"步伐练习",23)
+	txt(244,60,label,21,CYAN)
+	draw_line(Vector2(50,78),Vector2(294,78),Color("35516b"),1.)
+	txt(172,106,"球网方向 ↑",15,PALE,false,true)
+	var center:=Vector2(172,209)
+	draw_arc(center,82,0,TAU,64,Color("35516b"),2.,true)
+	var target:=Vector2(delta.x,delta.z).normalized()
+	draw_line(center,center+target*82,LIME,2.,true)
+	draw_circle(center+target*82,5,LIME)
+	var shoes:=[]
+	for i in 2:
+		var key_name:="ShoeL" if i==0 else "ShoeR"
+		var foot:Vector3=a.rig.get_bone_global_pose(a.bones[key_name]).origin
+		shoes.append(foot)
+		var pos:=center+Vector2(foot.x,foot.z)*154.
+		draw_circle(pos,18,CYAN if i==0 else WHITE,true,-1,true)
+		txt(pos.x,pos.y+6,"左" if i==0 else "右",16,INK,false,true)
+	var hip:Vector3=a.rig.get_bone_global_pose(a.bones["Hip"]).origin
+	draw_circle(center+Vector2(hip.x,hip.z)*154.,6,LIME,true,-1,true)
+	var w=a.footwork
+	var fixed:bool=w.split_only and not w.planted
+	var moving:bool=g.foot_phase==g.FootPhase.TRAVEL
+	var action:="等待启动"
+	var prompt:="按方向键或 WASD 启动"
+	if not waiting:
+		action="开合启动"
+		prompt="开合启动"
+		if fixed:
+			action="右脚发力" if w.push>0 else "左脚发力"
+		elif w.planted:
+			action="原地接球"
+		elif moving or held:
+			action=["一步到位","并步","交叉步","并步接交叉步"][w.pattern]
+			if w.closing and w.lunge>.1: action="右脚跨步"
+			prompt="向落点移动" if not w.closing else "右脚跨步制动"
+		if held:
+			prompt="启动步定格" if fixed else ("已到位" if a.covers(g.landing) else "落点超出范围")
+			prompt+="    数字键换球  ·  空格重新发球"
+		if not w.split_only and (w.net or w.right_rear):
+			if held:
+				action="右脚承重" if w.net else "右脚站定"
+				prompt="右脚承重    空格击球回动" if w.net else "右脚站定    J 高远球  ·  空格起跳杀球"
+			elif w.right_rear:
+				prompt="退至球后    J 高远球  ·  空格起跳杀球"
+			elif w.heel_roll>.5:
+				action="右脚跟着地"
+			if g.drill_choice!=0: prompt="右脚站稳后起跳" if w.right_rear and g.drill_choice==KEY_SPACE else "右脚站稳后击球"
+	txt(172,330,action+"    %.2f 米"%w.distance,19,WHITE,false,true)
+	txt(172,361,"距落点 %.2f 米   半径 %.2f 米"%[a.Footwork.flat(delta).length(),a.reach_radius],15,PALE,false,true)
+	panel(412,26,616,60)
+	txt(720,64,prompt,23,LIME,false,true)
+	panel(30,665,375,116)
+	txt(49,696,"1 左前       3 左后       5 左侧",18,WHITE)
+	txt(49,728,"2 右前       4 右后       6 右侧",18,WHITE)
+	txt(49,760,"Shift + 方向键仅看启动    G 自由对打",16,PALE)
+	panel(1141,665,269,116)
+	txt(1161,698,"F2    全场 / 近景 / 俯视",18,WHITE)
+	txt(1161,731,"B      骨骼显示",18,WHITE)
+	txt(1161,762,"V      0.25× 慢放" if g.review_swing else "V      步伐慢放",16,LIME if g.review_swing else PALE)
+
 func corner_controls(incoming:bool):
 	var g=game
 	var front:bool=incoming and absf(g.intercept.z)<2.18
@@ -363,7 +445,7 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 4:
 		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
-		txt(528,543+j*42,["选招前跑位，选招后 A 左 D 右，W 打深 S 收短。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
+		txt(528,543+j*42,["来球时朝落点轻按启动，选招后调方向和深浅。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 开关己方挥拍慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
 	txt(356,714,"B 显示骨骼    空格发高球或智能回击，选招后遇高球可按空格起跳。",17,LIME)
 
 func profile(p:Vector3)->Vector2:

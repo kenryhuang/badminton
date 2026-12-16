@@ -83,10 +83,10 @@ if steps:
         action.use_frame_range=True
         action.frame_start=1
         action.frame_end=len(clip['frames'])
-        for name,f in [('开合启动',1),('蹬地',24),('击球',clip['impact']),('回位',clip['impact']+60)]:
+        for name,f in [('开合启动',1),('蹬地',clip['split']),('击球',clip['impact']),('回位',clip['impact']+60)]:
             action.pose_markers.new(name).frame=f
-    anim.action=clips[4]
-    scene.frame_set(data['actions'][4]['impact'])
+    anim.action=clips[-2]
+    scene.frame_set(data["actions"][-2]["split"])
 else:
     for label,frame in [('向右半侧身',93),('微屈膝',141),('双脚起跳',177),('抬肘架拍',213),
                         ('反弓收腿',249),('左臂下收',265),('倒拍',281),('顶肘',293),
@@ -110,5 +110,5 @@ for area in bpy.context.screen.areas:
         view.view_perspective='ORTHO'
     elif area.type=='DOPESHEET_EDITOR':
         area.spaces.active.mode='ACTION'
-output='build/Aero-v0.43-Footwork.blend' if steps else 'build/Aero-v0.39-Strokes.blend'
+output='build/Aero-v0.47-Footwork.blend' if steps else 'build/Aero-v0.39-Strokes.blend'
 bpy.ops.wm.save_as_mainfile(filepath=str(root/output),compress=True)

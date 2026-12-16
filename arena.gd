@@ -202,6 +202,10 @@ func update_view(game,dt:float):
 		cam.look_at(home+Vector3(.06,.82,-.10))
 	else:
 		cam.fov=44
+	if game.inspecting_split() and game.split_camera!=0:
+		cam.fov=36.
+		cam.position=home+(Vector3(.0,2.45,3.30) if game.split_camera==1 else Vector3(0.,4.4,.12))
+		cam.look_at(home+Vector3.UP*(.76 if game.split_camera==1 else .25))
 	bird.position=p
 	if v.length()>.1:
 		bird.quaternion=Quaternion(Vector3.UP,-v.normalized())

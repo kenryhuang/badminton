@@ -1,0 +1,299 @@
+extends SceneTree
+const DT:=1./240.
+var game
+var a
+var errors:=0
+var capture:=OS.get_cmdline_user_args().has("--capture")
+
+func _initialize(): call_deferred("run")
+
+func check(ok:bool,label:String):
+	if not ok:
+		errors+=1
+		if errors<15: push_error(label)
+
+func key(code:int,down:=true,hold:=false):
+	var e:=InputEventKey.new()
+	e.keycode=code
+	e.pressed=down
+	e.shift_pressed=hold
+	game._input(e)
+
+func bone(n:String)->Vector3:
+	return a.rig.get_bone_global_pose(a.bones[n]).origin
+
+func advance(n:int):
+	for i in n: game.tick(DT,DT)
+
+# The Toe bone starts at the ball of the foot. Measure the knee along
+# the actual shoe heading, allowing room for the front of the kneecap.
+func check_support(key_name:String):
+	var ankle:=bone("Shoe"+key_name)
+	var knee:=bone("Calf"+key_name)
+	var heading:=(bone("Toe"+key_name)-ankle).slide(Vector3.UP).normalized()
+	var angle:=rad_to_deg((bone("Thigh"+key_name)-knee).angle_to(ankle-knee))
+	check(angle>90. and angle<130.,"support knee angle outside range")
+	check((knee-ankle).dot(heading)+.073<.218,"support knee past toe")
+
+func check_front(l:Vector3,r:Vector3,delta:Vector3,sign_x:int):
+	var toe_l:=(bone("ToeL")-l).slide(Vector3.UP).normalized()
+	var toe_r:=(bone("ToeR")-r).slide(Vector3.UP).normalized()
+	var lead_toe:=toe_l if sign_x<0 else toe_r
+	check(lead_toe.dot(delta.slide(Vector3.UP).normalized())>.995,"lead toe lost the shuttle")
+	if sign_x<0:
+		check(toe_r.dot(Vector3.FORWARD.rotated(Vector3.UP,-deg_to_rad(15.)))>.999,"right foot must open slightly")
+		check(r.z-l.z>.16 and r.z-l.z<.22,"left-front stagger")
+	else:
+		check(toe_l.dot(Vector3.FORWARD.rotated(Vector3.UP,PI*.25))>.999,"left foot should open 45 degrees")
+		check(l.z-r.z>.2,"right-front stagger")
+	var hips:=bone("ThighR")-bone("ThighL")
+	check(hips.normalized().dot((r-l).normalized())>.998,"hips out of line with stance")
+	var chest:int=a.bones["Chest"]
+	var facing:Vector3=a.rig.get_bone_global_pose(chest).basis*a.rest[chest].transposed()*Vector3.FORWARD
+	check(facing.x*sign_x>.20 and facing.x*sign_x<.43 and facing.z<0.,"excessive or missing chest turn")
+	var kl:=bone("CalfL")
+	var kr:=bone("CalfR")
+	var left:=rad_to_deg((bone("ThighL")-kl).angle_to(l-kl))
+	var right:=rad_to_deg((bone("ThighR")-kr).angle_to(r-kr))
+	if sign_x<0:
+		check(right>150. and right<166. and left>109. and left<125.,"soft right extension and left knee cushioning")
+	else:
+		check(left>140. and left<165. and right>109. and right<125.,"left extension and right knee cushioning")
+
+func inspect(i:int,auto:bool):
+	game.assist=auto
+	key(KEY_1+i)
+	var start:Vector3=a.position
+	var delta:Vector3=game.landing-a.reach_center()
+	var sign_x:=1 if i%2 else -1
+	check(delta.x*sign_x>1. and (delta.z<-.5 if i<2 else (delta.z>.5 if i<4 else absf(delta.z)<.001)),"wrong feed")
+	key(KEY_J)
+	key(KEY_J,false)
+	advance(160)
+	check(game.foot_phase==game.FootPhase.WAIT and game.slot<0 and not a.footwork.active,"premature split")
+	var code:=KEY_LEFT if sign_x>0 else KEY_D
+	key(code,true,true)
+	var w=a.footwork
+	check(game.foot_phase==game.FootPhase.SPLIT and w.split_only and w.age==0.,"wrong key did not start")
+	if auto: key(code,false)
+	advance(9)
+	check(minf(bone("ShoeR").y,bone("ShoeL").y)>.14,"no hop")
+	key(KEY_UP)
+	key(KEY_UP,false)
+	for frame in 40:
+		advance(1)
+		if i<2 and w.age>=w.split_time*.86:
+			check_support("L" if i==0 else "R")
+	var l:=bone("ShoeL")
+	var r:=bone("ShoeR")
+	var h:=bone("Hip")
+	var front:=l.z-r.z
+	var torso:=bone("Neck")-h
+	var pitch:=rad_to_deg(atan2(-torso.z,torso.y))
+	if i<2:
+		check(pitch>11. and pitch<15.,"net split should lean slightly forward")
+	else:
+		check(pitch<9.,"net lean leaked into side or rear split")
+	if auto: print("feed ",i+1," delta ",delta," L ",l," R ",r," hip ",h)
+	check(w==a.footwork and game.foot_phase==game.FootPhase.PLANTED and w.push==-sign_x,"load or state")
+	check(absf(l.y-.11)<.004 and absf(r.y-.11)<.004 and l.x<r.x,"plant")
+	if i<2:
+		check_front(l,r,delta,sign_x)
+	else:
+		check((front*sign_x<-.2 if i<4 else absf(front)<.003),"foot order")
+		check(h.x*sign_x<-.02 and h.dot(w.direction)<-.02,"wrong push weight")
+	check(not w.closing and w.distance==0. and w.lunge==0. and start==a.position,"continued to run")
+	var p:Vector3=game.ball.p
+	var frozen:=[]
+	for b in a.rig.get_bone_count(): frozen.append(a.rig.get_bone_global_pose(b))
+	for k in [KEY_A,KEY_RIGHT,KEY_BACKSPACE,KEY_J,KEY_F]:
+		key(k)
+		key(k,false)
+	advance(720)
+	key(code,false)
+	check(game.phase==game.PLAY and p==game.ball.p and a.footwork==w and start==a.position and game.slot<0,"did not hold")
+	for b in a.rig.get_bone_count():
+		check(frozen[b]==a.rig.get_bone_global_pose(b),"bone changed after landing")
+
+func approach(i:int,radius:float,dt:float):
+	a.reach_radius=radius
+	key(KEY_1+i)
+	advance(52)
+	var origin:Vector3=a.position
+	var target:Vector3=game.landing.slide(Vector3.UP)
+	var span:=target.distance_to(origin)
+	var code:=KEY_LEFT if i%2==0 else KEY_RIGHT
+	key(code)
+	key(code,false)
+	var w=a.footwork
+	key(KEY_V)
+	key(KEY_V,false)
+	check(is_equal_approx(game.playback_rate(),.25),"quarter-speed drill")
+	key(KEY_V)
+	key(KEY_V,false)
+	var label:=" feed %d radius %.2f dt %.4f"%[i+1,radius,dt]
+	var covered:=span<=radius
+	var prior:=origin
+	var previous:={}
+	var raised:=[false,false]
+	var swings:=[0,0]
+	var onset:=INF
+	var last_ankles:=[bone("ShoeL"),bone("ShoeR")]
+	var last_lift:=[0.,0.]
+	var heel:=Vector3.ZERO
+	var heel_first:=false
+	for j in ceili(1.6/dt):
+		game.tick(dt,dt)
+		if j==8:
+			key(KEY_UP)
+			key(KEY_UP,false)
+		check(w==a.footwork,"second key reset the plan"+label)
+		check(a.position.distance_to(prior)<=game.run_speed(0)*dt+.001,"root snap"+label)
+		check(a.position.distance_to(target)<=prior.distance_to(target)+.0001,"overshoot"+label)
+		prior=a.position
+		if w.age<w.split_time: check(origin==a.position,"ran before planting"+label)
+		if w.distance>.001: onset=minf(onset,w.age-w.split_time)
+		for k in 2:
+			var ankle:=bone("ShoeL" if k==0 else "ShoeR")
+			check(ankle.distance_to(last_ankles[k])<dt*19.,"ankle snap"+label)
+			last_ankles[k]=ankle
+			if w.age>=w.split_time:
+				if ankle.y>.116: last_lift[k]=w.age
+				if ankle.y>.145 and not raised[k]:
+					raised[k]=true
+					swings[k]+=1
+				if ankle.y<.119: raised[k]=false
+		for name in ["Hip","Chest","ThighL","ThighR","CalfL","CalfR","ShoeL","ShoeR"]:
+			var q:Quaternion=a.rig.get_bone_global_pose(a.bones[name]).basis.get_rotation_quaternion()
+			if previous.has(name): check(q.angle_to(previous[name])<deg_to_rad(15.)*dt/DT,"rotation spike "+name+label)
+			previous[name]=q
+		if w.closing and w.elapsed_close>=w.duration*.77:
+			var idx:int=a.bones["ShoeR"]
+			var rot:Basis=a.rig.get_bone_global_pose(idx).basis*a.rest[idx].transposed()
+			var base:Vector3=a.to_global(bone("ShoeR")+rot*Vector3(0,-.11,.085))
+			if heel==Vector3.ZERO: heel=base
+			check(absf(base.y)<.003 and heel.distance_to(base)<.008,"heel slide or penetration"+label)
+			heel_first=heel_first or bone("ToeR").y>.066
+		if game.foot_phase==game.FootPhase.PLANTED: break
+	check(game.foot_phase==game.FootPhase.PLANTED and a.covers(target),"did not finish in range"+label)
+	check(absf(bone("ShoeL").y-.11)<.005 and absf(bone("ShoeR").y-.11)<.005,"hovering foot"+label)
+	if covered:
+		check(origin==a.position and swings==[0,0],"extra step inside radius"+label)
+	else:
+		check(onset<.035,"pause after opening"+label)
+		if i==3:
+			check(a.position.z>target.z+.035 and a.position.x<target.x,"forehand behind shuttle"+label)
+			check(bone("ShoeR").z>bone("ShoeL").z+.30,"wrong rear stance"+label)
+		else:
+			check(absf(a.position.distance_to(target)-radius+.06)<.002,"ran past the edge"+label)
+		if i<2 or i==3:
+			check(last_lift[1]>last_lift[0]+.02,"right foot must plant last"+label)
+		if i<2: check(heel_first,"right heel must lead"+label)
+		if w.pattern==a.Footwork.DIRECT:
+			check(swings[0]<=1 and swings[1]<=1,"extra stride"+label)
+		if i<2: check(w.lunge>.99 and (bone("ShoeR")-bone("ShoeL")).dot(w.reach)>.95,"no right lunge"+label)
+		if i in [2,3] and w.pattern==a.Footwork.CHASSE:
+			check(swings[0]+swings[1]<=3,"extra chase landing"+label)
+	var end:Vector3=a.position
+	advance(720)
+	var can_play:bool=not w.split_only and (w.right_rear or w.net)
+	check(end==a.position and a.covers(target if can_play else game.ball.p) and game.phase==game.PLAY,"lost coverage"+label)
+
+func finish_drill(i:int,jump:bool,queued:bool):
+	game.assist=true
+	game.split_feed(i)
+	advance(48)
+	key(KEY_RIGHT)
+	key(KEY_RIGHT,false)
+	var w=a.footwork
+	if not queued: advance(250)
+	var code:=KEY_SPACE if i<2 or jump else KEY_J
+	key(code)
+	key(code,false)
+	var set_at:=Vector3.ZERO
+	var lifted:=false
+	var bent:=false
+	var floor_time:=0.
+	for j in 680:
+		advance(1)
+		if game.drill_playing:
+			check(a.footwork==w,"shot restarted split")
+			if set_at==Vector3.ZERO: set_at=a.position
+			if a.knee_bend>.04: bent=true
+			if a.position.y>.01: lifted=true
+			if not lifted: floor_time+=DT
+			check((a.position-set_at).slide(Vector3.UP).length()<.002,"drift after right plant")
+		if game.rally: break
+	check(game.rally==1 and game.last_jump==jump,"missing drill contact "+str(i))
+	check(lifted==jump and (not jump or (bent and floor_time>.145)),"jump before plant")
+	check(a.to_global(a.sweet_spot).distance_to(game.start)<.003,"off strings in drill")
+	if i<2:
+		var foot:Vector3=a.to_global(bone("ShoeR"))
+		var hip:=bone("Hip")
+		advance(24)
+		check(a.to_global(bone("ShoeR")).distance_to(foot)<.004,"racket foot lifted too early")
+		check((bone("Hip")-hip).dot(w.reach)<-.02,"no push from front leg")
+		advance(64)
+		check(a.position.distance_to(game.BASE_MARK)<set_at.distance_to(game.BASE_MARK)-.1,"no recovery")
+
+func run():
+	game=load("res://tour.tscn").instantiate()
+	root.add_child(game)
+	game.set_process(false)
+	game.set_physics_process(false)
+	game.random.seed=72
+	if capture: game.automation=true
+	a=game.players[0]
+	key(KEY_G)
+	key(KEY_G,false)
+	check(game.inspecting_split() and not game.menu.visible,"home shortcut")
+	var radius:float=a.reach_radius
+	for dt in [DT,DT*2.]:
+		for size in [.5,1.15,1.50,2.0]:
+			for i in 6: approach(i,size,dt)
+	for size in [.50,1.15,2.0]:
+		a.reach_radius=size
+		finish_drill(0,false,true)
+		finish_drill(1,false,true)
+		finish_drill(3,true,true)
+	a.reach_radius=radius
+	for queued in [false,true]:
+		finish_drill(0,false,queued)
+		finish_drill(1,false,queued)
+		finish_drill(3,false,queued)
+		finish_drill(3,true,queued)
+	for auto in [true,false]:
+		for i in 6:
+			inspect(i,auto)
+			if capture and auto:
+				if i==0: key(KEY_F2)
+				game._process(0.)
+				await RenderingServer.frame_post_draw
+				root.get_texture().get_image().save_png("res://build/split%d.png"%(i+1))
+	if capture:
+		key(KEY_F2)
+		game._process(0.)
+		await RenderingServer.frame_post_draw
+		root.get_texture().get_image().save_png("res://build/split-top.png")
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(game.phase==game.READY,"reset")
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	for i in 1400:
+		advance(1)
+		if game.rally==1 and game.slot<0: key(KEY_J)
+		if game.inspecting_split(): break
+	check(game.inspecting_split() and game.slot<0,"incoming after real serve")
+	advance(200)
+	key(KEY_DOWN,true,true)
+	advance(120)
+	check(game.foot_phase==game.FootPhase.PLANTED and a.footwork.distance==0.,"serve split did not hold")
+	key(KEY_DOWN,false)
+	key(KEY_G)
+	check(not game.split_only and game.phase==game.READY,"return to play")
+	key(KEY_G,false)
+	key(KEY_G)
+	check(game.split_only and game.phase==game.READY,"toggle back to split")
+	print("Split tests failed: ",errors)
+	quit(int(errors>0))

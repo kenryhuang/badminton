@@ -4,7 +4,7 @@ const MENU_BUTTON:=Rect2(878,22,136,44)
 const COURT_BUTTON:=Rect2(1274,605,136,44)
 const DONE:=Rect2(848,574,146,46)
 const LABELS:=["羽毛球运动轨迹","人物运动轨迹","辅助跑位"]
-const NOTES:=["飞行尾迹、预测球路、落点和侧视图","脚下重心圈、臂展圈和挥拍轨迹","关闭后，选招前用 WASD 手动跑位"]
+const NOTES:=["飞行尾迹、预测球路、落点和侧视图","脚下重心圈、臂展圈和挥拍轨迹","开启自动回中，关闭后自行回动"]
 
 var opened:=false
 var selected:=0
@@ -30,7 +30,7 @@ func apply_options(shuttle:bool,player:bool,assist:bool):
 	game.player_guide=player
 	if game.assist!=assist:
 		game.assist=assist
-		if game.phase==game.PLAY and game.receiver==0 and not game.jump_order and not game.step_chosen:
+		if game.phase==game.PLAY and game.receiver==0 and not game.inspecting_split() and not game.jump_order and not game.step_chosen:
 			game.plan_stance(game.planned_hand)
 			game.preview_wait=0.
 	if not in_menu() and not game.replay.active:
