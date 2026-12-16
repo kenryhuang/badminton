@@ -35,6 +35,7 @@ func open_home():
 		var old=Tour.new()
 		if old.load_progress(): saved=old
 	game.pause=false
+	game.split_only=false
 	game.tour=null
 	game.profiles=[]
 	game.server=0
@@ -73,7 +74,9 @@ func preview():
 	p.uniform(h.kit,h.trim)
 	q.uniform("ff483d","ffcc56")
 	a.set_venue(focus if page==VENUE else (0 if page==HOME else venue))
-	cam.fov=39
+	cam.set_perspective(39.,.05,4000.)
+	a.end_stand.visible=false
+	for label in a.side_labels: label.visible=true
 	p.position=Vector3(.64,0,3.75)
 	q.position=Vector3(-.55,0,-3.6)
 	if page==PLAYER:
@@ -192,9 +195,6 @@ func handle(e):
 				var n:int=[4 if saved else 3,4,3][page]
 				var delta:=-1 if e.keycode in [KEY_UP,KEY_LEFT,KEY_A,KEY_W] else 1
 				select_option(posmod(focus+delta,n))
-		KEY_F11:
-			var w=get_window()
-			w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 
 func cycle_draw():
 	panel_id=(panel_id+1)%(3 if event.groups() else (4 if mode==Tour.CHAMP else 2))

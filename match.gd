@@ -59,8 +59,23 @@ var charging:=false
 var power:=.5
 var last_power:=-1.0
 var assist:=true
-var guide:=true
-var player_guide:=true
+# Drill keys only affect this visit. Settings always persist the match defaults.
+class Guides:
+	var shuttle:=true
+	var player:=true
+	var rig:=false
+
+var match_guides:=Guides.new()
+var guides:=match_guides
+var guide:bool:
+	get: return guides.shuttle
+	set(value): guides.shuttle=value
+var player_guide:bool:
+	get: return guides.player
+	set(value): guides.player=value
+var show_rig:bool:
+	get: return guides.rig
+	set(value): guides.rig=value
 var pause:=false
 var landing:=Vector3.ZERO
 var prediction=[]
@@ -114,7 +129,13 @@ var last_jump:=false
 var steer_keys:Dictionary={}
 enum FootPhase { RECOVER, WAIT, SPLIT, TRAVEL, PLANTED }
 var foot_phase:=FootPhase.WAIT
-var split_only:=false
+var drill_debug:=true
+var split_only:=false:
+	set(value):
+		if split_only==value: return
+		split_only=value
+		guides=Guides.new() if value else match_guides
+		if value: set_drill_debug(true)
 var drill_choice:=0
 var drill_playing:=false
 var split_camera:=0
@@ -130,7 +151,6 @@ var aim_result:=""
 var preview_wait:=0.0
 var speed:=1.0
 var review_swing:=false
-var show_rig:=false
 var sounds=[]
 const SYNC_FILE:="user://audio_sync.cfg"
 const MAX_LEAD_MS:=200
@@ -366,6 +386,12 @@ func _notification(what):
 		steer_keys.clear()
 		if charging: clear_choice()
 
+func set_drill_debug(enabled:bool):
+	drill_debug=enabled
+	show_rig=enabled
+	guide=enabled
+	player_guide=enabled
+
 func inspecting_split()->bool:
 	return split_only and not drill_playing and phase==PLAY and receiver==0 and not tour
 
@@ -395,6 +421,8 @@ func split_feed(index:int):
 		ball=F.new(source,axis*F.launch_speed(F.CLEAR,power_ratio))
 	else:
 		ball=F.shot(source,F.NET if front else F.CLEAR,-1,side*(.18 if front else .32),0.,power_ratio)
+	start=source
+	pitch=rad_to_deg(asin(ball.v.normalized().y))
 	phase=PLAY
 	receiver=0
 	last="网前球" if front else "高远球"
@@ -636,7 +664,8 @@ func split_input(key:int,hold:bool)->bool:
 		if foot_phase==FootPhase.WAIT:
 			start_drill(hold)
 		return true
-	if key==KEY_F2:
+	if key==KEY_Z:
+		arena.close_view.select(Arena.FOLLOW)
 		split_camera=(split_camera+1)%3
 		arena.update_view(self,0.)
 		return true
@@ -684,10 +713,15 @@ func tick_split(dt:float):
 	if done: foot_phase=FootPhase.PLANTED
 
 func _input(event):
+	if event is InputEventKey and event.pressed and not event.echo and event.alt_pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
+		var w=get_window()
+		w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
+		return
 	if settings.handle(event): return
 	if menu and menu.visible:
 		menu.handle(event)
 		return
+	if not pause and arena.camera_input(self,event): return
 	if not event is InputEventKey or event.echo: return
 	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS else event.keycode
 	if not event.pressed:
@@ -712,14 +746,11 @@ func _input(event):
 	if pause and key==KEY_H and menu:
 		menu.open_home()
 		return
-	if key in [KEY_ESCAPE,KEY_F1]:
+	if key in [KEY_ESCAPE,KEY_P]:
 		steer_keys.clear()
 		pause=not pause
 		return
-	if key==KEY_F11:
-		var w=get_window()
-		w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
-	if key in [KEY_F3,KEY_F4,KEY_F5] and not event.alt_pressed:
+	if key in [KEY_EQUAL,KEY_PLUS,KEY_MINUS,KEY_0] and not event.alt_pressed:
 		change_audio_lead(key)
 		return
 	if key==KEY_R:
@@ -733,6 +764,13 @@ func _input(event):
 	if key==KEY_G and not tour:
 		split_only=not split_only
 		if phase==PLAY: reset()
+		else: arena.update_view(self,0.)
+		return
+	if split_only and key==KEY_T:
+		set_drill_debug(not drill_debug)
+		arena.update_view(self,0.)
+		hud.queue_redraw()
+		settings.queue_redraw()
 		return
 	if split_input(key,event.shift_pressed): return
 	if key==KEY_F and phase==PLAY and slot>=0:
@@ -751,8 +789,10 @@ func _input(event):
 					start_approach()
 		return
 	if serve_clock>=0: return
-	if key==KEY_F2 and phase==READY:
+	if key==KEY_Z and phase==READY:
+		arena.close_view.select(Arena.FOLLOW)
 		pose_view=(pose_view+1)%3
+		arena.place_camera(self)
 		return
 	if key==KEY_TAB:
 		var enabled:=not (guide or player_guide)
@@ -1620,7 +1660,7 @@ func configure_audio_timing():
 		audio_lead_ms=clampi(auto_lead_ms+int(cfg.get_value("audio","offset_ms",0)),0,MAX_LEAD_MS)
 
 func change_audio_lead(key:int):
-	audio_lead_ms=auto_lead_ms if key==KEY_F5 else clampi(audio_lead_ms+(10 if key==KEY_F3 else -10),0,MAX_LEAD_MS)
+	audio_lead_ms=auto_lead_ms if key==KEY_0 else clampi(audio_lead_ms+(-10 if key==KEY_MINUS else 10),0,MAX_LEAD_MS)
 	audio_hint=3.
 	if DisplayServer.get_name()=="headless" or AudioServer.get_driver_name()=="Dummy": return
 	var cfg:=ConfigFile.new()

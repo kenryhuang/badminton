@@ -87,7 +87,7 @@ func begin(game):
 	for i in frames.size():
 		var f:=frames[i]
 		if f.clip>=0: markers.append(i)
-	game.arena.begin_side_view(frames)
+	game.arena.prepare_replay(frames)
 	advance(game,0.)
 
 func stop(game):
@@ -95,7 +95,7 @@ func stop(game):
 	active=false
 	for i in 2: saved.players[i].apply(game.players[i],saved.players[i],0.)
 	saved=null
-	game.arena.end_side_view(game)
+	game.arena.end_replay(game)
 	game.hud.queue_redraw()
 
 func advance(game,dt:float):
@@ -126,4 +126,5 @@ func advance(game,dt:float):
 		player=hit.player
 		initial_speed=hit.velocity.length()*3.6
 	game.arena.show_replay(point,velocity)
+	game.arena.place_camera(game)
 	game.hud.queue_redraw()

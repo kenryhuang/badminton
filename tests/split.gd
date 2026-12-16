@@ -555,12 +555,12 @@ func run():
 		for i in 6:
 			inspect(i,auto)
 			if capture and auto:
-				if i==0: key(KEY_F2)
+				if i==0: key(KEY_Z)
 				game._process(0.)
 				await RenderingServer.frame_post_draw
 				root.get_texture().get_image().save_png("res://build/split%d.png"%(i+1))
 	if capture:
-		key(KEY_F2)
+		key(KEY_Z)
 		game._process(0.)
 		await RenderingServer.frame_post_draw
 		root.get_texture().get_image().save_png("res://build/split-top.png")

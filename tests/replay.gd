@@ -49,6 +49,8 @@ func run():
 	var hip:Transform3D=g.players[0].rig.get_bone_global_pose(g.players[0].bones["Grip"])
 	var r=g.replay
 	g.events.clear()
+	tap(KEY_C)
+	var court:Transform3D=g.arena.cam.transform
 	tap(KEY_R)
 	check(r.active and g.arena.cam.projection==Camera3D.PROJECTION_ORTHOGONAL,"side view")
 	tap(KEY_B)
@@ -70,6 +72,14 @@ func run():
 	var a=g.players[0]
 	var tip:Vector3=a.to_global(a.grip_socket.transform*Vector3(0,.535,0))
 	check(tip.distance_to(hit.point)<.005 and g.arena.bird.position.distance_to(hit.point)<.005,"missed recorded contact")
+	var time:float=r.time
+	tap(KEY_C)
+	check(g.arena.cam.basis.z.y>.95,"overhead replay")
+	tap(KEY_C)
+	check(g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.cam.position.z>a.position.z,"follow replay")
+	check(r.time==time and g.events==[1] and g.arena.bird.position==r.point,"switch restarted clip")
+	tap(KEY_HOME)
+	check(g.arena.cam.projection==Camera3D.PROJECTION_ORTHOGONAL,"replay default")
 	tap(KEY_I)
 	tap(KEY_M)
 	g._physics_process(DT)
@@ -80,9 +90,10 @@ func run():
 	check(r.point.is_equal_approx(g.ball.p) and g.events==[1,1],"last frame or repeated audio")
 	g._process(r.HOLD+.01)
 	check(not r.active and g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.ring.visible,"camera restore")
+	check(court.is_equal_approx(g.arena.cam.transform),"lost match camera after replay")
 	check(hip.is_equal_approx(a.rig.get_bone_global_pose(a.bones["Grip"])),"pose restore")
 	tap(KEY_R)
-	tap(KEY_F10)
+	tap(KEY_Q)
 	tap(KEY_ENTER)
 	tap(KEY_DOWN)
 	tap(KEY_ENTER)

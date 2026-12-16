@@ -44,74 +44,37 @@ func stripe(x:float,y:float,c:Color):
 		var p=Vector2(x+j*7,y)
 		draw_colored_polygon([p,p+Vector2(5,0),p+Vector2(12,-18),p+Vector2(7,-18)],c)
 
-func _draw():
-	if game==null or game.ball==null: return
+func view_button():
+	var rect:Rect2=game.arena.VIEW_BUTTON
+	var p:=rect.position
+	panel(p.x,p.y,rect.size.x,rect.size.y,Color("133250"),8)
+	small_key(p.x+12,p.y+12,"C",true)
+	txt(p.x+48,p.y+29,game.arena.view_label(game),17)
+
+func draw_trails(live:bool):
 	var g=game
-	if g.show_rig:
-		for athlete in g.players: draw_rig(athlete,g.arena.cam)
-	if g.showing_drill():
-		draw_split()
-		if g.pause: help_screen()
-		return
-	if g.replay.active:
-		draw_replay()
-		return
-	var ready:bool=g.phase==0
-	var live:bool=g.phase==1
-	var incoming:bool=live and g.receiver==0
 	if g.player_guide:
 		for athlete in g.players:
 			var arc:Array=athlete.path
 			for i in range(1,arc.size()):
+				if g.arena.cam.is_position_behind(arc[i-1]) or g.arena.cam.is_position_behind(arc[i]): continue
 				var p0:Vector2=g.arena.cam.unproject_position(arc[i-1])
 				var p1:Vector2=g.arena.cam.unproject_position(arc[i])
 				var strength:=1.0-i/10.0
 				draw_line(p0,p1,Color(.75,1,.43,strength*.48),4.2*strength,true)
 	# Tracking ring and motion trail stay legible at the far baseline.
-	if live and g.guide:
+	if live and g.guide and not g.arena.cam.is_position_behind(g.ball.p):
 		var lens:Camera3D=g.arena.cam
 		var q:=lens.unproject_position(g.ball.p)
 		var prev:=q
 		for i in g.arena.tail.size():
+			if lens.is_position_behind(g.arena.tail[i]): break
 			var z:=lens.unproject_position(g.arena.tail[i])
 			draw_line(prev,z,Color(.86,1,.38,.82-i*.067),maxf(1,5-i*.36),true)
 			prev=z
-	if g.aiming(): aim_overlay()
-	# Score bug
-	if g.tour:
-		event_score()
-	else:
-		panel(30,26,242,147)
-		stripe(48,58,LIME)
-		txt(85,58,"单打练习",19)
-		txt(200,57,"01",19,CYAN,true)
-		txt(228,56,"场",15,PALE)
-		draw_line(Vector2(46,70),Vector2(254,70),Color("29435f"),1)
-		for i in 2:
-			var y:=103+i*46
-			panel(47,y-20,6,24,CYAN if i==0 else RED,3)
-			txt(66,y,"玩家" if i==0 else "对手",21)
-			txt(125,y,"YOU" if i==0 else "CPU",15,PALE,true)
-			if g.server==i: draw_circle(Vector2(184,y-8),4.5,LIME)
-			txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)
-		if ready and g.serve_clock<0:
-			# Display the live angles from the solved joints, not the target values.
-			var a=g.players[0]
-			var forearm:Vector3=a.grip_position-a.elbow_position
-			var elbow:=rad_to_deg(forearm.angle_to(a.shoulder_position-a.elbow_position))
-			var wrist:=rad_to_deg((-forearm).angle_to(a.sweet_spot-a.grip_position))
-			panel(30,181,242,108)
-			txt(48,209,"屈肘内收",18,WHITE)
-			txt(190,209,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
-			txt(48,240,"肘角 %d°    握拍角 %d°"%[roundi(elbow),roundi(wrist)],17,CYAN)
-			key(47,250,"F2",g.pose_view!=0,38)
-			txt(97,271,["查看持拍近景","切到侧面","返回全场"][g.pose_view],16,WHITE)
-	if live:
-		draw_footwork(incoming)
-		if incoming and g.review_swing and not g.approach_options.is_empty(): draw_options()
-	if g.split_only and ready and g.serve_clock<0:
-		panel(491,94,458,43)
-		txt(720,122,"步伐练习    1–8 选落点    G 自由对打",18,LIME,false,true)
+
+func draw_speed(live:bool,ready:bool):
+	var g=game
 	# Top right, current velocity / initial velocity
 	panel(1172,26,238,147)
 	txt(1192,57,"实时球速",18,PALE)
@@ -134,9 +97,75 @@ func _draw():
 			panel(1172,row_y,238,38)
 			txt(1192,row_y+26,"出拍蓄力",16,PALE)
 			txt(1330,row_y+27,"%d%%"%roundi(g.last_power*100),22,LIME,true)
-	if live and g.review_swing and g.players[0].stroke_time>=-.51 and g.players[0].stroke_time<.49:
+
+func _draw():
+	if game==null or game.ball==null: return
+	var g=game
+	if g.show_rig:
+		for athlete in g.players: draw_rig(athlete,g.arena.cam)
+	if g.replay.active:
+		draw_replay()
+		view_button()
+		return
+	var ready:bool=g.phase==0
+	var live:bool=g.phase==1
+	var incoming:bool=live and g.receiver==0
+	var debug:bool=not g.split_only or g.drill_debug
+	draw_trails(live)
+	if g.showing_drill():
+		if g.drill_debug:
+			draw_split()
+			draw_speed(live,ready)
+			stroke_readout(g.players[0])
+			if incoming and not g.approach_options.is_empty(): draw_options(true)
+		else:
+			panel(1247,737,163,44)
+			small_key(1260,749,"T")
+			txt(1298,766,"显示调试",17,PALE)
+		view_button()
+		if g.pause: help_screen()
+		return
+	if debug and g.aiming(): aim_overlay()
+	# Score bug
+	if g.tour:
+		event_score()
+	else:
+		panel(30,26,242,147)
+		stripe(48,58,LIME)
+		txt(85,58,"单打练习",19)
+		txt(200,57,"01",19,CYAN,true)
+		txt(228,56,"场",15,PALE)
+		draw_line(Vector2(46,70),Vector2(254,70),Color("29435f"),1)
+		for i in 2:
+			var y:=103+i*46
+			panel(47,y-20,6,24,CYAN if i==0 else RED,3)
+			txt(66,y,"玩家" if i==0 else "对手",21)
+			txt(125,y,"YOU" if i==0 else "CPU",15,PALE,true)
+			if g.server==i: draw_circle(Vector2(184,y-8),4.5,LIME)
+			txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)
+		if debug and ready and g.serve_clock<0:
+			# Display the live angles from the solved joints, not the target values.
+			var a=g.players[0]
+			var forearm:Vector3=a.grip_position-a.elbow_position
+			var elbow:=rad_to_deg(forearm.angle_to(a.shoulder_position-a.elbow_position))
+			var wrist:=rad_to_deg((-forearm).angle_to(a.sweet_spot-a.grip_position))
+			panel(30,181,242,108)
+			txt(48,209,"屈肘内收",18,WHITE)
+			txt(190,209,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
+			txt(48,240,"肘角 %d°    握拍角 %d°"%[roundi(elbow),roundi(wrist)],17,CYAN)
+			key(47,250,"Z",g.pose_view!=0,38)
+			txt(97,271,["查看持拍近景","切到侧面","返回比赛视角"][g.pose_view],16,WHITE)
+	if live and debug:
+		draw_footwork(incoming)
+		if incoming and (g.split_only or g.review_swing) and not g.approach_options.is_empty(): draw_options()
+	if g.split_only and ready and g.serve_clock<0:
+		panel(491,94,458,43)
+		txt(720,122,"步伐练习    1–8 选落点    G 自由对打",18,LIME,false,true)
+	if debug: draw_speed(live,ready)
+	if live and debug and (g.split_only or g.review_swing) and g.players[0].stroke_time>=-.51 and g.players[0].stroke_time<.49:
 		stroke_readout(g.players[0])
 	corner_controls(incoming)
+	view_button()
 	if ready and g.serve_clock<0:
 		if g.charging:
 			charge_meter("高发球" if g.slot==1 else "短发球","松开发球")
@@ -165,19 +194,19 @@ func _draw():
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
 		if can_watch:
 			key(605,327,"R",true,38)
-			txt(660,349,"侧面慢动作回放",21,WHITE)
+			txt(660,349,"多视角慢放",21,WHITE)
 		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
 	# High clears can cross the top strip. Keep the live marker in front.
-	if live:
+	if debug and live and not g.arena.cam.is_position_behind(g.ball.p):
 		var q:Vector2=g.arena.cam.unproject_position(g.ball.p)
 		draw_arc(q,11,0,TAU,32,Color(.02,.09,.15,.68),3,true)
 		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
 		draw_circle(q,3,Color.WHITE)
 	if g.pause: help_screen()
-	if not g.pause and not g.aiming() and (g.audio_hint>0 or (not g.tour and ready and g.serve_clock<0 and not g.pause)):
+	if debug and not g.pause and not g.aiming() and (g.audio_hint>0 or (not g.tour and ready and g.serve_clock<0 and not g.pause)):
 		panel(30,299,242,65)
 		txt(47,325,"击球声提前  %d ms"%g.audio_lead_ms,17,CYAN)
-		txt(47,350,"F3 更早   F4 更晚   F5 自动",15,PALE)
+		txt(47,350,"+ 更早    − 更晚    0 自动",15,PALE)
 
 # Keep both control panels inside the same side margins as the score
 # and speed displays. Leave the baseline clear even before serving.
@@ -246,24 +275,25 @@ func draw_footwork(incoming:bool):
 	txt(48,y+57,stage,21,LIME)
 	txt(48,y+85,detail,16,WHITE)
 
-func draw_options():
+func draw_options(drill:=false):
 	var rows:Array=game.approach_options
 	var cam:Camera3D=game.arena.cam
-	var y:=96
-	panel(491,y,458,38+rows.size()*29)
-	txt(508,y+24,"启动时选位",16,PALE)
-	txt(632,y+24,"到位",16,PALE)
-	txt(710,y+24,"准备余量",16,PALE)
-	txt(804,y+24,"判断",16,PALE)
+	var y:=393 if drill else 96
+	var x:=30 if drill else 491
+	var columns:=[10,92,143,200] if drill else [17,141,219,313]
+	var size:=14 if drill else 16
+	panel(x,y,298 if drill else 458,38+rows.size()*29)
+	for j in 4:
+		txt(x+columns[j],y+24,["启动时选位","到位","准备余量","判断"][j],size,PALE)
 	for i in rows.size():
 		var row:Dictionary=rows[i]
 		var chosen:bool=row.get("chosen",false)
 		var c:=LIME if chosen else (CYAN if row.ok else PALE)
 		var line:=y+51+i*29
-		txt(508,line,"%d  %s"%[i+1,row.label],16,c)
-		txt(632,line,"%.2f s"%row.run,16,c,true)
-		txt(710,line,"%+.2f s"%(row.eta-row.need),16,c,true)
-		txt(804,line,"采用" if chosen else row.reason,16,c)
+		txt(x+columns[0],line,"%d  %s"%[i+1,row.label],size,c)
+		txt(x+columns[1],line,"%.2f s"%row.run,size,c,true)
+		txt(x+columns[2],line,"%+.2f s"%(row.eta-row.need),size,c,true)
+		txt(x+columns[3],line,"采用" if chosen else row.reason,size,c)
 		if cam.is_position_behind(row.mark): continue
 		var q:=cam.unproject_position(row.mark)
 		draw_circle(q,12,INK)
@@ -356,14 +386,17 @@ func draw_split():
 	txt(172,361,range_label+" %.2f 米   半径 %.2f 米"%[a.Footwork.flat(delta).length(),a.reach_radius],15,PALE,false,true)
 	panel(412,26,616,60)
 	txt(720,64,prompt,23,LIME,false,true)
-	panel(30,665,445,116)
-	txt(49,696,"1 左前     3 左后     5 左侧     7 马来步",18,WHITE)
-	txt(49,728,"2 右前     4 右后     6 右侧     8 中国跳",18,WHITE)
-	txt(49,760,"Shift + 方向键仅看启动    G 自由对打",16,PALE)
+	panel(30,638,285,143)
+	for i in 8:
+		var name:String=["左前","右前","左后","右后","左侧","右侧","马来步","中国跳"][i]
+		txt(48+(i/2)*63,668+(i%2)*30,"%d %s"%[i+1,name],15,LIME if g.drill_number==i+1 else WHITE)
+	txt(48,732,"Shift + 方向键   仅看启动",16,PALE)
+	txt(48,761,"G   返回自由对打",16,PALE)
 	panel(1141,665,269,116)
-	txt(1161,698,"F2    全场 / 近景 / 俯视",18,WHITE)
-	txt(1161,731,"B      骨骼显示",18,WHITE)
-	txt(1161,762,"V      0.25× 慢放" if g.review_swing else "V      步伐慢放",16,LIME if g.review_swing else PALE)
+	txt(1161,696,"T   隐藏全部调试",18,LIME)
+	txt(1161,728,"B   骨骼      Tab   轨迹",17,WHITE)
+	txt(1161,760,"Z   近景",17,WHITE)
+	txt(1270,760,"V   0.25×" if g.review_swing else "V   慢放",17,LIME if g.review_swing else WHITE)
 
 func corner_controls(incoming:bool):
 	var g=game
@@ -399,12 +432,12 @@ func corner_controls(incoming:bool):
 	draw_line(Vector2(1186,701),Vector2(1396,701),Color("29435f"),1)
 	small_key(1186,711,"M")
 	txt(1219,727,"辅助跑位" if g.assist else "手动跑位",15,LIME if g.assist else WHITE)
-	small_key(1313,711,"F1",false,32)
+	small_key(1313,711,"P",false,32)
 	txt(1354,727,"帮助",15)
 	small_key(1186,744,"TAB",false,40)
 	txt(1235,760,"轨迹",15,CYAN if g.guide or g.player_guide else PALE)
 	small_key(1313,744,"T",false,32)
-	txt(1354,760,"常速" if g.speed==1 else "慢速",15)
+	txt(1354,760,"调试" if g.split_only else ("常速" if g.speed==1 else "慢速"),15,LIME if g.split_only and g.drill_debug else WHITE)
 
 # Project actual bone poses, including poses restored from replay snapshots.
 const LINKS:=[
@@ -420,6 +453,7 @@ func draw_rig(a,cam:Camera3D,width:=2.4):
 	var sk:Skeleton3D=a.rig
 	for name in a.bones:
 		var pose:=sk.global_transform*sk.get_bone_global_pose(a.bones[name])
+		if cam.is_position_behind(pose.origin): return
 		xy[name]=cam.unproject_position(pose.origin)
 		match name:
 			"Grip": xy["Strings"]=cam.unproject_position(pose*(Vector3.UP*a.Stroke.LENGTH))
@@ -507,11 +541,12 @@ func aim_overlay():
 		txt(83,y+255,step_text,15,LIME if g.step_chosen or g.step_queued else WHITE)
 	if not valid or g.pose_view!=0 or not g.guide: return
 	var cam:Camera3D=g.arena.cam
+	if cam.is_position_behind(g.aim_path[-1]) or cam.is_position_behind(g.aim_path[0]): return
 	var target:=cam.unproject_position(g.aim_path[-1])
 	# When a high clear leaves the frame, show its line along the court.
 	var leaves_view:=false
 	for point in g.aim_path:
-		if cam.unproject_position(point).y<0:
+		if cam.is_position_behind(point) or cam.unproject_position(point).y<0:
 			leaves_view=true
 			break
 	if leaves_view:
@@ -545,7 +580,7 @@ func help_screen():
 	panel(304,68,832,675,INK,22)
 	stripe(358,135,LIME)
 	txt(406,137,"单打  /  操作指南",32)
-	txt(840,133,"F1   继续     H   返回主菜单",19,LIME)
+	txt(840,133,"P / Esc   继续     H   返回主菜单",19,LIME)
 	txt(356,185,"球种确定基本方向，WASD 调角度，蓄力定初速。0.6 秒蓄满，松开锁定力度。",19,PALE)
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
@@ -556,9 +591,9 @@ func help_screen():
 		txt(647,y,FRONT[i],19)
 		txt(816,y,["高弧线压后场","轻放网前","低弧度快速回球","高点下压，低点改抽挡","网前斜线变向"][i],18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
-	for j in 4:
-		txt(356,543+j*42,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R"][j],18,CYAN)
-		txt(528,543+j*42,["M 开自动启动和回中，关闭后朝落点轻按启动。","选招后只瞄准，按 F 向来球跨一步，退格取消。","切换跑位、轨迹和练习速度。V 切换全程慢放。","得分后 R 回放，练习赛可清零。F11 切换全屏。"][j],18)
+	for j in 5:
+		txt(356,536+j*34,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
+		txt(528,536+j*34,["M 开自动启动和回中，关闭后朝落点轻按启动。","选招后只瞄准，按 F 向来球跨一步，退格取消。","跑位、轨迹、速度（G 模式下 T 开关调试）。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
 	txt(356,714,"B 显示骨骼    空格发高球或智能回击，选招后遇高球可按空格起跳。",17,LIME)
 
 func profile(p:Vector3)->Vector2:
@@ -581,18 +616,19 @@ func draw_replay():
 	var cam:Camera3D=game.arena.cam
 	# Draw only the path the shuttle has travelled, never a prediction.
 	var ball_pos:=cam.unproject_position(r.point)
-	if game.guide:
+	if game.guide and not cam.is_position_behind(r.point):
 		var prev:=ball_pos
 		for i in range(r.cursor,maxi(-1,r.cursor-42),-1):
 			var f=r.frames[i]
 			var weight:float=1.-(r.time+float(r.frames[0].time)-f.time)/.21
-			if weight<=0: break
+			if weight<=0 or cam.is_position_behind(f.point): break
 			var q:=cam.unproject_position(f.point)
 			draw_line(prev,q,Color(LIME,weight*.85),1.+3.*weight,true)
 			prev=q
 			if f.clip>=0: break
-	draw_arc(ball_pos,12,0,TAU,40,INK,4,true)
-	draw_arc(ball_pos,12,0,TAU,40,LIME,2,true)
+	if not cam.is_position_behind(r.point):
+		draw_arc(ball_pos,12,0,TAU,40,INK,4,true)
+		draw_arc(ball_pos,12,0,TAU,40,LIME,2,true)
 	panel(36,30,289,64,NAVY,10)
 	stripe(56,71,LIME)
 	txt(101,71,"得分回放",25,WHITE)

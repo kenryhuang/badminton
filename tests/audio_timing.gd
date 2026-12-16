@@ -17,6 +17,12 @@ func check(ok:bool,label:String):
 
 func _initialize(): call_deferred("run")
 
+func tap(g,key:int):
+	var e:=InputEventKey.new()
+	e.keycode=key
+	e.pressed=true
+	g._input(e)
+
 func check_lead(ms:int,rate:float,slow:bool):
 	var g:=MatchProbe.new()
 	root.add_child(g)
@@ -95,13 +101,13 @@ func run():
 	g.finish(true,"触网未过")
 	check(g.events.size()==3,"point-end sound")
 	g.auto_lead_ms=20
-	g.change_audio_lead(KEY_F5)
-	g.change_audio_lead(KEY_F3)
+	tap(g,KEY_0)
+	tap(g,KEY_EQUAL)
 	check(g.audio_lead_ms==30,"earlier")
-	g.change_audio_lead(KEY_F4)
+	tap(g,KEY_MINUS)
 	check(g.audio_lead_ms==20,"later")
-	g.change_audio_lead(KEY_F3)
-	g.change_audio_lead(KEY_F5)
+	tap(g,KEY_EQUAL)
+	tap(g,KEY_0)
 	check(g.audio_lead_ms==20,"automatic")
 	check_lead(20,1.,false)
 	check_lead(20,.82,false)
