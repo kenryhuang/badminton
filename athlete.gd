@@ -149,8 +149,9 @@ func release_step(dt:float):
 	step_blend=move_toward(step_blend,0.,dt*4.7)
 	if step_blend<=0.: step_duration=0.
 
-func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.):
+func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.,pad:=false):
 	footwork=Footwork.new()
+	footwork.malay_pad=pad
 	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
 
 func reset_motion():
@@ -492,7 +493,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		# Do not rotate the shoe twice as the legs fold and the ankle rises.
 		elevation*=1.-smash_air
 	var heel:=maxf(point_toes,minf(.57,elevation*5.2))
-	if footwork.malay_pad and foot_mix>0.:
+	if footwork.left_pivot and foot_mix>0.:
 		var lift:=footwork.heel_lift[1 if s>0 else 0]
 		if footwork.exchange: lift*=1.-smoothstep(0.,.052,strike_age)
 		heel=maxf(heel,lift*foot_mix)
@@ -755,6 +756,12 @@ func pose(dt:float):
 		hip.x=lerpf(hip.x,shift.x,pressure)
 		hip.z=lerpf(hip.z,shift.z,pressure)
 		hip.y+=footwork.bounce*foot_mix
+		if footwork.side_load>0.:
+			# Sink over the receiving leg without moving the reach circle.
+			var brace:=footwork.side_load*foot_mix*(1.-drive)
+			var support:=footwork.direction*.086+Vector3(.0,.670,.055)
+			hip=hip.lerp(support,brace)
+			pelvis_yaw=lerp_angle(pelvis_yaw,.23*footwork.push,brace)
 		var orient:=footwork.orientation*foot_mix*(1.-pivot)
 		pelvis_yaw=lerp_angle(pelvis_yaw,footwork.opening_pelvis,orient)
 		yaw=lerp_angle(yaw,footwork.opening_yaw,orient)
@@ -766,13 +773,21 @@ func pose(dt:float):
 			var align:=foot_mix*(1.-smoothstep(-.32,-.115,t))
 			var sway:=.086*(footwork.swing[0]-footwork.swing[1])*(1.-footwork.finish)
 			var chest_align:=align
-			if footwork.malay_pad:
+			var hip_angle:=66.
+			var shoulder_angle:=72.
+			if footwork.left_cross:
+				hip_angle=lerpf(79.,74.,footwork.finish)
+				shoulder_angle=lerpf(85.,80.,footwork.finish)
+				sway*=.52
+			if footwork.left_pivot:
 				# Hold the loaded stance until the stroke unwinds it once.
-				sway=0.
+				var pivot_mix:=foot_mix*footwork.pivot_weight
+				hip=hip.lerp(footwork.pivot_hip,pivot_mix)
+				sway*=smoothstep(footwork.pivot_end,footwork.pivot_end+.28,footwork.distance) if footwork.left_cross else 0.
 				align=foot_mix*(1.-smoothstep(-.255,-.14,t))
 				chest_align=foot_mix*(1.-smoothstep(-.219,-.104,t))
-			pelvis_yaw=lerp_angle(pelvis_yaw,-deg_to_rad(66.)+sway,align*footwork.hip_turn)
-			yaw=lerp_angle(yaw,-deg_to_rad(72.)+sway*.54,chest_align*footwork.shoulder_turn)
+			pelvis_yaw=lerp_angle(pelvis_yaw,-deg_to_rad(hip_angle)+sway,align*footwork.hip_turn)
+			yaw=lerp_angle(yaw,-deg_to_rad(shoulder_angle)+sway*.54,chest_align*footwork.shoulder_turn)
 		elif footwork.rear and not follow:
 			var turn:=footwork.turn*(1.-pivot)*foot_mix
 			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
@@ -960,7 +975,13 @@ func pose(dt:float):
 	if high_back:
 		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
-	var ready:=Stroke.guard(frame,service and t<0,wrist_roll)
+	var setting:=overhead and h>0 and t<0.
+	var ready:=Stroke.guard(Basis.IDENTITY if setting else frame,service and t<0,wrist_roll)
+	if setting:
+		var raise:=load_weight
+		if footwork.active and footwork.rear_forehand:
+			raise=maxf(raise,.60*smoothstep(0.,footwork.split_time,footwork.age))
+		ready=Stroke.high_guard(ready,raise)
 	if not follow and launch_weight>0. and t<0.:
 		ready=Stroke.takeoff(ready,launch_weight,launch_time,t)
 	var key:=ready
@@ -971,6 +992,8 @@ func pose(dt:float):
 		var impact:=smash_contact if smash and follow else null
 		if impact==null:
 			impact=Stroke.impact(point-right,h,style,outgoing)
+			if around_head:
+				impact=Stroke.round_contact(point-right,impact,smoothstep(0.,.22,-point.x),outgoing)
 			if smash and follow:
 				if landing_span>0.: impact=Stroke.jump_impact(point-right,impact)
 				smash_contact=impact
@@ -990,13 +1013,7 @@ func pose(dt:float):
 			key=Stroke.jump_finish(t,ready,impact,power)
 		else:
 			key=Stroke.sample(style,h,t,ready,impact,power,shot)
-	# Leave the low jump guard alone. Set the racket as the elbow rises,
-	# then release it onto the existing drop as the wrist turns.
-	if half_side and t<-.115 and load_weight>0.:
-		var phase:=launch_time/maxf(.20,launch_time-t)
-		var raised:=lerpf(1.,smoothstep(.025,.33,phase),launch_weight)
-		var hold:=smoothstep(0.,.60,load_weight)*(1.-smoothstep(-.19,-.115,t))
-		Stroke.pitch_guard(ready,key,raised*hold)
+	if setting: Stroke.high_loop(ready,key,t,smash)
 	shoulder_position=right
 	elbow_position=right+key.upper*Stroke.UPPER
 	grip_position=elbow_position+key.fore*Stroke.FOREARM

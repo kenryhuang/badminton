@@ -115,6 +115,13 @@ func inspect(i:int,auto:bool):
 	for b in a.rig.get_bone_count():
 		check(frozen[b]==a.rig.get_bone_global_pose(b),"bone changed after landing")
 
+# Measure the actual grip and head bones in each receiver's own frame.
+func check_high_guard(b,label:String):
+	var grip:Transform3D=b.rig.get_bone_global_pose(b.bones["Grip"])
+	var skull:Vector3=b.rig.get_bone_global_pose(b.bones["Head"]).origin
+	var rim:=grip*Vector3(0,.665,0)
+	check(rim.x>skull.x+.125,"racket crossed head during approach"+label)
+
 func approach(i:int,radius:float,dt:float):
 	a.reach_radius=radius
 	key(KEY_1+i)
@@ -138,6 +145,16 @@ func approach(i:int,radius:float,dt:float):
 	var previous:={}
 	var raised:=[false,false]
 	var swings:=[0,0]
+	var contacts:=[]
+	var marks:=[]
+	var first_peak:=0.
+	var compression:=1.
+	var second_peak:=0.
+	var max_turn:=0.
+	var right_support:=Vector3.ZERO
+	var prior_hip:Vector3=a.to_global(bone("Hip"))
+	var prior_shoe:Vector3=a.to_global(bone("ShoeR"))
+	var prior_turn:float=-w.opening_pelvis
 	var onset:=INF
 	var last_ankles:=[bone("ShoeL"),bone("ShoeR")]
 	var last_lift:=[0.,0.]
@@ -163,7 +180,36 @@ func approach(i:int,radius:float,dt:float):
 				if ankle.y>.145 and not raised[k]:
 					raised[k]=true
 					swings[k]+=1
-				if ankle.y<.119: raised[k]=false
+				if ankle.y<.119 and raised[k]:
+					raised[k]=false
+					contacts.append(k)
+					marks.append(a.to_global(ankle))
+		if i in [2,3] and w.rear_forehand: check_high_guard(a,label)
+		if i==2 and w.age>=w.split_time:
+			var hip:=bone("Hip").y
+			if w.distance<.18:
+				if right_support==Vector3.ZERO: right_support=a.to_global(bone("ShoeR"))
+				check(right_support.distance_to(a.to_global(bone("ShoeR")))<.005,"right push slipped"+label)
+			if w.distance<w.cross_mark*.85: first_peak=maxf(first_peak,hip)
+			elif w.distance<w.cross_mark+.17: compression=minf(compression,hip)
+			else: second_peak=maxf(second_peak,hip)
+			var socket:=bone("ThighR")-bone("ThighL")
+			var angle:=atan2(socket.z,socket.x)
+			max_turn=maxf(max_turn,angle)
+			# Measure the actual pelvis and shoe, not the root. A constant
+			# root speed can hide a pause when an IK target is blended out.
+			var pelvis:Vector3=a.to_global(bone("Hip"))
+			var shoe:Vector3=a.to_global(bone("ShoeR"))
+			if w.distance>.10 and w.distance<w.pivot_end*.85:
+				check(angle-prior_turn>deg_to_rad(190.)*dt,"turn lag during push"+label)
+			if w.distance>.14 and w.distance<w.pivot_release+.12:
+				var step:float=w.cruise*dt
+				check((pelvis-prior_hip).dot(w.route)>step*.72,"pelvis stalled during turn"+label)
+				if w.distance>.38:
+					check((shoe-prior_shoe).dot(w.route)>step*1.25,"passing leg stalled"+label)
+			prior_hip=pelvis
+			prior_shoe=shoe
+			prior_turn=angle
 		for name in ["Hip","Chest","ThighL","ThighR","CalfL","CalfR","ShoeL","ShoeR"]:
 			var q:Quaternion=a.rig.get_bone_global_pose(a.bones[name]).basis.get_rotation_quaternion()
 			if previous.has(name): check(q.angle_to(previous[name])<deg_to_rad(15.)*dt/DT,"rotation spike "+name+label)
@@ -184,7 +230,13 @@ func approach(i:int,radius:float,dt:float):
 		check(onset<.035,"pause after opening"+label)
 		if i in [2,3]:
 			if i==3: check(w.long_cross and swings==[2,2],"forehand crossover count"+label)
-			else: check(w.rear_forehand and swings==[3,3],"left forehand footfalls "+str(swings)+label)
+			else:
+				check(w.left_cross and contacts==[0,1,0,1],"pad, drive, cross and confirm "+str(contacts)+label)
+				if marks.size()==4:
+					check(marks[0].distance_to(marks[2])>2.40 and marks[1].distance_to(marks[3])>1.40,"short overhead steps"+label)
+				check(max_turn>deg_to_rad(75.),"missing hip turn"+label)
+				check(minf(first_peak,second_peak)>compression+.045,"missing rebound"+label)
+				check(w.age>.90 and w.age<1.10,"overhead tempo"+label)
 			check(a.position.z>target.z+.035 and a.position.x<target.x,"forehand behind shuttle"+label)
 			check(bone("ShoeR").z>bone("ShoeL").z+.30,"wrong rear stance"+label)
 		else:
@@ -192,6 +244,15 @@ func approach(i:int,radius:float,dt:float):
 		if i<=3:
 			check(last_lift[1]>last_lift[0]+.02,"right foot must plant last"+label)
 		if i<2: check(heel_first,"right heel must lead"+label)
+		if i in [4,5] and is_equal_approx(radius,1.5):
+			var side:="L" if i==4 else "R"
+			var lead:=bone("Shoe"+side)
+			var trail:=bone("ShoeR" if i==4 else "ShoeL")
+			var knee:=bone("Calf"+side)
+			var flex:=rad_to_deg((bone("Thigh"+side)-knee).angle_to(lead-knee))
+			check((a.to_global(lead)-origin).dot(w.direction)>1.0,"short lateral plant"+label)
+			check((lead-trail).dot(w.direction)>1.15,"trailing foot chased the lead"+label)
+			check(flex>100. and flex<130.,"lateral knee must absorb the plant"+label)
 		if w.pattern==a.Footwork.DIRECT:
 			check(swings[0]<=1 and swings[1]<=1,"extra stride"+label)
 		if i<2: check(w.lunge>.99 and (bone("ShoeR")-bone("ShoeL")).dot(w.reach)>.95,"no right lunge"+label)
@@ -284,6 +345,7 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 	check(w.china_jump==china and w.malay_pad!=china,"wrong route"+tag)
 	check(w.push==(-1 if china else 1),"wrong push"+tag)
 	var pad:=false
+	var hip_with_pad:=false
 	var planted:=[Vector3.ZERO,Vector3.ZERO]
 	var bearing:=[Vector3.ZERO,Vector3.ZERO]
 	var toes:=[Vector3.ZERO,Vector3.ZERO]
@@ -299,9 +361,22 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		game.tick(dt,dt)
 		var left:Vector3=b.rig.get_bone_global_pose(b.bones["ShoeL"]).origin
 		var right:Vector3=b.rig.get_bone_global_pose(b.bones["ShoeR"]).origin
+		if not game.rally and b.approaching and b.time_to>=.19: check_high_guard(b,tag)
+		if not game.rally and b.approaching and b.time_to<.19:
+			var skull:Vector3=b.rig.get_bone_global_pose(b.bones["Head"]).origin
+			if china:
+				check(b.sweet_spot.x>skull.x,"right-side loop crossed the head"+tag)
+			else:
+				check(b.elbow_position.x>=b.shoulder_position.x-.01,"upper arm tilted left"+tag)
 		if w.age>=w.split_time and anchor==Vector3.ZERO: anchor=b.to_global(right)
 		if not china and w.distance>.08 and w.distance<.18 and left.y>.14:
 			pad=anchor.distance_to(b.to_global(right))<.012
+			var thigh:Vector3=b.rig.get_bone_global_pose(b.bones["ThighR"]).origin
+			var knee:Vector3=b.rig.get_bone_global_pose(b.bones["CalfR"]).origin
+			var line:Vector3=thigh-b.rig.get_bone_global_pose(b.bones["ThighL"]).origin
+			var rotation:float=w.opening_pelvis-atan2(-line.z,line.x)
+			var flex:=(thigh-knee).angle_to(right-knee)
+			hip_with_pad=hip_with_pad or (pad and rotation>deg_to_rad(20.) and flex<deg_to_rad(135.))
 		if not china and not game.rally and w.distance>=w.length-.0001:
 			for i in 2:
 				var suffix:="L" if i==0 else "R"
@@ -330,6 +405,12 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 			check(b.struck_hand==1 and b.around_head!=china,"wrong hand"+tag)
 			check(b.to_global(b.sweet_spot).distance_to(game.start)<.003,"missed strings"+tag)
 			check(air==china and (not china or b.position.y>.27),"wrong elevation"+tag)
+			if not china:
+				var head:Vector3=b.rig.get_bone_global_pose(b.bones["Head"]).origin
+				var elbow:Vector3=b.elbow_position
+				var angle:float=(b.shoulder_position-elbow).angle_to(b.grip_position-elbow)
+				check(angle>deg_to_rad(155.) and elbow.x>=b.shoulder_position.x-.01,"overhead elbow"+tag)
+				check(b.grip_position.x>head.x and b.sweet_spot.x<head.x,"only the racket should cross"+tag)
 			mark=b.position
 		if contact and china and first==0 and b.position.y<.002:
 			if right.y<.119: first=1 if left.y>.138 else -1
@@ -339,6 +420,7 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		check(first==1 and b.position.y<.001 and (b.position.x-mark.x)*side>.4,"right foot must land first"+tag)
 	else:
 		check(pad,"no grounded right push during left pad"+tag)
+		check(hip_with_pad,"hip must turn during the pad with the right knee flexed"+tag)
 		check(held>.27,"no stable Malay stance"+tag)
 	if team<0:
 		advance(80)
@@ -348,6 +430,55 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		check(game.rally==0 and game.drill_number==number,"drill replay"+tag)
 
 # Ordinary rackets can produce these trajectories without drill mode.
+# Measure the rig in court space. A rotating heel is allowed, a sliding
+# forefoot or a turn completed in the air is not.
+func pivot_check(number:int,nearby:bool,dt:float):
+	game.split_feed(number-1)
+	advance(48)
+	if nearby:
+		a.position+=Vector3(-.15,0,.65)
+		a.pose(0.)
+	game.start_drill(false)
+	var w=a.footwork
+	var label:=" feed %d fixed %s dt %.4f"%[number,nearby,dt]
+	check(w.left_pivot and w.fixed_left==nearby,"wrong pivot choice"+label)
+	var anchor:=Vector3.ZERO
+	var start_yaw:=0.
+	var turned:=0.
+	var orbit:=Vector3.ZERO
+	var arc:=0.
+	var low:=INF
+	var rebound:=0.
+	var right_air:=false
+	var first_leg:=Vector3.ZERO
+	var swing_arc:=0.
+	for frame in ceili(.7/dt):
+		game.tick(dt,dt)
+		if w.age<w.split_time or w.distance<w.pad_end: continue
+		if w.distance>w.pivot_release and not nearby: break
+		var toe:Vector3=a.to_global(bone("ToeL"))
+		var line:=bone("ThighR")-bone("ThighL")
+		var bearing:=atan2(line.z,line.x)
+		var hip:=bone("Hip")
+		var radial:Vector3=(a.to_global(hip)-toe).slide(Vector3.UP)
+		var leg:Vector3=(a.to_global(bone("ShoeR"))-toe).slide(Vector3.UP)
+		if anchor==Vector3.ZERO:
+			anchor=toe
+			start_yaw=bearing
+			orbit=radial
+			first_leg=leg
+		swing_arc=maxf(swing_arc,first_leg.angle_to(leg))
+		check(toe.distance_to(anchor)<.003,"left forefoot drift"+label)
+		turned=maxf(turned,bearing-start_yaw)
+		arc=maxf(arc,orbit.angle_to(radial))
+		right_air=right_air or bone("ShoeR").y>.20
+		low=minf(low,hip.y)
+		rebound=maxf(rebound,hip.y-low)
+		if nearby and w.distance>=w.length-.001: break
+	check(right_air and turned>deg_to_rad(48.) and arc>deg_to_rad(45.),"missing loaded pivot"+label)
+	check(swing_arc>deg_to_rad(52.),"right foot did not sweep around the left"+label)
+	check(rebound>.065,"no rebound off the left leg"+label)
+
 func rally_clear(team:int):
 	game.split_only=false
 	game.assist=true
@@ -453,6 +584,10 @@ func run():
 		for team in [-1,0,1]:
 			overhead(number,team,DT,true)
 			overhead(number,team,DT*2.,false)
+	for dt in [DT,DT*2.]:
+		pivot_check(3,false,dt)
+		pivot_check(7,false,dt)
+		pivot_check(7,true,dt)
 	for team in 2: rally_clear(team)
 	print("Split tests failed: ",errors)
 	quit(int(errors>0))

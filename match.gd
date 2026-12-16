@@ -545,7 +545,8 @@ func begin_route(index:int):
 		meet=candidate[2]
 		destination=candidate[3]
 	var eta:float=meet-ball.elapsed-delay
-	a.plan_footwork(landing,intercept,destination,reaction,eta,run_speed(index),expected_velocity.length())
+	var pad:=not candidate.is_empty() and not jumping
+	a.plan_footwork(landing,intercept,destination,reaction,eta,run_speed(index),expected_velocity.length(),pad)
 	if index==0:
 		for choice in approach_options:
 			if choice.get("chosen",false):
@@ -558,8 +559,6 @@ func begin_route(index:int):
 		if index==0:
 			jump_order=true
 			jump_height=height
-	else:
-		a.footwork.malay_pad=true
 
 func start_overhead_drill():
 	drill_playing=true

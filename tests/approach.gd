@@ -49,7 +49,10 @@ func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 	print("start ",wait," ",g.route_name," target ",target," contact ",point," jump ",jump)
 	check(g.approach_options.size()==3 and g.approach_options[mode].get("chosen",false),"wrong route")
 	check((target.x<point.x)==(mode==0) and (g.planned_hand>0)==(mode!=2),"wrong hand space")
-	if mode<2: check(absf(point.y-g.jump_base(0))<.08,"lost high point")
+	if mode<2:
+		check(absf(point.y-g.jump_base(0))<.08,"lost high point")
+		check(w.left_cross and w.gather_finish==(mode==1),"passing or gathering stride")
+	else: check(not w.left_cross,"backhand took the overhead route")
 	tap(KEY_I if jump else KEY_J)
 	if jump:
 		var win:Dictionary=g.jump_window()

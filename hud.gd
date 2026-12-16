@@ -183,6 +183,14 @@ func _draw():
 # and speed displays. Leave the baseline clear even before serving.
 # Read actual ankle and pelvis transforms so a reversed rig or a sliding
 # foot cannot be hidden behind an otherwise correct direction label.
+func overhead_step(w)->String:
+	if w.left_cross and w.distance<w.pivot_release: return "蹬地转髋"
+	if w.distance<w.pad_end: return "左脚小垫"
+	if w.distance<w.pivot_end: return "左脚支撑转髋"
+	if not w.left_cross: return "右脚确认" if w.fixed_left or w.distance>w.length*.8 else "侧身后撤"
+	if w.distance>w.length-.43*w.stride_scale: return "右脚确认"
+	return "并步调整" if w.gather_finish and w.distance>w.cross_mark else "大步交叉"
+
 func draw_footwork(incoming:bool):
 	var g=game
 	var a=g.players[0]
@@ -204,10 +212,12 @@ func draw_footwork(incoming:bool):
 			var pattern:String=["直接一步","并步","交叉步","并步接交叉"][w.pattern]
 			if w.planted: pattern="原地接球"
 			if w.turn_step: pattern="并步转身"
+			if w.left_cross: pattern="交叉接并步" if w.gather_finish else "大步交叉"
 			detail=pattern+"   %.2f m"%w.length
 			if g.route_name!="": label+=" · "+g.route_name
 			stage="开合 · "+("右脚蹬地" if w.push>0 else "左脚蹬地")
 			if g.foot_phase==g.FootPhase.TRAVEL: stage="右脚跨步" if w.closing else "移动"
+			if w.left_pivot and g.foot_phase==g.FootPhase.TRAVEL: stage=overhead_step(w)
 			if g.foot_phase==g.FootPhase.PLANTED: stage="右脚承重" if w.net or w.rear_forehand else "到位"
 			if a.knee_bend>.05: stage="屈膝蓄力"
 			if a.position.y>.005: stage="腾空击球"
@@ -298,6 +308,7 @@ func draw_split():
 			action="原地接球"
 		elif moving or held:
 			action=["一步到位","并步","交叉步","并步接交叉步"][w.pattern]
+			if w.left_pivot: action=overhead_step(w)
 			if w.closing and w.lunge>.1: action="右脚跨步"
 			prompt="向落点移动" if not w.closing else "右脚跨步制动"
 		if held:

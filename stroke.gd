@@ -31,6 +31,7 @@ class Chain:
 	var shaft:Vector3
 	var normal:Vector3
 	var twist:float
+	var round_over:=0.
 	func _init(u:Vector3,f:Vector3,r:Vector3,spin:float,face:=Vector3.BACK):
 		upper=u.normalized()
 		fore=f.normalized()
@@ -49,19 +50,31 @@ static func guard(frame:Basis,service:bool,roll:float)->Chain:
 	var shaft:=frame*(-fore).rotated((-fore).cross(up).normalized(),deg_to_rad(GRIP_DEG))
 	return Chain.new(frame*upper,frame*fore,shaft,roll,Vector3.BACK.rotated(shaft,roll))
 
-# Set the side-view pitch independently of the arm and the body turn.
-# The string bed faces the net (-Z); the grip's +Z is its back.
-static func pitch_guard(ready:Chain,key:Chain,amount:float):
-	if amount<=0.: return
+# Keep the elbow outside the hand as the shoulder retracts. Set the
+# shaft in the player's court frame, independently of the torso twist.
+static func high_guard(ready:Chain,amount:float)->Chain:
 	var pitch:=Basis(Vector3.RIGHT,deg_to_rad(-15.))
-	var shaft:=pitch*Vector3.UP.rotated(Vector3.BACK,deg_to_rad(40.))
-	var target:=Basis(shaft.cross(pitch.z),shaft,pitch.z)
-	var start:=Basis(ready.shaft.cross(ready.normal),ready.shaft,ready.normal)
-	# Fade the offset, letting the underlying swing progress at full speed.
-	var offset:=Basis.IDENTITY.slerp(start.transposed()*target,amount)
-	var racket:=Basis(key.shaft.cross(key.normal),key.shaft,key.normal)*offset
-	key.shaft=racket.y
-	key.normal=racket.z
+	var shaft:=pitch*Vector3.UP.rotated(Vector3.BACK,deg_to_rad(8.))
+	var set_arm:=Chain.new(Vector3(.93,-.04,.37),Vector3(-.13,.565,-.815),
+		shaft,ready.twist,pitch.z)
+	return blend(ready,set_arm,smoothstep(0.,.60,amount))
+
+# Pitch the racket behind the right shoulder, never taking the
+# shortest great-circle path past the left ear during the drop.
+static func high_loop(ready:Chain,key:Chain,t:float,smash:bool):
+	if t<=-.19 or t>=-.055: return
+	var bottom:=-.098 if smash else -.108
+	var u:=smoothstep(-.19,bottom,t)
+	var angle:=lerpf(atan2(ready.shaft.z,ready.shaft.y),2.93 if smash else 2.32,u)
+	var inward:=lerpf(asin(ready.shaft.x),-.19,u)
+	var axis:=Vector3(sin(inward),cos(inward)*cos(angle),cos(inward)*sin(angle))
+	var square:=Vector3.RIGHT.cross(axis).normalized()
+	var initial:=Vector3.RIGHT.cross(ready.shaft).normalized().signed_angle_to(ready.normal,ready.shaft)
+	var face:=square.rotated(axis,lerpf(initial,-1.51,u))
+	var loop:=Chain.new(key.upper,key.fore,axis,key.twist,face)
+	var release:=blend(loop,key,smoothstep(bottom-.009,-.055,t))
+	key.shaft=release.shaft
+	key.normal=release.normal
 
 static func family(p:Vector3,kind:int)->int:
 	if kind>=F.SERVE: return SERVICE
@@ -137,6 +150,30 @@ static func impact(line:Vector3,h:int,style:int,outgoing:Vector3)->Chain:
 	var face:=-outgoing if not outgoing.is_zero_approx() else Vector3.BACK
 	return Chain.new(rotate*u,rotate.y,shaft,0.,face)
 
+# Round-the-head forehand: put the hand above the racket shoulder.
+# Intersect the shoulder and shaft reach spheres, then open the elbow
+# in the forward plane. The racket supplies the remaining leftward reach.
+static func round_contact(line:Vector3,hit:Chain,amount:float,outgoing:Vector3)->Chain:
+	var d:=line.length()
+	if d<.78 or amount<=0.: return hit
+	var axis:=line/d
+	var reach:=lerpf((line-hit.shaft*LENGTH).length(),.677,amount)
+	reach=clampf(reach,minf(ARM,d-LENGTH),ARM)
+	var along:=(d*d+reach*reach-LENGTH*LENGTH)/(2.*d)
+	var radius:=sqrt(maxf(0.,reach*reach-along*along))
+	var outside:=Vector3(.90,0,-.44).slide(axis).normalized()
+	var old:=(line-hit.shaft*LENGTH).slide(axis).normalized()
+	var wrist:=axis*along+old.slerp(outside,amount)*radius
+	var ray:=wrist.normalized()
+	var lead:=Vector3.FORWARD.slide(ray).normalized()
+	var pole:=hit.upper.slide(ray).normalized().slerp(lead,amount)
+	var offset:=(reach*reach+UPPER*UPPER-FOREARM*FOREARM)/(2.*reach)
+	var elbow:=ray*offset+pole*sqrt(maxf(0.,UPPER*UPPER-offset*offset))
+	var face:=-outgoing if not outgoing.is_zero_approx() else Vector3.BACK
+	var contact:=Chain.new(elbow,wrist-elbow,line-wrist,0.,face)
+	contact.round_over=amount
+	return contact
+
 # The elbow arrives first. For the short acceleration window its upper-arm
 # direction is held. The forearm extends, then the racket sweeps about the
 # moving hand; spin turns the strings square at t=0. Backhand reverses spin.
@@ -210,15 +247,24 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 		spin+=amount*roll*.86*(1.-pow(1.-post,2.25))
 	var shaft:=hit.shaft.rotated(axis,lag)
 	var face:=hit.normal.rotated(axis,lag).rotated(shaft,spin)
-	return Chain.new(hit.upper,hit.fore.rotated(axis,arm),shaft,spin,face)
+	var snap:=Chain.new(hit.upper,hit.fore.rotated(axis,arm),shaft,spin,face)
+	if hit.round_over<=0.: return snap
+	# Keep the elbow leading. Roll the strings about the forearm, then
+	# release the wrist forward. Only the racket sweeps across the head.
+	var hinge:=Vector3(-.98,0.,.20).normalized()
+	var roll_axis:=Basis(hinge,lag)*Basis(hit.fore,-spin)
+	var upper:=hit.upper.rotated(hinge,.84*maxf(arm,0.))
+	var across:=Chain.new(upper,hit.fore.rotated(hinge,arm),roll_axis*hit.shaft,
+		-spin-amount*roll*1.21,roll_axis*hit.normal)
+	return blend(snap,across,hit.round_over)
 
 # The elbow starts close to the waist. The shoulder lifts first,
 # then the forearm opens and the racket head trails behind the hand.
 static func takeoff(ready:Chain,weight:float,elapsed:float,t:float)->Chain:
-	var low:=Chain.new(Vector3(.30,-.952,.05),Vector3(.16,.45,-.88),
-		Vector3(-.46,.76,-.45),-.30,Vector3(.16,.4,.82))
-	var cocked:=Chain.new(Vector3(.64,.05,.77),Vector3(.36,.91,-.25),
-		Vector3(-.60,.78,.14),-.76,Vector3(.72,.56,.37))
+	var low:=Chain.new(Vector3(.30,-.952,.05),Vector3(.26,.53,-.81),
+		Vector3(-.025,.966,-.259),-.30,Vector3(0,.259,.966))
+	var cocked:=Chain.new(Vector3(.64,.05,.77),Vector3(.19,.94,-.29),
+		Vector3(-.36,.901,-.2414),-.76,Vector3(0,.259,.966))
 	var phase:=elapsed/maxf(.20,elapsed-t)
 	var rising:=blend(low,cocked,smoothstep(.045,.537,phase))
 	rising.upper=low.upper.slerp(cocked.upper,smoothstep(-.056,.55,phase))
@@ -266,7 +312,9 @@ static func jump_impact(line:Vector3,hit:Chain)->Chain:
 	if pole.length_squared()<.00001: pole=Vector3.RIGHT.slide(axis)
 	var along:=clampf((arm.length_squared()+UPPER*UPPER-FOREARM*FOREARM)/(2.*UPPER*arm.length()),-1.,1.)
 	var upper:=axis*along+pole.normalized()*sqrt(maxf(0.,1.-along*along))
-	return Chain.new(upper,arm-upper*UPPER,shaft,0.,Vector3.BACK)
+	var contact:=Chain.new(upper,arm-upper*UPPER,shaft,0.,Vector3.BACK)
+	contact.round_over=hit.round_over
+	return contact
 
 # Keep the elbow above the shoulder until the forearm has turned over.
 # Keep the elbow up as the hand crosses the chest. Recover directly
@@ -274,8 +322,9 @@ static func jump_impact(line:Vector3,hit:Chain)->Chain:
 static func jump_finish(t:float,ready:Chain,hit:Chain,effort:float)->Chain:
 	var snap:=whip(hit,1,OVERHEAD,F.SMASH,t,effort)
 	if t<=0.: return snap
-	snap.normal=snap.normal.rotated(snap.shaft,-2.*snap.twist)
-	snap.twist=-snap.twist
+	var reverse:=1.-hit.round_over
+	snap.normal=snap.normal.rotated(snap.shaft,-2.*snap.twist*reverse)
+	snap.twist=lerpf(snap.twist,-snap.twist,reverse)
 	var turn:=Chain.new(Vector3(-.15,.59,-.80),Vector3(-.42,-.56,-.71),
 		Vector3(-.21,-.89,-.40),-1.31,Vector3(-.98,.16,.19))
 	var tuck:=Chain.new(Vector3(-.57,.31,-.76),Vector3(-.65,-.53,-.54),
