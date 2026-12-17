@@ -1,13 +1,39 @@
 extends SceneTree
 const F=preload("res://flight.gd")
+
+func check_smash_decay()->int:
+	# Sample equal flight distances, not equal time intervals. While the
+	# shuttle is fast, each 2 m should retain about exp(-0.22 * 2) of speed.
+	var b=F.shot(Vector3(.43,2.94,5.),F.SMASH,1,0.,0.,1.,true)
+	var distance:=0.
+	var speeds:Array[float]=[b.v.length()*3.6]
+	while not (b.landed or b.hit_net) and b.elapsed<1.:
+		var start:Vector3=b.p
+		var speed:float=b.v.length()*3.6
+		b.step()
+		var segment:=start.distance_to(b.p)
+		var target:=2.*speeds.size()
+		if target<=8. and distance+segment>=target:
+			speeds.append(lerpf(speed,b.v.length()*3.6,(target-distance)/segment))
+		distance+=segment
+	print("Jump smash at 0/2/4/6/8 m (km/h): ",speeds)
+	if speeds.size()!=5 or not b.landed or absf(b.elapsed-.435)>.015 or absf(-b.p.z-5.25)>.10:
+		push_error("Unexpected jump smash trajectory")
+		return 1
+	for i in range(1,speeds.size()):
+		if absf(speeds[i]/speeds[i-1]-exp(-.22*2.))>.012:
+			push_error("Unexpected drag at %d m"%(2*i))
+			return 1
+	return 0
+
 func _init():
-	var errors:=0
+	var errors:=check_smash_decay()
 	for k in F.DATA.size():
 		var a:=Vector3(.8,2.54,5.2)
 		if k==F.DRIVE: a.y=1.95
-		if k>=4: a.z=1.28
-		if k in [4,5,6,8]: a.y=1.05
-		if k in [9,10]: a=Vector3(.5,1.09,3.0)
+		if k>=F.LIFT: a.z=1.28
+		if k in [F.LIFT,F.NET,F.CROSS,F.BLOCK]: a.y=1.05
+		if k in [F.SERVE,F.SHORT]: a=Vector3(.5,1.09,3.0)
 		var f=F.shot(a,k,1,0,0,.5)
 		var b:Vector3=f.v
 		var speed=-1
@@ -18,7 +44,10 @@ func _init():
 		if k==F.SMASH and (speed<0 or speed>b.length()*3.6*.45): errors+=1
 		if k==F.CLEAR and f.peak<5.0: errors+=1
 		if k==F.DROP and f.net_height>1.85: errors+=1
-		if not f.landed or f.p.z>=0 or absf(f.p.z)>6.7 or absf(f.p.x)>2.59: errors+=1
+		if k in [F.SERVE,F.SHORT] and F.Court.service_out(f.p,1,0): errors+=1
+		if k==F.SHORT and (f.net_height>1.75 or -f.p.z>2.5): errors+=1
+		if k in [F.SERVE,F.LIFT] and (-f.p.z<5.4 or -f.p.z>6.3): errors+=1
+		if not f.landed or f.p.z>=0 or F.Court.singles_out(f.p): errors+=1
 	var near=Vector3(1.33,.75,.48)
 	var lift=F.shot(near,F.LIFT,1,-.5,0,.5)
 	while not (lift.landed or lift.hit_net) and lift.elapsed<5: lift.step()

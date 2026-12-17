@@ -7,8 +7,8 @@ var errors:=0
 class Probe:
 	extends "res://match.gd"
 	var events:Array[int]=[]
-	func play_sound(index:int):
-		super.play_sound(index)
+	func play_sound(index:int,volume_db:float):
+		super.play_sound(index,volume_db)
 		events.append(index)
 
 func _initialize(): call_deferred("run")
@@ -51,6 +51,8 @@ func run():
 	var hip:Transform3D=g.players[0].rig.get_bone_global_pose(g.players[0].bones["Grip"])
 	var r=g.replay
 	var live_hit:int=g.events.back()
+	var live_db:float=g.sounds[live_hit].volume_db
+	g.sounds[live_hit].volume_db=-30.
 	check(live_hit==g.impact_sound(F.SMASH,g.players[0].struck_power,true),"live jump smash")
 	g.events.clear()
 	tap(KEY_C)
@@ -67,6 +69,7 @@ func run():
 	var hit=r.frames[r.markers[0]]
 	var stamp:float=hit.time-r.frames[0].time
 	check(hit.clip==live_hit,"wrong recorded smash sample")
+	check(is_equal_approx(hit.volume_db,live_db),"wrong recorded smash volume")
 	check(r.duration-stamp>=.50,"replay cut off the landing")
 	g._process(.4)
 	check(is_equal_approx(r.time,.10),"expected quarter-speed replay")
@@ -75,6 +78,7 @@ func run():
 	g._process(.025/r.RATE+.000001)
 	check(g.events==[live_hit] and r.shot==g.last,"hit cue")
 	check(g.sounds[live_hit].stream==g.HIT_SAMPLES[live_hit],"replay changed the sample")
+	check(is_equal_approx(g.sounds[live_hit].volume_db,live_db),"replay changed the volume")
 	var a=g.players[0]
 	var tip:Vector3=a.to_global(a.grip_socket.transform*Vector3(0,.535,0))
 	check(tip.distance_to(hit.point)<.005 and g.arena.bird.position.distance_to(hit.point)<.005,"missed recorded contact")
@@ -134,6 +138,12 @@ func run():
 		if g.phase==g.OVER: break
 	tap(KEY_R)
 	check(r.active and r.markers.size()==1 and not r.frames[r.markers[0]].player,"opponent net fault")
+	if errors: quit(1); return
+	var serve_hit=r.frames[r.markers[0]]
+	var serve_db:float=g.sounds[serve_hit.clip].volume_db
+	g.sounds[serve_hit.clip].volume_db=0.
+	g._process(r.duration/r.RATE+.01)
+	check(serve_db < -12. and is_equal_approx(g.sounds[serve_hit.clip].volume_db,serve_db),"soft serve replay volume")
 	tap(KEY_SPACE)
 	g.reset()
 	g.wind_up(true,0.)

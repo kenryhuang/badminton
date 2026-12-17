@@ -99,15 +99,16 @@ func run():
 			check(W.choose_pattern(pair[0]*scale,2.,5.58,scale)==pair[1],"height scaling")
 	check(W.choose_pattern(2.3,.57,5.58,1.,W.preparation(2.4,21.))==W.CHASSE,"fast feed")
 	exercise(0.,0)
-	exercise(1.,1)
-	exercise(1.15,2)
-	exercise(1.385,2)
+	# Start late on the higher clear to force the overhead and backhand routes.
+	exercise(1.32,1)
+	exercise(1.41,2)
+	exercise(1.645,2)
 	for height in [1.72,1.80,1.88]: exercise(0.,0,true,height)
 	feed(true)
 	g.tactical_return=true
 	g.begin_charge(1)
 	g.charging=false
-	for i in 510:
+	for i in ceili(g.meet/DT)+2:
 		g.tick(DT,DT)
 		if g.rally: break
 	check(g.rally==1 and g.return_mark.distance_to(g.BASE_MARK)>.05,"directional return")

@@ -5,10 +5,10 @@ const DT=1.0/120
 class MatchProbe:
 	extends "res://match.gd"
 	var events:Array=[]
-	func play_sound(idx:int):
-		super.play_sound(idx)
+	func play_sound(idx:int,volume_db:float):
+		super.play_sound(idx,volume_db)
 		# Observe the same call that triggers the live audio player.
-		events.append([idx,players[0].strike_age,players[1].strike_age])
+		events.append([idx,players[0].strike_age,players[1].strike_age,sounds[idx].volume_db])
 
 var errors:=0
 func check(ok:bool,label:String):
@@ -28,6 +28,9 @@ func check_contact_sound(g,idx:int):
 	var a=g.players[1-g.receiver]
 	var expected:int=g.impact_sound(a.struck_kind,a.struck_power,g.last_jump)
 	check(g.events.size()>idx and g.events[idx][0]==expected,"sound mismatch for "+F.NAMES[a.struck_kind])
+	# An early cue can predict a held charge within one physics tick.
+	var expected_db:float=g.FULL_POWER_DB[a.struck_kind]-g.HIT_DYNAMIC_RANGE_DB*(1.-a.struck_power)
+	check(g.events.size()>idx and absf(g.events[idx][3]-expected_db)<.2,"volume mismatch for "+F.NAMES[a.struck_kind])
 
 func check_lead(ms:int,rate:float,slow:bool):
 	var g:=MatchProbe.new()
@@ -127,6 +130,23 @@ func run():
 		g.cue_impact(DT,DT)
 		var kind:=F.SHORT if short_serve else F.SERVE
 		check(g.events.size()==1 and g.events[0][0]==g.impact_sound(kind,.92,false),"serve cue")
+		var serve_db:=-10.96 if short_serve else -5.96
+		check(g.events.size()==1 and is_equal_approx(g.events[0][3],serve_db),"serve volume")
+	# Sweep every stroke, including a soft hit after a loud one.
+	var full_db:={}
+	for kind in F.NAMES.size():
+		var previous:=-INF
+		for percent in 101:
+			g.play_impact(kind,percent*.01,false)
+			var db:float=g.sounds[g.last_impact].volume_db
+			check(db>previous and db<=0.,"non-increasing or boosted volume for "+F.NAMES[kind])
+			previous=db
+		full_db[kind]=previous
+		check(is_equal_approx(previous,g.FULL_POWER_DB[kind]),"full power volume for "+F.NAMES[kind])
+		g.play_impact(kind,0.,false)
+		check(is_equal_approx(g.sounds[g.last_impact].volume_db,previous-12.),"soft hit volume")
+	check(is_zero_approx(full_db[F.SMASH]) and full_db[F.NET]<=full_db[F.SMASH]-12.,"full net shot too loud relative to smash")
+	check(full_db[F.LIFT]<full_db[F.CLEAR],"strokes sharing a recording lost their volume difference")
 	check_lead(20,1.,false)
 	check_lead(20,.82,false)
 	check_lead(80,.82,true)

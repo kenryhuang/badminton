@@ -2,7 +2,8 @@ extends RefCounted
 const Court=preload("res://court.gd")
 ## SI units. The same midpoint scheme drives actual play, interception and tests.
 const DT := 1.0/240
-const K := 0.245
+# Quadratic drag (1/m). Without gravity speed falls as v0 * exp(-K * distance).
+const K := 0.22
 const GRAV := Vector3(0,-9.81,0)
 const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","高发球","短发球"]
 enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SERVE, SHORT }
@@ -82,26 +83,27 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 	var attack:=rad_to_deg(atan2(maxf(.08,origin.y-1.54),z))
 	var scoop:=rad_to_deg(atan2(1.63-origin.y,z))
 	match kind:
-		CLEAR: return 41.-d*(12. if d>0 else 16.)
-		LIFT: return clampf(maxf(55.,scoop+7.)-d*12.,28.,83.)
-		SERVE: return 45.-d*14.
-		SHORT: return 21.+d*7.
-		DRIVE: return d*(8. if d>0 else 5.)
+		# Higher arcs keep clears, lifts and long serves inside the baseline.
+		CLEAR: return 48.-d*(28. if d>0 else 13.)
+		LIFT: return clampf(maxf(59.,scoop+7.)-d*12.,28.,83.)
+		SERVE: return 51.-d*14.
+		SHORT: return 19.+d*6.
+		DRIVE: return d*(7. if d>0 else 6.)
 		DROP:
 			# A rear-court slice needs a shallower launch than a midcourt one.
-			var cut:=clampf(.68-.25*(z-3.5),.1,.78)
+			var cut:=clampf(.74-.24*(z-3.5),.14,.8)
 			var base:=maxf(.65,attack*cut-maxf(0.,2.5-origin.y)*5.)
 			return -base+d*minf(base*.8+.1,3.5)
 		SMASH:
 			# From the back line a standing stroke has less downward range.
 			var rear:=smoothstep(4.65,5.95,z)
-			var base:=.82 if jump else .74-.21*rear
-			var deep:=.43 if jump else .57-.1*rear
-			var steep:=.865 if jump else .79-.21*rear
+			var base:=.84 if jump else .81-.16*rear
+			var deep:=.47 if jump else .63-.10*rear
+			var steep:=.89 if jump else .84-.16*rear
 			return -attack*lerpf(base,deep if d>0 else steep,absf(d))
-		KILL: return -attack*clampf(.71-d*(.32 if jump else .21),.28,.94)
-		BLOCK: return clampf(scoop+4.+d*7.,-8.,78.)
-		NET,CROSS: return clampf(scoop+10.+z*4.+d*8.,-12.,80.)
+		KILL: return -attack*clampf(.73-d*(.32 if jump else .21),.28,.94)
+		BLOCK: return clampf(scoop+3.+d*7.,-8.,78.)
+		NET,CROSS: return clampf(scoop+(9. if kind==NET else 7.)+z*4.+d*8.,-12.,80.)
 	return 0.
 
 static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,behind:=0.)->Vector3:
@@ -113,6 +115,8 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 		if kind in [DROP,SMASH,KILL]: angle*=1.-.55*tilt
 		else: angle=minf(84.,angle+tilt*(11. if kind in [CLEAR,LIFT] else 8.))
 	var pitch:=deg_to_rad(angle)
+	# Project the down-court slope onto the longer diagonal to the net.
+	if kind in [SMASH,KILL]: pitch=atan(tan(pitch)*cos(yaw))
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
 static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,behind:=0.):

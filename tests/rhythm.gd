@@ -106,7 +106,7 @@ func recover(auto_move:bool):
 	key(KEY_LEFT,false)
 	g.begin_charge(1)
 	g.charging=false
-	for frame in 520:
+	for frame in ceili(g.meet/DT)+2:
 		if g.rally: break
 		advance(1)
 	var previous=player.footwork
@@ -153,7 +153,8 @@ func pressured_reply(fast:bool,dt:float):
 	player.position=Vector3(0,0,3.75)
 	player.serving=false
 	player.pose(0.)
-	g.ball=F.shot(Vector3(.4,1.95,3.),F.DRIVE,1,.32,.0,.69)
+	# Keep the drive just within reach behind the stationary opponent.
+	g.ball=F.shot(Vector3(.4,1.95,3.),F.DRIVE,1,.32,.0,.54)
 	g.plan()
 	for i in 350:
 		g.tick(dt,dt)

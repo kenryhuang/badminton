@@ -167,8 +167,17 @@ const HIT_SAMPLES:=[
 	preload("res://audio/hard2.wav"),
 	preload("res://audio/hard3.wav"),
 ]
+# Gain relative to each recording at full charge. Strokes can share a
+# sample while making very different amounts of noise at the strings.
+const FULL_POWER_DB:={
+	F.NET:-12., F.CROSS:-11., F.SHORT:-10.,
+	F.BLOCK:-8., F.DROP:-7., F.LIFT:-6., F.SERVE:-5.,
+	F.CLEAR:-4., F.DRIVE:-3., F.KILL:-2., F.SMASH:0.,
+}
+const HIT_DYNAMIC_RANGE_DB:=12.0
 var sounds:Array[AudioStreamPlayer]=[]
 var last_impact:=-1
+var last_impact_db:=0.0
 const SYNC_FILE:="user://audio_sync.cfg"
 const MAX_LEAD_MS:=200
 var auto_lead_ms:=0
@@ -441,19 +450,21 @@ func split_feed(index:int):
 	var side:=1 if index%2 else -1
 	var front:=index<2
 	var source:=Vector3(side*1.42,1.13,-1.26) if front else Vector3(side*1.14,2.42,-4.85)
-	var power_ratio:float=[.34,.66,.006,.25][index>>1]
+	var power_ratio:float
 	if drill_number==MALAY_DRILL:
 		# Keep the shuttle just left of the head, inside the overhead lane.
 		source.x=-.70
-		ball=F.shot(source,F.CLEAR,-1,-.05,1.,power_ratio)
+		power_ratio=.14
+		ball=F.shot(source,F.CLEAR,-1,-.05,.43,power_ratio)
 	elif drill_number==CHINA_DRILL:
 		# A flatter attacking clear reaches the right shoulder on the jump.
-		power_ratio=.43
-		var pitch_up:=deg_to_rad(14.)
-		var axis:=Vector3(sin(.045)*cos(pitch_up),sin(pitch_up),cos(.045)*cos(pitch_up))
-		ball=F.new(source,axis*F.launch_speed(F.CLEAR,power_ratio))
+		power_ratio=.20
+		ball=F.shot(source,F.CLEAR,-1,.11,1.,power_ratio)
 	else:
-		ball=F.shot(source,F.NET if front else F.CLEAR,-1,side*(.18 if front else .32),0.,power_ratio)
+		# Keep the lateral feeds level with the base mark.
+		power_ratio=[.34,.66,.006][index>>1]
+		var depth:float=-.026 if index in [4,5] else 0.
+		ball=F.shot(source,F.NET if front else F.CLEAR,-1,side*(.18 if front else .32),depth,power_ratio)
 	start=source
 	pitch=rad_to_deg(asin(ball.v.normalized().y))
 	phase=PLAY
@@ -957,7 +968,7 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	last_jump=(jump_order if index==0 else a.footwork.china_jump) and a.position.y>.12
 	if index==0: jump_order=false
 	a.strike(origin,h,kind,force_ratio,vector)
-	if not sound_sent: play_sound(impact_sound(kind,force_ratio,last_jump))
+	if not sound_sent: play_impact(kind,force_ratio,last_jump)
 	sound_sent=false
 	phase=PLAY
 	ball=outgoing
@@ -1727,7 +1738,7 @@ func cue_impact(dt:float,wall_dt:float):
 	if phase==READY:
 		if serve_clock<=0 or ceilf(serve_clock/dt)*wall_dt>lead+.5*wall_dt: return
 		sound_sent=true
-		play_sound(impact_sound(F.SHORT if serve_short else F.SERVE,serve_strength,false))
+		play_impact(F.SHORT if serve_short else F.SERVE,serve_strength,false)
 		return
 	if phase!=PLAY or (receiver==0 and (slot<0 or locked_hand==0)): return
 	# Intercepts are actual trajectory samples. An uncertain or late return
@@ -1744,7 +1755,7 @@ func cue_impact(dt:float,wall_dt:float):
 	if receiver==0 and charging: strength=minf(1.,power+eta/CHARGE_SECONDS)
 	var jumping:bool=jump_order if receiver==0 else receiving.footwork.china_jump
 	sound_sent=true
-	play_sound(impact_sound(kind,strength,jumping and rise>.12))
+	play_impact(kind,strength,jumping and rise>.12)
 
 # Charge is relative to the stroke. Even a firm net shot has a soft contact.
 func impact_sound(kind:int,strength:float,airborne:bool)->int:
@@ -1773,9 +1784,14 @@ func create_audio():
 		add_child(voice)
 		sounds.append(voice)
 
-func play_sound(idx:int):
+func play_impact(kind:int,strength:float,airborne:bool):
 	# Capture the actual cue even if the shot changes during audio lead.
-	if not replay.active: last_impact=idx
+	last_impact=impact_sound(kind,strength,airborne)
+	last_impact_db=FULL_POWER_DB[kind]+lerpf(-HIT_DYNAMIC_RANGE_DB,0.,clampf(strength,0.,1.))
+	play_sound(last_impact,last_impact_db)
+
+func play_sound(idx:int,volume_db:float):
+	sounds[idx].volume_db=volume_db
 	if DisplayServer.get_name()!="headless" and (not automation or recording): sounds[idx].play()
 
 func trial():

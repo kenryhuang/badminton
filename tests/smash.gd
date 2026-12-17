@@ -49,10 +49,9 @@ func run():
 	var seen:={}
 	for repeat in 2:
 		for shot in cases:
-			var idx:int=game.impact_sound(shot[0],shot[1],shot[2])
-			game.play_sound(idx)
+			game.play_impact(shot[0],shot[1],shot[2])
 			check(game.last_impact==shot[3], "wrong sample for "+F.NAMES[shot[0]])
-			seen[idx]=true
+			seen[game.last_impact]=true
 	check(seen.size()==6 and game.random.state==state,"sample coverage or simulation RNG changed")
 	seen.clear()
 	for idx in game.HIT_SAMPLES.size():

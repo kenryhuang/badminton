@@ -41,7 +41,7 @@ func feed(team:int,s:int,k:int,wide:bool):
 	player.serving=false
 	var side:int=player.side
 	# Start outside standing reach so even the short feed requires a lunge.
-	var base:=Vector3(s*[1.02,.4,-.57,0.][k],0,[2.38,2.98,3.92,3.12][k])
+	var base:=Vector3(s*[1.02,.4,-.57,0.][k],0,[2.5,2.98,3.92,3.12][k])
 	if wide: base.x-=.30*s
 	player.position=base*side
 	player.pose(0.)
