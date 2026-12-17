@@ -29,6 +29,7 @@ class Frame:
 	var velocity:Vector3
 	var players:Array[Pose]
 	var clip:=-1
+	var variant:=-1
 	var shot:=""
 	var player:=false
 
@@ -64,7 +65,8 @@ func capture(game,dt:float,hit:bool):
 	if hit:
 		frame.player=game.receiver==1
 		frame.shot=game.last
-		frame.clip=game.impact_sound(game.players[1-game.receiver].struck_kind,game.last_power,game.last_jump)
+		frame.clip=game.last_impact.x
+		frame.variant=game.last_impact.y
 		if frame.player:
 			# Retain the approach to the last player stroke and any CPU reply.
 			var first:=0
@@ -110,7 +112,7 @@ func advance(game,dt:float):
 	while sound_cursor<markers.size():
 		var cue:=frames[markers[sound_cursor]]
 		if cue.time>stamp+game.audio_lead_ms*.001*RATE: break
-		game.play_sound(cue.clip)
+		game.play_sound(cue.clip,cue.variant)
 		sound_cursor+=1
 	var a:=frames[cursor]
 	var b:=frames[mini(cursor+1,frames.size()-1)]

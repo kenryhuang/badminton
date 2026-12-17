@@ -282,8 +282,15 @@ func finish_drill(i:int,jump:bool,queued:bool):
 	var lifted:=false
 	var bent:=false
 	var floor_time:=0.
+	var plant_low:=INF
+	var plant_height:=0.
 	for j in 680:
 		advance(1)
+		if jump and not lifted and w.finish>.99 and a.launch_time<-.10:
+			var height:=bone("Hip").y
+			if plant_low==INF: plant_height=height
+			plant_low=minf(plant_low,height)
+			check(height<plant_low+.005,"second dip between confirmation step and jump")
 		if game.drill_playing:
 			check(a.footwork==w,"shot restarted split")
 			if set_at==Vector3.ZERO: set_at=a.position
@@ -294,6 +301,7 @@ func finish_drill(i:int,jump:bool,queued:bool):
 		if game.rally: break
 	check(game.rally==1 and game.last_jump==jump,"missing drill contact "+str(i))
 	check(lifted==jump and (not jump or (bent and floor_time>.145)),"jump before plant")
+	if jump and queued: check(plant_height-plant_low>.045,"missing load on final step")
 	check(a.to_global(a.sweet_spot).distance_to(game.start)<.003,"off strings in drill")
 	if i<2:
 		var foot:Vector3=a.to_global(bone("ShoeR"))

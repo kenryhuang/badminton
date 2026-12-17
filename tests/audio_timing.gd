@@ -5,7 +5,8 @@ const DT=1.0/120
 class MatchProbe:
 	extends "res://match.gd"
 	var events:Array=[]
-	func play_sound(idx:int):
+	func play_sound(idx:int,variant:=-1):
+		super.play_sound(idx,variant)
 		# Observe the same call that triggers the live audio player.
 		events.append([idx,players[0].strike_age,players[1].strike_age])
 

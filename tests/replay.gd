@@ -7,7 +7,9 @@ var errors:=0
 class Probe:
 	extends "res://match.gd"
 	var events:Array[int]=[]
-	func play_sound(index:int): events.append(index)
+	func play_sound(index:int,variant:=-1):
+		super.play_sound(index,variant)
+		events.append(index)
 
 func _initialize(): call_deferred("run")
 
@@ -32,6 +34,7 @@ func run():
 	g.set_process(false)
 	g.random.seed=343
 	g.audio_lead_ms=20
+	g.next_sample[1]=1
 	tap(KEY_SPACE)
 	for i in 2000:
 		if g.phase==g.OVER: break
@@ -62,6 +65,8 @@ func run():
 	if errors: quit(1); return
 	var hit=r.frames[r.markers[0]]
 	var stamp:float=hit.time-r.frames[0].time
+	check(hit.clip==1 and hit.variant==1,"wrong recorded smash sample")
+	var next_sample=g.next_sample.duplicate()
 	check(r.duration-stamp>=.50,"replay cut off the landing")
 	g._process(.4)
 	check(is_equal_approx(r.time,.10),"expected quarter-speed replay")
@@ -69,6 +74,7 @@ func run():
 	check(g.events.is_empty() and g.players[0].position.y>.1,"jump preparation")
 	g._process(.025/r.RATE+.000001)
 	check(g.events==[1] and r.shot==g.last,"hit cue")
+	check(g.sounds[1].stream==g.HIT_SAMPLES[1][1] and g.next_sample==next_sample,"replay changed the sample rotation")
 	var a=g.players[0]
 	var tip:Vector3=a.to_global(a.grip_socket.transform*Vector3(0,.535,0))
 	check(tip.distance_to(hit.point)<.005 and g.arena.bird.position.distance_to(hit.point)<.005,"missed recorded contact")

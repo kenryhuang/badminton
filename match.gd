@@ -158,7 +158,13 @@ var aim_result:=""
 var preview_wait:=0.0
 var speed:=1.0
 var review_swing:=false
-var sounds=[]
+const HIT_SAMPLES:=[
+	[preload("res://audio/normal1.wav"),preload("res://audio/normal2.wav"),preload("res://audio/normal3.wav")],
+	[preload("res://audio/hard1.wav"),preload("res://audio/hard2.wav"),preload("res://audio/hard3.wav")],
+]
+var sounds:Array[AudioStreamPlayer]=[]
+var next_sample:=[0,0]
+var last_impact:=Vector2i.ZERO
 const SYNC_FILE:="user://audio_sync.cfg"
 const MAX_LEAD_MS:=200
 var auto_lead_ms:=0
@@ -734,7 +740,9 @@ func tick_split(dt:float):
 	if not w.rear: target.y=.72 if w.net else 1.15
 	a.prepare(target,a.hand,lerpf(.62,.44 if w.rear_forehand else .20,progress),shot,.5,false)
 	update_approach(a,dt,maxf(.75,meet-ball.elapsed-delay),rate)
-	a.pose(dt)
+	# A queued drill smash can prepare the final plant before the
+	# shuttle is in reach. The actual jump still needs a valid sample.
+	a.pose(dt,drill_choice==KEY_SPACE)
 	players[1].pose(dt)
 
 # One session preference for matches, drills and replays. Menu controls stay accessible.
@@ -1652,7 +1660,7 @@ func tick(dt:float,wall_dt:float=-1):
 				if rally!=before: break
 		update_trail(held)
 	if not (overhead_drill() and rally==1): cue_impact(dt,held)
-	for a in players: a.pose(dt)
+	for a in players: a.pose(dt,a.side==1 and jump_order)
 	if capture: replay.capture(self,dt,rally!=before)
 
 func update_trail(held:float):
@@ -1738,54 +1746,21 @@ func impact_sound(kind:int,manual_power:float,airborne:bool)->int:
 	var smash:=kind==F.SMASH or (kind==F.KILL and airborne)
 	return 1 if smash or manual_power>=.5-.00001 else 0
 
-# Dry cork slap. A broadband crack and a short low-mid punch share one onset.
-func hard_hit_sound()->AudioStreamWAV:
-	var wav:=AudioStreamWAV.new()
-	wav.format=AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate=48000
-	var rng:=RandomNumberGenerator.new()
-	rng.seed=1327
-	var pcm:=PackedByteArray()
-	var count:=roundi(.042*wav.mix_rate)
-	pcm.resize(2*count)
-	var fast:=0.
-	var slow:=0.
-	for i in count:
-		var t:=float(i)/wav.mix_rate
-		var noise:=rng.randf_range(-1,1)
-		fast+=.61*(noise-fast)
-		slow+=.16*(noise-slow)
-		var snap:=1.65*(fast-slow)*exp(-202*t)+.38*(noise-fast)*exp(-530*t)
-		var thump:=.64*sin(TAU*(585.-13100.*t)*t)*exp(-290*t)
-		var crack:=.40*sin(TAU*(2175.-25500.*t)*t)*exp(-405*t)
-		var y:=tanh(2.6*(snap+thump+crack))*minf(1.,t*24000.)*exp(-42*t)
-		pcm.encode_s16(i*2,roundi(y*31000))
-	wav.data=pcm
-	return wav
-
-func ordinary_hit_sound()->AudioStreamWAV:
-	var rng:=RandomNumberGenerator.new()
-	rng.seed=331
-	var wav:=AudioStreamWAV.new()
-	wav.format=AudioStreamWAV.FORMAT_16_BITS
-	wav.mix_rate=24000
-	var data:=PackedByteArray()
-	data.resize(14400)
-	for i in 7200:
-		var t:=i/24000.0
-		var y:float=(.36*sin(TAU*(860-2600*t)*t)+.57*rng.randf_range(-1,1))*exp(-t*80)
-		data.encode_s16(i*2,roundi(y*26500))
-	wav.data=data
-	return wav
-
 func create_audio():
-	for clip in [ordinary_hit_sound(),hard_hit_sound()]:
+	for bank in HIT_SAMPLES:
 		var voice:=AudioStreamPlayer.new()
-		voice.stream=clip
+		voice.stream=bank[0]
 		add_child(voice)
 		sounds.append(voice)
 
-func play_sound(idx:int):
+# Rotate independently of the gameplay RNG. Record the sample when it
+# is cued, since the selected shot can still change during audio lead.
+func play_sound(idx:int,variant:=-1):
+	if variant<0:
+		variant=next_sample[idx]
+		next_sample[idx]=(variant+1)%HIT_SAMPLES[idx].size()
+		last_impact=Vector2i(idx,variant)
+	sounds[idx].stream=HIT_SAMPLES[idx][variant]
 	if DisplayServer.get_name()!="headless" and (not automation or recording): sounds[idx].play()
 
 func trial():

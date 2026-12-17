@@ -58,11 +58,85 @@ func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
 	check(a.position.y==0 and a.knee_bend<.001,"landing failed")
 	return result
 
+func check_takeoff(code:int):
+	feed(6.12)
+	key(code)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	var a=g.players[0]
+	var bone:=func(name:String)->Vector3: return a.rig.get_bone_global_pose(a.bones[name]).origin
+	var set_height:=0.
+	var plant_low:=INF
+	var knee_min:=180.
+	var lowest:=INF
+	var bent:={}
+	var extended:=false
+	var arched:=false
+	for i in 580:
+		g.tick(DT,DT)
+		if g.receiver==1: break
+		var t:float=a.launch_time
+		if a.footwork.finish>.99 and t<-.10:
+			var height:float=bone.call("Hip").y
+			var knee:Vector3=bone.call("CalfR")
+			var thigh:Vector3=bone.call("ThighR")
+			var ankle:Vector3=bone.call("ShoeR")
+			var angle:=rad_to_deg((thigh-knee).angle_to(ankle-knee))
+			plant_low=minf(plant_low,height)
+			knee_min=minf(knee_min,angle)
+			check(height<plant_low+.005 and angle<knee_min+2.,"reloaded after right-foot plant")
+		if t<-.25: continue
+		var hip:Vector3=bone.call("Hip")
+		if t<-.24: set_height=hip.y
+		if t<0.:
+			lowest=minf(lowest,hip.y)
+			for side in ["L","R"]:
+				var ankle:Vector3=bone.call("Shoe"+side)
+				var knee:Vector3=bone.call("Calf"+side)
+				var thigh:Vector3=bone.call("Thigh"+side)
+				var angle:=rad_to_deg((thigh-knee).angle_to(ankle-knee))
+				check(absf(ankle.y-.11)<.001,"foot slid off ground during load")
+				if absf(t+.10)<.005:
+					check(angle>105. and angle<130.,"missing or excessive knee flexion")
+					bent[side]=angle
+				if t>-.009:
+					check(bent.has(side) and angle>bent[side]+22.,"knees did not extend before takeoff")
+					extended=true
+		elif t>.1 and a.stroke_time<-.15:
+			var neck:Vector3=bone.call("Neck")
+			if neck.z-hip.z>.20 and hip.y>.84 and a.foot_mix<.01: arched=true
+	key(code,false)
+	check(set_height-lowest>.065 and set_height-lowest<.105,"missing shallow countermovement")
+	check(plant_low<INF and extended and arched and g.last_jump,"incomplete jump preparation or arch")
+
+func check_late_load():
+	feed(6.12)
+	key(KEY_I)
+	var a=g.players[0]
+	for i in 320:
+		var window:Dictionary=g.jump_window()
+		if not window.sample.is_empty() and window.remaining<.018: break
+		g.tick(DT,DT)
+	var hip:int=a.bones["Hip"]
+	var prior:float=a.rig.get_bone_global_pose(hip).origin.y
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_order,"last available jump")
+	for i in 24:
+		g.tick(DT,DT)
+		if a.position.y>0.: break
+		var height:float=a.rig.get_bone_global_pose(hip).origin.y
+		check(absf(height-prior)<.025,"abrupt hip displacement after late jump order")
+		prior=height
+	key(KEY_I,false)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
+	for code in [KEY_I,KEY_J]: check_takeoff(code)
+	check_late_load()
 	for depth in [4.4,6.12]:
 		var ground:=take(depth,false,KEY_S)
 		var center:=take(depth,false,0)
