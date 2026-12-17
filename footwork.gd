@@ -112,6 +112,8 @@ var elapsed_close:=0.
 var duration:=0.
 var braking:=1.
 var brake_extra:=0.
+var balance_extra:=0.
+var balance_shift:=Vector3.ZERO
 var drift:=Vector3.ZERO
 var contact_offset:=Vector3.ZERO
 var last_span:=0.
@@ -136,11 +138,26 @@ func track_plant(ankle:Vector3,dt:float):
 
 # A short velocity history survives the last zero-speed sample of a
 # planned stop. A settled stroke has no remaining horizontal impulse.
-func absorb(a,velocity:Vector3):
+func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	brake_extra=0.
+	balance_extra=0.
+	balance_shift=Vector3.ZERO
 	drift=Vector3.ZERO
 	contact_offset=a.weight_offset
 	if china_jump or a.position.y>.01: return
+	# A grounded opponent can be wrong-footed even at zero running speed.
+	# +Z is behind the player on both ends. Measure the racket's extension
+	# from the transferred centre and the load already over the back foot.
+	if a.side<0 and contact.y>0.:
+		var scale:float=1.80/a.height_m
+		var arm:Vector3=(contact-contact_offset)*scale
+		var rear:=smoothstep(.10,1.05,arm.z)
+		var back_load:=smoothstep(.05,.33,contact_offset.z*scale)
+		var wide:=smoothstep(.78,1.32,absf(arm.x))*(1.-.8*lunge)
+		var low:=smoothstep(.94,1.37,-arm.z)*(1.-smoothstep(.35,1.22,arm.y))
+		var load:=Vector3(.15*wide*signf(arm.x),0.,.31*rear+.10*back_load-.14*low)
+		balance_extra=minf(.38,load.length()/a.braking_strength)
+		balance_shift=(load*.43).limit_length(.14)
 	var speed:=velocity.length()
 	if speed<.075: return
 	var span:float=last_span*1.80/a.height_m
@@ -154,9 +171,21 @@ func braking_offset(t:float)->Vector3:
 	var u:=clampf(t/(.055+brake_extra),0.,1.)
 	return contact_offset+drift*u*(2.-u)
 
+# The centre follows the stroke, then crosses back over the planted feet.
+# Keep the original momentum ramp separate from the slower body transfer.
+func transfer_end()->float:
+	return push_at() if balance_extra>0. else .065+brake_extra
+
+func recovery_offset(t:float)->Vector3:
+	var offset:=braking_offset(t)
+	if balance_extra<=0.: return offset
+	var peak:=.06+brake_extra+.24*balance_extra
+	var transfer:=smoothstep(0.,peak,t)
+	return (offset+balance_shift*transfer)*(1.-smoothstep(peak,push_at(),t))
+
 func push_at()->float:
 	var plant:=support_at if exchange else (.145 if lunge>.9 else .22)
-	return plant+brake_extra
+	return plant+brake_extra+balance_extra
 
 func return_gain(t:float)->float:
 	var start:=push_at()
@@ -975,7 +1004,7 @@ func exchange_feet(a,t:float):
 		shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)
 		knee_yaw[i]=lerp_angle(entry_knee[i],.27 if i==0 else -.12,u)
-	amount=1.-smoothstep(.064,.16,land-brake_extra)
+	amount=1.-smoothstep(.064,.16,land-brake_extra-balance_extra)
 	if amount<=0.: active=false
 
 func release(dt:float):

@@ -1,6 +1,7 @@
 extends Node3D
 const Court=preload("res://court.gd")
 const F=preload("res://flight.gd")
+const Stamina=preload("res://stamina.gd")
 const Athlete=preload("res://athlete.gd")
 const Arena=preload("res://arena.gd")
 const Replay=preload("res://replay.gd")
@@ -12,7 +13,12 @@ var menu
 var settings:=Settings.new()
 var tour
 var profiles:=[]
+# Store fractions for compatibility with saved tournaments.
 var energy:=[1.,1.]
+@export_group("练习赛初始体力")
+@export_range(1,100,1) var player_stamina:=Stamina.DEFAULT_CAPACITY
+@export_range(1,100,1) var opponent_stamina:=Stamina.DEFAULT_CAPACITY
+@export_group("")
 var save_ok:=true
 var rest_clock:=0.
 var replay:=Replay.new()
@@ -77,6 +83,7 @@ var show_rig:bool:
 	get: return guides.rig
 	set(value): guides.rig=value
 var pause:=false
+var score_only:=false
 var landing:=Vector3.ZERO
 var prediction=[]
 var apex:=0.0
@@ -134,6 +141,7 @@ var split_only:=false:
 	set(value):
 		if split_only==value: return
 		split_only=value
+		if settings.is_inside_tree(): settings.queue_redraw()
 		guides=Guides.new() if value else match_guides
 		if value: set_drill_debug(true)
 var drill_choice:=0
@@ -224,6 +232,8 @@ func play_event(event):
 	for i in 2: apply_profile(i,profiles[i])
 	scores=d.score.duplicate()
 	energy=d.energy.duplicate()
+	# A normal point resumes directly at READY when reloading the draw.
+	if d.get("pending_rest",false): recover_stamina("")
 	server=d.server
 	best=0
 	pause=false
@@ -241,6 +251,22 @@ func save_event():
 	tour.d.energy=energy.duplicate()
 	if menu: save_ok=tour.save_progress()
 
+func stamina_capacity(i:int)->int:
+	if tour: return profiles[i].stamina
+	return player_stamina if i==0 else opponent_stamina
+
+func stamina_ratio(i:int)->float:
+	return 1. if split_only else energy[i]
+
+func spend(i:int,points:float):
+	if split_only: return
+	energy[i]=maxf(0.,energy[i]-points/stamina_capacity(i))
+
+func recover_stamina(rest:String):
+	if split_only: return
+	for i in 2: energy[i]=Stamina.recovered(energy[i],rest)
+	if tour: tour.d.erase("pending_rest")
+
 func continue_point():
 	if tour:
 		if tour.d.pause_kind=="match":
@@ -248,17 +274,23 @@ func continue_point():
 			save_ok=tour.save_progress() if menu else true
 			if menu: menu.show_draw(tour)
 			return
-		var rest:float={"game":.42,"interval":.20,"":.025}[tour.d.pause_kind]
-		for i in 2: energy[i]=minf(1.,energy[i]+rest)
+		var rest:String=tour.d.pause_kind
+		recover_stamina(rest)
 		tour.resume_play()
 		scores=tour.d.score.duplicate()
-		if rest>.03: arena.set_venue(tour.d.venue,tour.d.end==1)
+		if rest!="": arena.set_venue(tour.d.venue,tour.d.end==1)
 		save_event()
-	reset()
+	else:
+		recover_stamina("")
+	reset(true)
 
 func run_speed(i:int)->float:
-	if not tour: return 5.58 if i==0 else 3.7
-	return profiles[i].speed*(.78+.22*energy[i])
+	var base:float=profiles[i].speed if tour else (5.58 if i==0 else 3.7)
+	return base*Stamina.speed_factor(stamina_ratio(i))
+
+func return_speed(i:int)->float:
+	if tour: return run_speed(i)*.86
+	return (3.94 if i==0 else 3.27)*Stamina.speed_factor(stamina_ratio(i))
 
 func height_delta(i:int)->float:
 	return players[i].height_m-1.80
@@ -272,13 +304,12 @@ func apply_power(outgoing,i:int,kind:int):
 		var bonus:=clampf((profiles[i].power-84)*.0035,-.12,.07)
 		# Taper positive bonuses near the ceiling so the last bit of charge still counts.
 		var gain:=minf(base*bonus,(F.MAX_KMH/3.6-base)*.5)
-		outgoing.v=outgoing.v.normalized()*(base+gain)*(.90+.1*energy[i])
+		outgoing.v=outgoing.v.normalized()*(base+gain)
+	outgoing.v*=Stamina.power_factor(stamina_ratio(i),kind)
 	return outgoing
 
-func spend(i:int,amount:float):
-	if tour: energy[i]=maxf(.05,energy[i]-amount*84./profiles[i].stamina)
-
-func reset():
+func reset(keep_stamina:=false):
+	if not tour and not split_only and not keep_stamina: energy.fill(1.)
 	route_name=""
 	approach_options.clear()
 	return_mark=BASE_MARK
@@ -448,6 +479,16 @@ func showing_drill()->bool:
 func drill_done()->bool:
 	return overhead_drill() and rally==1 and players[0].strike_age>=.49
 
+# Reaction is a deadline on the incoming shuttle's clock. A late split
+# only spends the time still outstanding, even after a long recovery.
+func ai_split_delay()->float:
+	return maxf(0.,reaction-ball.elapsed-delay)
+
+func ai_needs_support()->bool:
+	var a=players[1]
+	var w=a.footwork
+	return landing_jump(a) or (w.struck and a.struck_kind<F.SERVE and a.strike_age<w.push_at())
+
 # Both players see their own right as +X and their baseline as +Z.
 # Test the descending flight against time to plant, not just the landing.
 func rear_sample(a,jumping:bool)->Array:
@@ -467,7 +508,7 @@ func rear_sample(a,jumping:bool)->Array:
 		var path:=local-offset
 		var span:=path.length()
 		var eta:float=sample[2]-ball.elapsed-delay
-		var split:=Athlete.Footwork.split_duration(eta,span/speed) if index==0 else reaction
+		var split:=Athlete.Footwork.split_duration(eta,span/speed) if index==0 else ai_split_delay()
 		if jumping:
 			# One push must reach the apex and still leave room to land.
 			var height:=p.y-jump_base(index)
@@ -520,7 +561,7 @@ func plan_running_contact(index:int)->bool:
 				mark=Athlete.Footwork.flat(p)-space.limit_length(maxf(.1,radius-.115))*side
 			var gap:=start_pos.distance_to(mark)
 			var run:=gap/speed
-			var setup:=Athlete.Footwork.split_duration(eta,run) if index==0 else reaction
+			var setup:=Athlete.Footwork.split_duration(eta,run) if index==0 else ai_split_delay()
 			var ready:=Athlete.Footwork.preparation(p.y,velocity.length()) if mode!=2 else .018
 			var stop:float=.077*(.34/a.push_strength+.66/a.braking_strength)
 			var need:=setup+run+minf(stop,.28*run)+ready
@@ -575,7 +616,7 @@ func begin_route(index:int):
 		destination=candidate[3]
 	var eta:float=meet-ball.elapsed-delay
 	var pad:=not candidate.is_empty() and not jumping
-	a.plan_footwork(landing,intercept,destination,reaction,eta,run_speed(index),expected_velocity.length(),pad)
+	a.plan_footwork(landing,intercept,destination,reaction if index==0 else ai_split_delay(),eta,run_speed(index),expected_velocity.length(),pad)
 	if index==0:
 		for choice in approach_options:
 			if choice.get("chosen",false):
@@ -712,6 +753,10 @@ func tick_split(dt:float):
 	var done:bool=elapsed>=w.lead_time and (not w.closing or w.elapsed_close>=w.duration)
 	if done: foot_phase=FootPhase.PLANTED
 
+# A match display preference, independent of the court guides and drill HUD.
+func panels_hidden()->bool:
+	return score_only and not split_only and not (menu and menu.visible)
+
 func _input(event):
 	if event is InputEventKey and event.pressed and not event.echo and event.alt_pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 		var w=get_window()
@@ -731,6 +776,12 @@ func _input(event):
 			if phase==READY:
 				if pause: clear_choice()
 				else: wind_up(slot==2,power)
+		return
+	if key==KEY_U and not split_only:
+		score_only=not score_only
+		settings.hovered=false
+		settings.queue_redraw()
+		hud.queue_redraw()
 		return
 	if key==KEY_B:
 		show_rig=not show_rig
@@ -763,7 +814,7 @@ func _input(event):
 	if pause: return
 	if key==KEY_G and not tour:
 		split_only=not split_only
-		if phase==PLAY: reset()
+		if phase==PLAY: reset(true)
 		else: arena.update_view(self,0.)
 		return
 	if split_only and key==KEY_T:
@@ -908,7 +959,8 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	var origin:Vector3=ball.p
 	var outgoing=player_flight(origin,kind,force_ratio) if index==0 else F.shot(origin,kind,a.side,steer,depth,force_ratio,a.footwork.china_jump and a.position.y>.12)
 	if index==1: apply_power(outgoing,1,kind)
-	spend(index,.009+.009*force_ratio+(.015 if kind in [F.SMASH,F.KILL] else 0.)+(.02 if index==0 and jump_order else 0.))
+	# Charge the stroke after launch so a preview never pays for a swing.
+	spend(index,Stamina.shot_cost(kind,force_ratio))
 	var vector:Vector3=outgoing.v
 	last_power=force_ratio if index==0 and slot>0 else -1.0
 	if recording: print("DEMO ",timer," ",index," ",F.NAMES[kind]," ",origin," ",vector.length()*3.6)
@@ -954,7 +1006,7 @@ func stance_for(a)->int:
 			var travel:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
 			var run_time:=maxf(0.,travel-.62)/run_speed(receiver)
 			var available:float=sample[2]-ball.elapsed-delay
-			var setup:float=(Athlete.Footwork.split_duration(available,run_time) if a.side>0 else reaction)+.085
+			var setup:float=(Athlete.Footwork.split_duration(available,run_time) if a.side>0 else ai_split_delay())+.085
 			if available<setup+run_time: continue
 		# The player can still run until shot selection freezes manual travel.
 		if a.side>0 and not assist and not on_route() and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
@@ -1049,7 +1101,7 @@ func plan():
 		if step_queued: request_step()
 	selected=F.choose(maxi(0,slot),intercept,expected_velocity)
 	if receiver==1:
-		waiting_to_land=landing_jump(players[1])
+		waiting_to_land=ai_needs_support()
 		if not waiting_to_land: begin_route(1)
 	# Move slightly toward the straight reply, and cover the net after a short ball.
 	return_mark=BASE_MARK*players[1-receiver].side
@@ -1105,6 +1157,7 @@ func request_step():
 	# Intersect each sample's horizontal reach circle with the line
 	# toward the landing. Keep only lengths that leave a full swing.
 	var direction:=delta/distance
+	var step_speed:=Stamina.speed_factor(stamina_ratio(0))
 	var preferred:=excess+minf(.58,.38+.33*excess)
 	var best:=INF
 	var pick:=[]
@@ -1123,7 +1176,7 @@ func request_step():
 		var shortest:=maxf(excess,along-half_chord)
 		var farthest:=minf(limit,along+half_chord)
 		if shortest>farthest+.00001: continue
-		var budget:float=a.step_budget(when-ball.elapsed)
+		var budget:float=a.step_budget(when-ball.elapsed,step_speed)
 		if budget<shortest or when<earliest_hit:
 			too_late=true
 			continue
@@ -1152,7 +1205,7 @@ func request_step():
 	selected=F.choose(slot,intercept,expected_velocity)
 	step_distance=length
 	step_used=true
-	a.start_step(goal)
+	a.start_step(goal,step_speed)
 	step_hint="跨步 %.2f 米"%length
 
 # Select a real earlier point on the incoming shuttle's descending path.
@@ -1373,14 +1426,14 @@ func advance_china(a,dt:float):
 	if a.side==1 and not w.struck and w.age>=w.split_time: foot_phase=FootPhase.TRAVEL
 
 func movement(dt:float):
-	# A fast reply can arrive before the hitter has landed. Keep the
-	# incoming cue and plan from the actual landing rather than mid-air.
-	if waiting_to_land and not landing_jump(players[receiver]):
+	# Reading the shot overlaps landing and regaining balance. Preserve
+	# the old support feet until the receiver can start a fresh split.
+	if waiting_to_land and not (ai_needs_support() if receiver==1 else landing_jump(players[0])):
 		waiting_to_land=false
 		if receiver==0:
 			start_approach()
 		else:
-			reaction=maxf(.075,reaction-ball.elapsed)
+			reaction=maxf(reaction,ball.elapsed+delay+.075)
 			plan_stance(stance_for(players[1]))
 			begin_route(1)
 	if receiver==0 and not inspecting_split() and slot<0 and (Input.is_key_pressed(KEY_SPACE) or automation):
@@ -1403,7 +1456,7 @@ func movement(dt:float):
 			if i==0 or ball.elapsed>reaction: mark=destination
 		elif i!=receiver and (i==1 or assist):
 			mark=return_mark
-			rate=run_speed(i)*.86 if tour else (3.94 if i==0 else 3.27)
+			rate=return_speed(i)
 			rate*=minf(1.,sqrt(Athlete.Footwork.flat(mark-a.position).length()/.54))
 		elif i==0 and not step_chosen and manual!=Vector3.ZERO:
 			mark+=manual
@@ -1415,7 +1468,6 @@ func movement(dt:float):
 		# Do not start running back to base while still descending.
 		if i==0 and a.position.y>0 and not jump_order: mark=a.position
 		var moved:bool=not mark.is_equal_approx(a.position)
-		var before_move:Vector3=a.position
 		if a.footwork.china_jump and a.footwork.active:
 			advance_china(a,dt)
 			if landing_jump(a):
@@ -1434,12 +1486,13 @@ func movement(dt:float):
 			a.move_to(mark,travel_rate,dt)
 			if i==0 and guided and a.footwork.age+dt>=a.footwork.split_time:
 				foot_phase=FootPhase.PLANTED if Athlete.Footwork.flat(mark-a.position).length()<.001 else FootPhase.TRAVEL
-		spend(i,a.position.distance_to(before_move)*.006)
 		if i==0 and receiver==0 and locked_hand==0 and not guided and not inspecting_split():
 			var side:=stance_for(a)
 			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)
 		if i==receiver:
-			if waiting_to_land: continue
+			if waiting_to_land:
+				if i==1: a.step_balance(dt,false,intercept,landing,0.)
+				continue
 			if i==0 and not guided and slot<0:
 				a.step_balance(dt,false,intercept,landing,0.)
 				continue
@@ -1507,6 +1560,7 @@ func finish(fault:bool,reason:String):
 	winner=receiver if fault else 1-receiver
 	if tour:
 		tour.point(winner)
+		if tour.d.pause_kind=="": tour.d.pending_rest=true
 		scores=tour.d.score.duplicate()
 		rest_clock=60. if tour.d.pause_kind=="interval" else 120.
 		save_event()
@@ -1555,6 +1609,8 @@ func tick(dt:float,wall_dt:float=-1):
 		capture=true
 	var before:=rally
 	timer+=dt
+	var before_player:Vector3=players[0].position
+	var before_opponent:Vector3=players[1].position
 	update_jump(dt)
 	if phase==OVER:
 		for a in players:
@@ -1591,6 +1647,10 @@ func tick(dt:float,wall_dt:float=-1):
 		update_trail(held)
 	elif phase==PLAY:
 		movement(dt)
+		# Include manual steps, recovery and both jumps, even when movement()
+		# returned early during the landing. Use simulated time at every speed.
+		spend(0,Stamina.movement_cost(players[0].position-before_player,dt))
+		spend(1,Stamina.movement_cost(players[1].position-before_opponent,dt))
 		delay+=dt
 		while delay>=F.DT and phase==PLAY:
 			delay-=F.DT
@@ -1627,7 +1687,7 @@ func _physics_process(delta):
 		if rest_clock<=0: continue_point()
 	if recording:
 		if phase==READY and timer>.95 and serve_clock<0: wind_up((scores[0]+scores[1])%2==1)
-		if phase==OVER and timer>1.25: reset()
+		if phase==OVER and timer>1.25: continue_point()
 		if phase==PLAY and receiver==0:
 			var index:=(floori(rally/2.0)-1)%8
 			if slot<0: begin_charge([4,2,5,1,3,4,2,1][index])

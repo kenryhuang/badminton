@@ -101,6 +101,83 @@ func recover(auto_move:bool):
 	check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"new press ignored")
 	key(code,false)
 
+# A fast drive catches the stationary opponent behind the shoulder.
+# Both replies use the normal swing, flight, interception and scoring path.
+func pressured_reply(fast:bool,dt:float):
+	g.reset()
+	g.random.seed=4
+	g.phase=g.PLAY
+	g.assist=false
+	g.receiver=1
+	var a=g.players[1]
+	a.position=Vector3(0,0,-2.50)
+	a.pose(0.)
+	player.position=Vector3(0,0,3.75)
+	player.serving=false
+	player.pose(0.)
+	g.ball=F.shot(Vector3(.4,1.95,3.),F.DRIVE,1,.32,.0,.69)
+	g.plan()
+	for i in 350:
+		g.tick(dt,dt)
+		if g.rally or g.phase!=g.PLAY: break
+	var old=a.footwork
+	check(g.rally==1 and a.hit.z>1. and old.balance_extra>.25,"late contact needs balance even without a run")
+	var base:Vector3=a.position
+	g.begin_charge(3 if fast else 1)
+	g.charging=false
+	g.power=.47 if fast else .25
+	g.aim=-.70 if fast else -.62
+	g.depth_aim=.01
+	for i in 480:
+		g.tick(dt,dt)
+		if g.rally>1 or g.phase!=g.PLAY: break
+	check(g.rally==2 and g.waiting_to_land and a.footwork==old,"reply replaced the loaded feet")
+	var wait:float=old.push_at()-a.strike_age
+	var read:float=g.reaction
+	var center:Vector3=a.reach_center()
+	var restarted:=false
+	for i in 560:
+		var t:float=a.strike_age
+		g.tick(dt,dt)
+		if g.rally>2 or g.phase!=g.PLAY: break
+		if t<old.push_at():
+			check(a.footwork==old and base.is_equal_approx(a.position) and not a.approaching,"started before regaining support")
+		elif not restarted:
+			restarted=true
+			check(not g.waiting_to_land and a.footwork!=old,"lost the incoming shot")
+			check(a.reach_center().distance_to(base)<.01 and center.distance_to(base)>.02,"weight failed to settle")
+			check(absf(g.reaction-maxf(wait+.075,read))<=dt+.001,"charged reaction twice")
+			check(absf(g.ball.elapsed-dt+a.footwork.drive_start-g.reaction)<.002,"split deadline counted twice")
+	check(restarted,"did not restart after recovery")
+	if fast: check(g.rally==2 and g.phase==g.OVER and g.winner==0 and g.result=="落地","reached a passing drive too soon")
+	else: check(g.rally==3,"failed to use time on the high clear")
+	print("AI support %.3f s, remaining %.3f s, fast "%[old.push_at(),wait],fast," contacts ",g.rally)
+
+func balance_load():
+	g.reset()
+	var a=g.players[1]
+	var w=a.footwork
+	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,-.52))
+	check(w.balance_extra==0.,"penalised a prepared overhead")
+	w.absorb(a,Vector3.ZERO,Vector3(.32,2.15,.53))
+	var mild:float=w.push_at()
+	w.absorb(a,Vector3.ZERO,Vector3(.32,2.15,.93))
+	var deep:float=w.push_at()
+	w.absorb(a,Vector3.BACK*3.,Vector3(.32,2.15,.93))
+	check(mild>.22 and deep>mild and w.push_at()>deep,"depth and momentum must increase recovery")
+	a.braking_strength=1.3
+	w.absorb(a,Vector3.ZERO,Vector3(.32,2.15,.93))
+	check(w.push_at()<deep,"braking ability did not affect balance")
+	a.braking_strength=1.
+	a.weight_offset=Vector3.BACK*.30
+	w.absorb(a,Vector3.ZERO,Vector3(.2,2.,.30))
+	check(w.balance_extra>.06,"rearward centre ignored")
+	a.weight_offset=Vector3.ZERO
+	w.absorb(a,Vector3.ZERO,Vector3(1.35,1.,0.))
+	check(w.balance_extra>.1,"unsupported side reach")
+	g.reset()
+	check(not g.ai_needs_support() and not g.waiting_to_land,"balance carried across points")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -126,5 +203,9 @@ func run():
 		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork.push==1,"correction ignored")
 		key(KEY_LEFT,false)
 		recover(auto_move)
+	balance_load()
+	for dt in [DT,DT*2.]:
+		pressured_reply(true,dt)
+		pressured_reply(false,dt)
 	print("Rhythm tests failed: ",errors)
 	quit(int(errors>0))

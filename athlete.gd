@@ -120,20 +120,20 @@ func jump_pose(height:float,time_from_apex:float)->float:
 func step_limit()->float:
 	return clampf(height_m*step_ratio,0.,STEP_LIMIT)
 
-func step_seconds(length_m:float)->float:
-	return STEP_START+length_m/STEP_SPEED
+func step_seconds(length_m:float,speed_factor:=1.)->float:
+	return STEP_START+length_m/(STEP_SPEED*speed_factor)
 
-func step_budget(seconds:float)->float:
-	return maxf(0.,seconds-SWING_LEAD-STEP_START)*STEP_SPEED
+func step_budget(seconds:float,speed_factor:=1.)->float:
+	return maxf(0.,seconds-SWING_LEAD-STEP_START)*STEP_SPEED*speed_factor
 
-func start_step(goal:Vector3):
+func start_step(goal:Vector3,speed_factor:=1.):
 	step_from=position
 	step_weight_start=weight_offset
 	step_to=goal
 	step_to.y=position.y
 	var travel:=goal-reach_center()
 	step_dir=global_basis.inverse()*travel.normalized()
-	step_duration=step_seconds(travel.length())
+	step_duration=step_seconds(travel.length(),speed_factor)
 	step_time=0.
 	step_blend=0.
 
@@ -253,8 +253,8 @@ func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 	var goal:=stride
 	if committed and eta<.29:
 		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
-	elif not committed and footwork.struck and strike_age<.065+footwork.brake_extra:
-		weight_offset=footwork.braking_offset(strike_age)
+	elif not committed and footwork.struck and strike_age<footwork.transfer_end():
+		weight_offset=footwork.recovery_offset(strike_age)
 		return
 	elif strike_age<.065:
 		return
@@ -279,7 +279,8 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	struck_hand=h
 	struck_kind=shot
 	footwork.struck=true
-	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO)
+	hit=to_local(point)
+	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO,hit if shot<F.SERVE else Vector3.ZERO)
 	approach_velocity=Vector3.ZERO
 	smash_contact=null
 	landing_span=0.
@@ -288,7 +289,6 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 		split_stance=0. if footwork.china_jump else 1.
 	if h>0 and shot in [F.CLEAR,F.SMASH,F.DROP]: footwork.begin_exchange(self)
 	struck_power=strength
-	hit=to_local(point)
 	prep=0
 	approaching=false
 	serving=false
@@ -701,6 +701,14 @@ func pose(dt:float):
 			F.NET,F.CROSS,F.BLOCK: lean-=.09*action
 	var low:=clampf(1.1-point.y,0,.91)*drive if under else 0.0
 	lean-=low*.43*(1.-rear)
+	# As the arm follows through, let the rib cage straighten with the
+	# hips. Keep the exact contact frame and the next preparation intact.
+	if follow and footwork.balance_extra>0.:
+		var end:=minf(.49,footwork.push_at())
+		var peak:=minf(.155,end*.5)
+		var settle:=smoothstep(.025,peak,t)*(1.-smoothstep(peak,end,t))
+		lean+=footwork.balance_shift.z*1.25*settle
+		roll-=footwork.balance_shift.x*settle
 	var jump:=maxf(0,point.y-2.24)*drive if overhead and side<0 and launch_time<-.33 else 0.0
 	var hip:=Vector3(.064*h*weight,.808+.013*sin(3.9*clock),0)
 	hip.y+=jump-knee_bend+.099*drive-.078*weight-.285*low
@@ -745,7 +753,7 @@ func pose(dt:float):
 	# rotates the racket hip toward the contact, never the hit target.
 	if footwork.active and footwork.exchange:
 		footwork.exchange_feet(self,strike_age)
-	elif footwork.active and not approaching and strike_age>.055+footwork.brake_extra:
+	elif footwork.active and not approaching and strike_age>.055+footwork.brake_extra+.66*footwork.balance_extra:
 		footwork.release(dt)
 		if footwork.china_jump and not footwork.active:
 			launch_time=-1.

@@ -45,7 +45,7 @@ func run():
 	if errors: quit(1); return
 	for i in 85: g.tick(DT,DT)
 	g._process(.02)
-	var snapshot:=[g.players[0].position,g.players[1].position,g.ball.p,g.timer,g.random.state,g.best,g.rally,g.scores.duplicate()]
+	var snapshot:=[g.players[0].position,g.players[1].position,g.ball.p,g.timer,g.random.state,g.best,g.rally,g.scores.duplicate(),g.energy.duplicate()]
 	var hip:Transform3D=g.players[0].rig.get_bone_global_pose(g.players[0].bones["Grip"])
 	var r=g.replay
 	g.events.clear()
@@ -73,6 +73,8 @@ func run():
 	var tip:Vector3=a.to_global(a.grip_socket.transform*Vector3(0,.535,0))
 	check(tip.distance_to(hit.point)<.005 and g.arena.bird.position.distance_to(hit.point)<.005,"missed recorded contact")
 	var time:float=r.time
+	tap(KEY_U)
+	check(g.panels_hidden() and r.active and r.time==time,"compact replay lost position")
 	tap(KEY_C)
 	check(g.arena.cam.basis.z.y>.95,"overhead replay")
 	tap(KEY_C)
@@ -90,6 +92,8 @@ func run():
 	check(r.point.is_equal_approx(g.ball.p) and g.events==[1,1],"last frame or repeated audio")
 	g._process(r.HOLD+.01)
 	check(not r.active and g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.ring.visible,"camera restore")
+	check(g.panels_hidden(),"replay exit lost score only mode")
+	tap(KEY_U)
 	check(court.is_equal_approx(g.arena.cam.transform),"lost match camera after replay")
 	check(hip.is_equal_approx(a.rig.get_bone_global_pose(a.bones["Grip"])),"pose restore")
 	tap(KEY_R)
@@ -107,7 +111,7 @@ func run():
 		g._process(.1)
 		tap(key)
 		check(not r.active and not g.pause and g.phase==g.OVER,"early exit")
-	check(snapshot==[g.players[0].position,g.players[1].position,g.ball.p,g.timer,g.random.state,g.best,g.rally,g.scores] and g.server==0,"match changed")
+	check(snapshot==[g.players[0].position,g.players[1].position,g.ball.p,g.timer,g.random.state,g.best,g.rally,g.scores,g.energy] and g.server==0,"match changed")
 	tap(KEY_SPACE)
 	check(g.phase==g.READY and g.server==0 and r.frames.is_empty(),"stale score replay")
 	# A missed AI serve also wins the point, with no preceding player stroke.

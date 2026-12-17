@@ -77,7 +77,7 @@ func handle(e:InputEvent)->bool:
 		return true
 	if not opened:
 		if not click and not motion: return false
-		var over:=button_rect().has_point(e.position)
+		var over:bool=not game.panels_hidden() and button_rect().has_point(e.position)
 		if hovered!=over:
 			hovered=over
 			queue_redraw()
@@ -107,6 +107,7 @@ func handle(e:InputEvent)->bool:
 
 func _draw():
 	if not opened:
+		if game.panels_hidden(): return
 		var p:=button_rect().position
 		panel(p.x,p.y,136,44,Color("245478") if hovered else Color("133250"),8)
 		for i in 3:

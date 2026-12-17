@@ -105,7 +105,7 @@ func _draw():
 		for athlete in g.players: draw_rig(athlete,g.arena.cam)
 	if g.replay.active:
 		draw_replay()
-		view_button()
+		if not g.panels_hidden(): view_button()
 		return
 	var ready:bool=g.phase==0
 	var live:bool=g.phase==1
@@ -125,16 +125,64 @@ func _draw():
 		view_button()
 		if g.pause: help_screen()
 		return
-	if debug and g.aiming(): aim_overlay()
-	# Score bug
+	if debug and g.aiming():
+		var valid:bool=g.aim_path.size()>1
+		var tint:=LIME if not valid or g.aim_result=="预计落点" else RED
+		if not g.panels_hidden(): aim_overlay(valid,tint)
+		if valid and g.pose_view==0 and g.guide: draw_aim_path(tint)
+	draw_score()
+	if not g.panels_hidden():
+		draw_match_panels(ready,live,incoming,debug)
+	# High clears can cross the top strip. Keep the live marker in front.
+	if debug and live and not g.arena.cam.is_position_behind(g.ball.p):
+		var q:Vector2=g.arena.cam.unproject_position(g.ball.p)
+		draw_arc(q,11,0,TAU,32,Color(.02,.09,.15,.68),3,true)
+		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
+		draw_circle(q,3,Color.WHITE)
+	if g.pause: help_screen()
+
+# Keep the score in place between points, including breaks and replays.
+func compact_heading()->bool:
+	var g=game
+	if not g.panels_hidden() or g.phase!=g.OVER: return false
+	var label:="玩家得分" if g.winner==0 else "对手得分"
+	var hint:="空格继续"
+	if g.replay.active:
+		label="得分回放"
+		hint="空格返回"
+	elif g.tour and g.tour.d.pause_kind=="match":
+		label="赢得比赛" if g.winner==0 else "比赛失利"
+		hint="空格看赛程"
+	elif g.tour and g.tour.d.pause_kind!="":
+		label="休息 %d 秒"%ceili(g.rest_clock)
+	txt(82,57,label,17)
+	txt(187,57,hint,15,CYAN)
+	return true
+
+# Keep both stamina readouts inside the existing score box. Compact mode
+# retains the bars only, so toggling U never adds another panel.
+func stamina_bar(i:int,y:int,width:int):
+	var fraction:float=game.stamina_ratio(i)
+	var color:=LIME if fraction>.50 else (Color("ffc45d") if fraction>.25 else RED)
+	if not game.panels_hidden():
+		var capacity:int=game.stamina_capacity(i)
+		var value:="%d/%d"%[roundi(capacity*fraction),capacity]
+		txt(65+width-29,y+7,value,14,color,true,true)
+		width-=63
+	panel(65,y,width,4,Color("284464"),2)
+	if fraction>0.: panel(65,y,maxf(1.,width*fraction),4,color,2)
+
+func draw_score():
+	var g=game
 	if g.tour:
 		event_score()
 	else:
 		panel(30,26,242,147)
 		stripe(48,58,LIME)
-		txt(85,58,"单打练习",19)
-		txt(200,57,"01",19,CYAN,true)
-		txt(228,56,"场",15,PALE)
+		if not compact_heading():
+			txt(85,58,"单打练习",19)
+			txt(200,57,"01",19,CYAN,true)
+			txt(228,56,"场",15,PALE)
 		draw_line(Vector2(46,70),Vector2(254,70),Color("29435f"),1)
 		for i in 2:
 			var y:=103+i*46
@@ -143,6 +191,11 @@ func _draw():
 			txt(125,y,"YOU" if i==0 else "CPU",15,PALE,true)
 			if g.server==i: draw_circle(Vector2(184,y-8),4.5,LIME)
 			txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)
+			stamina_bar(i,y+10,186)
+
+func draw_match_panels(ready:bool,live:bool,incoming:bool,debug:bool):
+	var g=game
+	if not g.tour:
 		if debug and ready and g.serve_clock<0:
 			# Display the live angles from the solved joints, not the target values.
 			var a=g.players[0]
@@ -157,6 +210,14 @@ func _draw():
 			txt(97,271,["查看持拍近景","切到侧面","返回比赛视角"][g.pose_view],16,WHITE)
 	if live and debug:
 		draw_footwork(incoming)
+		if g.review_swing:
+			var rival=g.players[1]
+			var w=rival.footwork
+			var remaining:float=w.push_at()-rival.strike_age
+			if w.balance_extra>.01 and remaining>0.:
+				panel(1172,545,238,44)
+				txt(1190,574,"对手后仰回稳" if w.balance_shift.z>.04 else "对手重心回稳",16,CYAN)
+				txt(1340,574,"%d ms"%ceili(remaining*1000.),16,LIME,true)
 		if incoming and (g.split_only or g.review_swing) and not g.approach_options.is_empty(): draw_options()
 	if g.split_only and ready and g.serve_clock<0:
 		panel(491,94,458,43)
@@ -196,13 +257,6 @@ func _draw():
 			key(605,327,"R",true,38)
 			txt(660,349,"多视角慢放",21,WHITE)
 		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
-	# High clears can cross the top strip. Keep the live marker in front.
-	if debug and live and not g.arena.cam.is_position_behind(g.ball.p):
-		var q:Vector2=g.arena.cam.unproject_position(g.ball.p)
-		draw_arc(q,11,0,TAU,32,Color(.02,.09,.15,.68),3,true)
-		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
-		draw_circle(q,3,Color.WHITE)
-	if g.pause: help_screen()
 	if debug and not g.pause and not g.aiming() and (g.audio_hint>0 or (not g.tour and ready and g.serve_clock<0 and not g.pause)):
 		panel(30,299,242,65)
 		txt(47,325,"击球声提前  %d ms"%g.audio_lead_ms,17,CYAN)
@@ -427,8 +481,10 @@ func corner_controls(incoming:bool):
 		txt(42,761,"A / D 左右    W / S 深浅" if g.aiming() else "选招后用 WASD 调角度",14,PALE)
 	panel(1172,661,238,120)
 	small_key(1186,672,"V",g.review_swing)
-	txt(1219,688,"全程慢放",15,LIME if g.review_swing else WHITE)
-	txt(1343,688,"0.25×" if g.review_swing else "关闭",14,PALE)
+	txt(1219,688,"0.25× 慢放" if g.review_swing else "全程慢放",15,LIME if g.review_swing else WHITE)
+	if not g.split_only:
+		small_key(1313,672,"U",false,32)
+		txt(1354,688,"面板",15)
 	draw_line(Vector2(1186,701),Vector2(1396,701),Color("29435f"),1)
 	small_key(1186,711,"M")
 	txt(1219,727,"辅助跑位" if g.assist else "手动跑位",15,LIME if g.assist else WHITE)
@@ -497,11 +553,9 @@ func stroke_readout(a):
 	txt(1330,484,"%.0f°"%rad_to_deg((s-e).angle_to(w-e)),19,WHITE)
 	txt(1330,516,"%.0f°"%rad_to_deg((e-w).angle_to(r-w)),19,WHITE)
 
-func aim_overlay():
+func aim_overlay(valid:bool,tint:Color):
 	var g=game
 	var y:=298 if g.phase==0 else (326 if g.tour else 293)
-	var valid:bool=g.aim_path.size()>1
-	var tint:=LIME if not valid or g.aim_result=="预计落点" else RED
 	panel(30,y,242,151)
 	txt(48,y+28,F.NAMES[g.aim_kind] if valid else "出拍方向",19,WHITE)
 	txt(155,y+28,g.aim_result if valid else "预选中",16,tint)
@@ -539,7 +593,9 @@ func aim_overlay():
 		var step_text:String=g.step_hint
 		if step_text=="": step_text="已预选跨步" if g.step_queued else "向来球跨一步"
 		txt(83,y+255,step_text,15,LIME if g.step_chosen or g.step_queued else WHITE)
-	if not valid or g.pose_view!=0 or not g.guide: return
+
+func draw_aim_path(tint:Color):
+	var g=game
 	var cam:Camera3D=g.arena.cam
 	if cam.is_position_behind(g.aim_path[-1]) or cam.is_position_behind(g.aim_path[0]): return
 	var target:=cam.unproject_position(g.aim_path[-1])
@@ -592,9 +648,10 @@ func help_screen():
 		txt(816,y,["高弧线压后场","轻放网前","低弧度快速回球","高点下压，低点改抽挡","网前斜线变向"][i],18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
-		txt(356,536+j*34,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,536+j*34,["M 开自动启动和回中，关闭后朝落点轻按启动。","选招后只瞄准，按 F 向来球跨一步，退格取消。","跑位、轨迹、速度（G 模式下 T 开关调试）。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
-	txt(356,714,"B 显示骨骼    空格发高球或智能回击，选招后遇高球可按空格起跳。",17,LIME)
+		txt(356,534+j*32,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
+		txt(528,534+j*32,["M 开自动启动和回中，关闭后朝落点轻按启动。","选招后只瞄准，按 F 向来球跨一步，退格取消。","跑位、轨迹、速度（G 模式下 T 开关调试）。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+	txt(356,695,"U 只看比分    B 骨骼    空格发高球或智能回击，选招后按空格起跳。",17,LIME)
+	txt(356,723,"比分下方显示当前体力 / 上限。冲刺和跳杀更耗体力，疲劳会降低跑速和球速。",16,PALE)
 
 func profile(p:Vector3)->Vector2:
 	return Vector2(1291-p.z*14.7,317-p.y*minf(11,75/maxf(1,game.apex)))
@@ -629,6 +686,9 @@ func draw_replay():
 	if not cam.is_position_behind(r.point):
 		draw_arc(ball_pos,12,0,TAU,40,INK,4,true)
 		draw_arc(ball_pos,12,0,TAU,40,LIME,2,true)
+	if game.panels_hidden():
+		draw_score()
+		return
 	panel(36,30,289,64,NAVY,10)
 	stripe(56,71,LIME)
 	txt(101,71,"得分回放",25,WHITE)
@@ -672,8 +732,9 @@ func event_score():
 	var d=game.tour.d
 	panel(30,26,258,177)
 	stripe(46,57,LIME)
-	txt(82,57,game.tour.stage(),17)
-	txt(218,57,"第%d局"%mini(3,d.sets.size()+(0 if d.pause_kind in ["game","match"] else 1)),16,CYAN)
+	if not compact_heading():
+		txt(82,57,game.tour.stage(),17)
+		txt(218,57,"第%d局"%mini(3,d.sets.size()+(0 if d.pause_kind in ["game","match"] else 1)),16,CYAN)
 	line_score(71)
 	for i in 2:
 		var y:=115+i*62
@@ -682,19 +743,17 @@ func event_score():
 		txt(125,y-1,"%d 局"%d.games[i],16,PALE)
 		if g.server==i: draw_circle(Vector2(193,y-9),4.5,LIME)
 		txt(240,y+2,str(g.scores[i]),34,WHITE,true,true)
-		panel(65,y+10,196,4,Color("284464"),2)
-		panel(65,y+10,196*g.energy[i],4,LIME if g.energy[i]>.3 else RED,2)
-	if g.phase==g.READY:
-		panel(30,211,258,85)
+		stamina_bar(i,y+10,196)
+	if g.phase==g.READY and not g.panels_hidden():
+		panel(30,211,258,46)
 		txt(47,242,("我方" if g.server==0 else "对手")+("右区发球" if g.scores[g.server]%2==0 else "左区发球"),18,CYAN)
 		txt(203,242,"场地 "+("A" if d.end==0 else "B"),16,WHITE)
-		txt(47,276,"体力  %d%%     对方  %d%%"%[roundi(g.energy[0]*100),roundi(g.energy[1]*100)],17,PALE)
 		var leader:int=0 if g.scores[0]>g.scores[1] else 1
 		if g.scores.max()>=20:
 			var desc:String="平分 · 领先两分胜" if g.scores[0]==g.scores[1] else (g.profiles[leader].name+" · "+("赛点" if d.games[leader] else "局点"))
 			if g.scores.min()==29: desc="29 平 · 一分决胜"
-			panel(30,305,258,44)
-			txt(48,334,desc,18,LIME)
+			panel(30,266,258,44)
+			txt(48,295,desc,18,LIME)
 
 func line_score(y:int):
 	draw_line(Vector2(46,y),Vector2(266,y),Color("29435f"),1)

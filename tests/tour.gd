@@ -89,12 +89,15 @@ func test_game():
 	check(full>g.player_flight(Vector3(0,2.4,4),g.F.SMASH,.99).v.length(),"late charge still matters")
 	g.spend(0,.5)
 	check(g.run_speed(0)<4.22,"fatigue")
+	tap(KEY_U)
+	check(g.panels_hidden(),"tour compact score")
 	var first_end=t.d.end
 	for side in [0,1,0]:
 		for i in 21:
 			g.receiver=1-side
 			g.finish(false,"落地")
 			g.timer=.4
+			check(g.panels_hidden(),"tour point restored panels")
 			if i==10:
 				check(t.d.pause_kind=="interval","11")
 				var copy=Tour.new()

@@ -287,7 +287,7 @@ func stats(x:int,y:int,p:Dictionary,w:int):
 	var values=["%d cm"%p.height,"%.2f m"%(p.reach*.01),"%.2f m/s"%p.speed,str(p.stamina),str(p.power)]
 	for i in 5:
 		var yy:=y+i*48
-		txt(x,yy,["身高","臂展","移动速度","耐力","力量"][i],18,PALE)
+		txt(x,yy,["身高","臂展","移动速度","初始体力","力量"][i],18,PALE)
 		var fraction:float=[p.height/205.,p.reach/170.,p.speed/5.6,p.stamina*.01,p.power*.01][i]
 		panel(x+97,yy-11,w-203,6,RULE,3)
 		panel(x+97,yy-11,(w-203)*fraction,6,CYAN if i<3 else LIME,3)
