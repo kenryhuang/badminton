@@ -83,7 +83,7 @@ var show_rig:bool:
 	get: return guides.rig
 	set(value): guides.rig=value
 var pause:=false
-var score_only:=false
+var panels_visible:=true
 var landing:=Vector3.ZERO
 var prediction=[]
 var apex:=0.0
@@ -136,14 +136,13 @@ var last_jump:=false
 var steer_keys:Dictionary={}
 enum FootPhase { RECOVER, WAIT, SPLIT, TRAVEL, PLANTED }
 var foot_phase:=FootPhase.WAIT
-var drill_debug:=true
 var split_only:=false:
 	set(value):
 		if split_only==value: return
 		split_only=value
 		if settings.is_inside_tree(): settings.queue_redraw()
 		guides=Guides.new() if value else match_guides
-		if value: set_drill_debug(true)
+		if value: show_rig=true
 var drill_choice:=0
 var drill_playing:=false
 var split_camera:=0
@@ -164,7 +163,6 @@ const SYNC_FILE:="user://audio_sync.cfg"
 const MAX_LEAD_MS:=200
 var auto_lead_ms:=0
 var audio_lead_ms:=0
-var audio_hint:=0.
 var sound_sent:=false
 var automation:=false
 var recording:=false
@@ -417,12 +415,6 @@ func _notification(what):
 		steer_keys.clear()
 		if charging: clear_choice()
 
-func set_drill_debug(enabled:bool):
-	drill_debug=enabled
-	show_rig=enabled
-	guide=enabled
-	player_guide=enabled
-
 func inspecting_split()->bool:
 	return split_only and not drill_playing and phase==PLAY and receiver==0 and not tour
 
@@ -593,7 +585,7 @@ func plan_running_contact(index:int)->bool:
 	if index==0: route_name=top.label if planned_hand>0 else "反手转身"
 	return true
 
-func begin_route(index:int):
+func begin_route(index:int,landing_target:=false):
 	var a=players[index]
 	var delta:Vector3=Athlete.Footwork.flat(landing-a.reach_center())*a.side
 	var jumping:=delta.x>0.
@@ -602,10 +594,15 @@ func begin_route(index:int):
 		route_start=a.position
 		route_name=""
 		approach_options.clear()
-	if a.position.y<=.001 and a.hand==FOREHAND and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
+	if not landing_target and a.position.y<=.001 and a.hand==FOREHAND and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
 		if not (index==0 and (jump_order or step_queued)) and (jumping or delta.x>=-ROUND_HEAD_LIMIT):
 			candidate=rear_sample(a,jumping)
-	if candidate.is_empty() and not (index==0 and (step_queued or jump_order)):
+	if landing_target:
+		# A frozen reach drill tests coverage of the landing, not an earlier hit.
+		intercept=landing
+		destination=reach_mark(a,intercept)
+		expected_velocity=Vector3.ZERO
+	elif candidate.is_empty() and not (index==0 and (step_queued or jump_order)):
 		plan_running_contact(index)
 	elif not candidate.is_empty():
 		round_head=not jumping
@@ -615,6 +612,8 @@ func begin_route(index:int):
 		meet=candidate[2]
 		destination=candidate[3]
 	var eta:float=meet-ball.elapsed-delay
+	if landing_target:
+		eta=maxf(eta,a.position.distance_to(destination)/run_speed(index)+.19)
 	var pad:=not candidate.is_empty() and not jumping
 	a.plan_footwork(landing,intercept,destination,reaction if index==0 else ai_split_delay(),eta,run_speed(index),expected_velocity.length(),pad)
 	if index==0:
@@ -630,40 +629,16 @@ func begin_route(index:int):
 			jump_order=true
 			jump_height=height
 
-func start_overhead_drill():
-	drill_playing=true
-	foot_phase=FootPhase.SPLIT
-	plan_stance(stance_for(players[0]))
-	locked_hand=planned_hand
-	slot=4 if drill_number==CHINA_DRILL else 1
-	power=.62
-	begin_route(0)
-	selected=F.choose(slot,intercept,expected_velocity)
-
 func start_drill(hold:bool):
-	if not hold and overhead_drill():
-		start_overhead_drill()
-		return
 	var a=players[0]
-	var high_feed:=drill_number in [3,4]
-	if high_feed and not hold:
-		foot_phase=FootPhase.SPLIT
-		plan_stance(stance_for(a))
-		begin_route(0)
-	elif hold or a.covers(landing):
-		# No extra stride when the outer circle already contains the ball.
-		destination=a.position
-		a.footwork=Athlete.Footwork.new()
-		a.footwork.split_only=true
-		a.footwork.planted=not hold
-		a.footwork.begin_split(a,landing)
-	else:
-		a.hand=stance_for(a)
-		destination=reach_mark(a,landing)
-		intercept=landing
-		var run:float=a.position.distance_to(destination)/run_speed(0)
-		var available:=maxf(meet-ball.elapsed-delay,run+.19)
-		a.plan_footwork(landing,intercept,destination,reaction,available,run_speed(0))
+	start_approach(hold)
+	if not hold and overhead_drill():
+		drill_playing=true
+		locked_hand=planned_hand
+		slot=4 if drill_number==CHINA_DRILL else 1
+		power=.62
+		selected=F.choose(slot,intercept,expected_velocity)
+		return
 	a.approaching=true
 	a.time_to=1.
 	a.prep=0.
@@ -671,7 +646,6 @@ func start_drill(hold:bool):
 	a.run=0.
 	a.stride=Vector3.ZERO
 	a.split_stance=0.
-	foot_phase=FootPhase.SPLIT
 
 # Keep the same footwork object, support position and live flight when
 # the player elects to play out a drill. No second hop or teleport.
@@ -723,6 +697,21 @@ func split_input(key:int,hold:bool)->bool:
 		return true
 	return key in SLOTS or key in [KEY_F,KEY_BACKSPACE]
 
+# Use the same displacement and support clock in drills and rallies.
+# The frame containing the split landing can include part of the first push.
+func move_approach(a,mark:Vector3,rate:float,dt:float):
+	var remaining:=Athlete.Footwork.flat(mark-a.position).length()
+	var travel:float=a.footwork.travel_dt(dt,meet-ball.elapsed-delay,remaining,rate)
+	a.move_to(mark,rate*travel/dt,dt)
+
+func update_approach(a,dt:float,eta:float,rate:float):
+	var w=a.footwork
+	w.update(a,dt,intercept,destination,eta,rate)
+	if a.side!=1 or w.age<w.split_time: return
+	var arrived:=Athlete.Footwork.flat(destination-a.position).length()<.001
+	var supported:bool=not w.closing or w.elapsed_close>=w.duration
+	foot_phase=FootPhase.PLANTED if arrived and supported else FootPhase.TRAVEL
+
 func tick_split(dt:float):
 	if dt<=0. or foot_phase not in [FootPhase.SPLIT,FootPhase.TRAVEL]: return
 	var a=players[0]
@@ -733,11 +722,9 @@ func tick_split(dt:float):
 		a.pose(step)
 		if w.age>=w.split_time: foot_phase=FootPhase.PLANTED
 		return
-	# Use the same clock for the hop, ground push and last plant.
-	# travel_at includes the part of the tick crossing the split boundary.
 	var elapsed:float=w.age+dt-w.drive_start
-	var advance:float=w.planned_advance(dt)
-	a.move_to(destination,advance/dt,dt)
+	var rate:=run_speed(0)
+	move_approach(a,destination,rate,dt)
 	a.step_balance(dt,false,intercept,landing,1.)
 	# Set the racket while travelling, without triggering a swing or
 	# locking the legs before the player has finished the last stride.
@@ -746,16 +733,13 @@ func tick_split(dt:float):
 	var target:=intercept
 	if not w.rear: target.y=.72 if w.net else 1.15
 	a.prepare(target,a.hand,lerpf(.62,.44 if w.rear_forehand else .20,progress),shot,.5,false)
-	w.update(a,dt,intercept,destination,maxf(.75,meet-ball.elapsed-delay),run_speed(0))
+	update_approach(a,dt,maxf(.75,meet-ball.elapsed-delay),rate)
 	a.pose(dt)
 	players[1].pose(dt)
-	if w.age>=w.split_time: foot_phase=FootPhase.TRAVEL
-	var done:bool=elapsed>=w.lead_time and (not w.closing or w.elapsed_close>=w.duration)
-	if done: foot_phase=FootPhase.PLANTED
 
-# A match display preference, independent of the court guides and drill HUD.
+# One session preference for matches, drills and replays. Menu controls stay accessible.
 func panels_hidden()->bool:
-	return score_only and not split_only and not (menu and menu.visible)
+	return not panels_visible and not (menu and menu.visible)
 
 func _input(event):
 	if event is InputEventKey and event.pressed and not event.echo and event.alt_pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
@@ -777,8 +761,8 @@ func _input(event):
 				if pause: clear_choice()
 				else: wind_up(slot==2,power)
 		return
-	if key==KEY_U and not split_only:
-		score_only=not score_only
+	if key==KEY_U:
+		panels_visible=not panels_visible
 		settings.hovered=false
 		settings.queue_redraw()
 		hud.queue_redraw()
@@ -817,12 +801,6 @@ func _input(event):
 		if phase==PLAY: reset(true)
 		else: arena.update_view(self,0.)
 		return
-	if split_only and key==KEY_T:
-		set_drill_debug(not drill_debug)
-		arena.update_view(self,0.)
-		hud.queue_redraw()
-		settings.queue_redraw()
-		return
 	if split_input(key,event.shift_pressed): return
 	if key==KEY_F and phase==PLAY and slot>=0:
 		if receiver==0: request_step()
@@ -850,7 +828,7 @@ func _input(event):
 		settings.apply_options(enabled,enabled,assist)
 	if key==KEY_M: settings.apply_options(guide,player_guide,not assist)
 	if key==KEY_V: review_swing=not review_swing
-	if key==KEY_T: speed=1.0 if speed<1 else .82
+	if key==KEY_T and not split_only: speed=1.0 if speed<1 else .82
 	if key==KEY_BACKSPACE:
 		var pressed:=steer_keys.duplicate()
 		if phase==PLAY and receiver==0: sound_sent=false
@@ -1026,20 +1004,29 @@ func movement_keys()->Vector3:
 func on_route()->bool:
 	return foot_phase in [FootPhase.SPLIT,FootPhase.TRAVEL,FootPhase.PLANTED]
 
-# Snapshot the route at the first valid press. The run changes the distance
-# to the corner, but must not undo the hand choice made at the split.
-func start_approach():
+# Assistance supplies the start signal only. A manual tap or drill uses
+# the same split, hand selection and stride plan from the current feet.
+func start_approach(hold_split:=false):
 	if receiver!=0 or foot_phase!=FootPhase.WAIT or step_chosen: return
 	if landing_jump(players[0]):
 		waiting_to_land=true
 		return
 	var a=players[0]
 	foot_phase=FootPhase.SPLIT
-	if locked_hand==0:
-		plan_stance(stance_for(a))
+	var landing_target:=inspecting_split() and not overhead_drill() and drill_number not in [3,4]
+	if hold_split or (landing_target and a.covers(landing)):
+		destination=a.position
+		a.footwork=Athlete.Footwork.new()
+		a.footwork.split_only=true
+		a.footwork.planted=not hold_split
+		a.footwork.begin_split(a,landing)
+		return
+	if landing_target:
+		planned_hand=stance_for(a)
+		a.hand=planned_hand
 	elif not jump_order:
-		plan_stance(locked_hand)
-	begin_route(0)
+		plan_stance(stance_for(a) if locked_hand==0 else locked_hand)
+	begin_route(0,landing_target)
 	if not a.footwork.active: foot_phase=FootPhase.WAIT
 
 func plan():
@@ -1062,7 +1049,8 @@ func plan():
 	high_points.clear()
 	var samples=[]
 	var step:=0
-	var low_contact:=receiver==0 and (not assist or inspecting_split())
+	# Keep the same low-ball samples even if M changes during the flight.
+	var low_contact:=receiver==0
 	while not (ghost.landed or ghost.hit_net) and ghost.elapsed<5:
 		ghost.step()
 		step+=1
@@ -1349,7 +1337,7 @@ func plan_stance(hand:int):
 			expected_velocity=candidate[1]
 			destination=mark
 			meet=when
-	if receiver==0 and not assist: manual_intercept()
+	if receiver==0 and not guided: manual_intercept()
 
 # At the actual hitting instant use the current weight transfer, never
 # a forecast of the feet or a hand-dependent horizontal cutoff.
@@ -1400,7 +1388,6 @@ func lock_stance():
 	if locked_hand!=planned_hand or old_round!=round_head: plan_stance(locked_hand)
 	players[0].hand=locked_hand
 	manual_intercept()
-	if assist: start_approach()
 
 func limit_stance(mark:Vector3,current_x:float)->Vector3:
 	# Stop at the prepared position. If already inside the racket gap,
@@ -1442,9 +1429,8 @@ func movement(dt:float):
 	var manual:=Vector3.ZERO if aiming() else movement_keys()
 	if receiver==0:
 		if slot>=0:
+			if assist and not waiting_to_land and foot_phase==FootPhase.WAIT: start_approach()
 			lock_stance()
-			# Preserve a preselected shot while waiting for the previous jump to land.
-			if assist and foot_phase==FootPhase.WAIT: start_approach()
 		selected=F.choose(maxi(0,slot),intercept,expected_velocity)
 	for i in 2:
 		var a=players[i]
@@ -1479,13 +1465,10 @@ func movement(dt:float):
 				if a.step_time>=a.step_duration: step_hint="右脚已落地"
 		else:
 			a.release_step(dt)
-			var travel_rate:=rate
-			if guided and a.footwork.active:
-				var remaining:float=Athlete.Footwork.flat(mark-a.position).length()
-				travel_rate*=a.footwork.travel_dt(dt,meet-ball.elapsed-delay,remaining,rate)/dt
-			a.move_to(mark,travel_rate,dt)
-			if i==0 and guided and a.footwork.age+dt>=a.footwork.split_time:
-				foot_phase=FootPhase.PLANTED if Athlete.Footwork.flat(mark-a.position).length()<.001 else FootPhase.TRAVEL
+			if guided:
+				move_approach(a,mark,rate,dt)
+			else:
+				a.move_to(mark,rate,dt)
 		if i==0 and receiver==0 and locked_hand==0 and not guided and not inspecting_split():
 			var side:=stance_for(a)
 			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)
@@ -1511,7 +1494,7 @@ func movement(dt:float):
 				random.state=state
 				var outgoing:=F.direction(intercept,choice[0],-1,choice[2],choice[3])
 				a.prepare(intercept,planned_hand,until,choice[0],choice[1],true,outgoing)
-			if guided and not a.footwork.china_jump: a.footwork.update(a,dt,intercept,destination,until,rate)
+			if guided and not a.footwork.china_jump: update_approach(a,dt,until,rate)
 		else:
 			a.step_balance(dt,false,intercept,landing,0.)
 
@@ -1700,7 +1683,6 @@ func _process(dt):
 	if replay.active:
 		replay.advance(self,dt)
 		return
-	audio_hint=maxf(0.,audio_hint-dt)
 	if not pause:
 		arena.update_view(self,dt)
 		if not inspecting_split(): update_aim_preview(dt)
@@ -1721,7 +1703,6 @@ func configure_audio_timing():
 
 func change_audio_lead(key:int):
 	audio_lead_ms=auto_lead_ms if key==KEY_0 else clampi(audio_lead_ms+(-10 if key==KEY_MINUS else 10),0,MAX_LEAD_MS)
-	audio_hint=3.
 	if DisplayServer.get_name()=="headless" or AudioServer.get_driver_name()=="Dummy": return
 	var cfg:=ConfigFile.new()
 	cfg.set_value("audio","offset_ms",audio_lead_ms-auto_lead_ms)

@@ -161,6 +161,12 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 	footwork=Footwork.new()
 	footwork.malay_pad=pad
 	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
+	# The opponent's contact frame still poses both players before the
+	# first movement tick. Do not release this new split as old recovery.
+	approaching=footwork.active
+	if approaching:
+		target=to_local(point)
+		time_to=maxf(.2,eta)
 
 func reset_motion():
 	approach_velocity=Vector3.ZERO

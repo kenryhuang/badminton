@@ -1,5 +1,12 @@
 extends SceneTree
 
+# Inspect the labels the HUD actually draws, including the idle states.
+class PanelProbe:
+	extends "res://hud.gd"
+	var labels:=PackedStringArray()
+	func txt(_x:float,_y:float,s:String,_sz:int,_c:Color=WHITE,_latin:=false,_center:=false):
+		labels.append(s)
+
 var g
 var errors:=0
 
@@ -26,6 +33,55 @@ func tap(code:int):
 	g._input(e)
 	e.pressed=false
 	g._input(e)
+
+func check_panels(probe:PanelProbe,context:String,shown:bool,drill:=false):
+	probe.labels.clear()
+	probe.queue_redraw()
+	await process_frame
+	await process_frame
+	var labels:=" ".join(probe.labels)
+	check(not labels.is_empty() or drill,context+" missing scoreboard")
+	var fields:=["实时球速","出拍蓄力","大臂与小臂","对手重心回稳","击球声提前","启动时选位"]
+	fields.append_array(["球网方向","数字键换球" if g.receiver==1 else "距落点"] if drill else ["击球高度","A 左","向来球跨一步"])
+	for label in fields:
+		check(labels.contains(label)==shown,context+" "+label)
+
+func test_panels():
+	g.set_process(false)
+	g.set_physics_process(false)
+	var probe:=PanelProbe.new()
+	probe.game=g
+	g.hud.add_sibling(probe)
+	await check_panels(probe,"ready",true)
+	tap(KEY_SPACE)
+	for i in 600:
+		g.tick(1./120.)
+		if g.receiver==0 and g.phase==g.PLAY: break
+	check(g.receiver==0 and g.phase==g.PLAY,"expected a return")
+	tap(KEY_I)
+	g._process(.016)
+	await check_panels(probe,"aiming",true)
+	tap(KEY_BACKSPACE)
+	tap(KEY_TAB)
+	g._process(5.)
+	await check_panels(probe,"normal speed without guides",true)
+	g.finish(false,"测试")
+	await check_panels(probe,"point over",true)
+	g.continue_point()
+	await check_panels(probe,"next serve",true)
+	tap(KEY_U)
+	await check_panels(probe,"score only",false)
+	g.split_feed(2)
+	await check_panels(probe,"hidden drill",false,true)
+	tap(KEY_U)
+	await check_panels(probe,"visible drill",true,true)
+	tap(KEY_LEFT)
+	tap(KEY_J)
+	for i in 720:
+		g.tick(1./240.)
+		if g.rally>0: break
+	check(g.rally==1,"drill stroke did not reach contact")
+	await check_panels(probe,"after drill contact",true,true)
 
 func run():
 	g=load("res://tour.tscn").instantiate()
@@ -102,11 +158,10 @@ func run():
 	m.open_home()
 	check(not g.panels_hidden(),"match HUD setting hid main menu controls")
 	tap(KEY_G)
-	check(not g.panels_hidden(),"score only affected practice debug")
+	check(g.panels_hidden(),"entering practice restored panels")
 	tap(KEY_U)
-	check(g.score_only and not g.panels_hidden(),"U changed drill controls")
-	check(g.inspecting_split() and g.drill_debug and g.show_rig and g.guide and g.player_guide,"G enables all diagnostics")
-	check(a.spot.visible and a.path[0].visible and a.ring.visible and a.reach_ring.visible,"drill overlays on entry")
+	check(not g.panels_hidden() and g.inspecting_split(),"U restores drill panels")
+	check(g.show_rig and a.spot.visible and a.path[0].visible and a.ring.visible and a.reach_ring.visible,"drill overlays on entry")
 	tap(KEY_V)
 	tap(KEY_3)
 	tap(KEY_LEFT)
@@ -114,24 +169,26 @@ func run():
 	var w=g.players[0].footwork
 	var before:float=w.age
 	tap(KEY_T)
-	check(not g.drill_debug and not g.show_rig and not g.guide and not g.player_guide,"T hides debug layers")
-	check(not a.spot.visible and not a.path[0].visible and not a.ring.visible and not a.reach_ring.visible and not a.footprint.visible and a.bird.visible,"clean court")
-	check(g.review_swing and g.speed==1. and g.players[0].footwork==w and w.age==before,"T preserves drill and speed")
+	check(not g.panels_hidden() and g.review_swing and g.speed==1.,"T changed drill display or speed")
+	tap(KEY_U)
+	check(g.panels_hidden() and g.show_rig and a.spot.visible and a.reach_ring.visible,"U changed drill guides")
+	check(g.players[0].footwork==w and w.age==before,"U restarted drill")
 	tap(KEY_8)
-	check(not g.drill_debug and not a.spot.visible and not g.show_rig,"switch feeds keeps clean court")
-	tap(KEY_T)
-	check(g.drill_debug and g.show_rig and a.spot.visible and a.reach_ring.visible and a.footprint.visible,"T restores layers")
+	check(g.panels_hidden(),"switch feeds restored panels")
+	tap(KEY_U)
 	tap(KEY_Z)
 	check(g.split_camera==1,"Z drill close-up")
 	tap(KEY_B)
 	tap(KEY_TAB)
-	check(g.drill_debug and not g.show_rig and not a.ring.visible,"individual layer shortcuts")
-	tap(KEY_T)
+	check(not g.panels_hidden() and not g.show_rig and not a.ring.visible,"individual layer shortcuts")
+	tap(KEY_U)
+	tap(KEY_U)
+	check(not g.show_rig and not a.ring.visible,"U reset custom layers")
 	tap(KEY_G)
-	check(g.panels_hidden(),"return from drill lost match HUD setting")
+	check(not g.panels_hidden(),"return from drill lost shared panel setting")
 	check(not g.split_only and not g.guide and g.player_guide and not g.show_rig and a.ring.visible,"restore match preferences")
 	tap(KEY_G)
-	check(g.drill_debug and g.show_rig and g.guide and g.player_guide,"fresh drill defaults")
+	check(not g.panels_hidden() and g.show_rig and g.guide and g.player_guide,"fresh drill defaults")
 	tap(KEY_P)
 	tap(KEY_H)
 	check(m.visible and not g.split_only and not g.guide and g.player_guide and not g.show_rig,"home restores display")
@@ -140,5 +197,9 @@ func run():
 	root.add_child(other)
 	check(s.saved and not other.guide and other.player_guide and other.assist,"restore preferences")
 	DirAccess.remove_absolute(s.file_path)
+	g=other
+	g.settings.file_path=""
+	g.random.seed=234
+	await test_panels()
 	print("Settings tests failed: ",errors)
 	quit(errors)

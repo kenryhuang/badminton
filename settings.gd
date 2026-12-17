@@ -4,7 +4,7 @@ const MENU_BUTTON:=Rect2(878,22,136,44)
 const COURT_BUTTON:=Rect2(1274,605,136,44)
 const DONE:=Rect2(848,574,146,46)
 const LABELS:=["羽毛球运动轨迹","人物运动轨迹","辅助跑位"]
-const NOTES:=["飞行尾迹、预测球路、落点和侧视图","脚下重心圈、臂展圈和挥拍轨迹","开启自动启动与回中，关闭后用方向键启动和回位"]
+const NOTES:=["场上飞行尾迹、预测球路和落点","脚下重心圈、臂展圈和挥拍轨迹","开启自动启动与回中，关闭后用方向键启动和回位"]
 
 var opened:=false
 var selected:=0

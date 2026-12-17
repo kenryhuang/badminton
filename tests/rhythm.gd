@@ -62,6 +62,44 @@ func route(auto_move:bool,s:int,front:bool,hold:bool)->Vector3:
 	if front: check(w.lunge>.9,"missing final right-foot lunge")
 	return before
 
+# A direct plan() fixture skips the pose at the end of the previous hit.
+# Start with a real wind-up so the new split must survive that frame.
+func live_start(server:int,seed_value:int,dt:float,auto_move:bool)->Dictionary:
+	g.server=server
+	g.reset()
+	g.assist=auto_move
+	g.random.seed=seed_value
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	for i in ceili(4./dt):
+		g.tick(dt,dt)
+		if g.phase==g.PLAY and g.receiver==0: break
+	var tag:=" server %d seed %d assist %s"%[server,seed_value,auto_move]
+	check(g.phase==g.PLAY and g.receiver==0,"no live feed"+tag)
+	if not auto_move:
+		check(g.foot_phase==g.FootPhase.WAIT,"manual launch without a key"+tag)
+		var lane:=W.start_direction(g.landing-player.reach_center())
+		var code:int=g.MOVE_AXIS.find_key(lane)
+		key(code)
+		key(code,false)
+	var w=player.footwork
+	var origin:Vector3=player.position
+	check(g.foot_phase==g.FootPhase.SPLIT and w.active and w.age==0.,"split released on contact"+tag)
+	var lift:=0.
+	for i in floori(w.split_time/dt):
+		g.tick(dt,dt)
+		var l:float=player.rig.get_bone_global_pose(player.bones["ShoeL"]).origin.y
+		var r:float=player.rig.get_bone_global_pose(player.bones["ShoeR"]).origin.y
+		lift=maxf(lift,minf(l,r))
+	check(player.position.is_equal_approx(origin) and lift>.14,"slid instead of splitting"+tag)
+	key(KEY_J)
+	key(KEY_J,false)
+	for i in roundi(.075/dt): g.tick(dt,dt)
+	var travel:=W.flat(player.position-origin).length()
+	check(w==player.footwork and g.foot_phase==g.FootPhase.TRAVEL,"lost split during selection"+tag)
+	check(travel>.05 and absf(travel-w.travel_at(w.age-w.drive_start))<.001,"ignored stride timing"+tag)
+	return {"plan":[w.push,w.pattern,w.split_time,g.destination],"root":player.position,"feet":w.shoes.duplicate()}
+
 func recover(auto_move:bool):
 	feed(auto_move,-1,false)
 	key(KEY_LEFT)
@@ -207,5 +245,14 @@ func run():
 	for dt in [DT,DT*2.]:
 		pressured_reply(true,dt)
 		pressured_reply(false,dt)
+	for dt in [DT,DT*2.]:
+		for seed_value in [157,4]:
+			var auto_run:=live_start(1,seed_value,dt,true)
+			var manual_run:=live_start(1,seed_value,dt,false)
+			check(auto_run.plan==manual_run.plan,"assist and manual plans differ")
+			check(auto_run.root.is_equal_approx(manual_run.root),"assist and manual travel differ")
+			for i in 2:
+				check(auto_run.feet[i].is_equal_approx(manual_run.feet[i]),"assist and manual steps differ")
+		live_start(0,157,dt,true)
 	print("Rhythm tests failed: ",errors)
 	quit(int(errors>0))
