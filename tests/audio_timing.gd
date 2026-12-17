@@ -5,8 +5,8 @@ const DT=1.0/120
 class MatchProbe:
 	extends "res://match.gd"
 	var events:Array=[]
-	func play_sound(idx:int,variant:=-1):
-		super.play_sound(idx,variant)
+	func play_sound(idx:int):
+		super.play_sound(idx)
 		# Observe the same call that triggers the live audio player.
 		events.append([idx,players[0].strike_age,players[1].strike_age])
 
@@ -23,6 +23,11 @@ func tap(g,key:int):
 	e.keycode=key
 	e.pressed=true
 	g._input(e)
+
+func check_contact_sound(g,idx:int):
+	var a=g.players[1-g.receiver]
+	var expected:int=g.impact_sound(a.struck_kind,a.struck_power,g.last_jump)
+	check(g.events.size()>idx and g.events[idx][0]==expected,"sound mismatch for "+F.NAMES[a.struck_kind])
 
 func check_lead(ms:int,rate:float,slow:bool):
 	var g:=MatchProbe.new()
@@ -46,6 +51,7 @@ func check_lead(ms:int,rate:float,slow:bool):
 			check(played_at==-1,"impact played twice")
 			played_at=tick
 		if g.rally!=before:
+			check_contact_sound(g,before)
 			var lead:=(tick-played_at)*DT*1000.
 			leads.append(roundi(lead))
 			check(played_at>=0 and absf(lead-ms)<10.,"unexpected lead %s vs %s"%[lead,ms])
@@ -54,7 +60,7 @@ func check_lead(ms:int,rate:float,slow:bool):
 			if g.rally==3: g.meet=100
 		if g.phase==g.OVER: break
 	print("Lead ",ms," ms / speed ",rate," / slow ",slow," / actual ",leads)
-	check(g.events.size()==3 and g.events[0][0]==0 and g.events[1][0]==0 and g.events[2][0]==1,"compensated sounds")
+	check(g.events.size()==3,"compensated sounds")
 	check(g.phase==g.OVER and g.result=="落地" and g.last.ends_with("杀球"),"timing changed gameplay")
 	g.reset()
 	g.events.clear()
@@ -88,6 +94,7 @@ func run():
 		g.tick(DT,DT)
 		check(g.events.size()==g.rally,"sound without contact or contact without sound")
 		if g.rally!=before:
+			check_contact_sound(g,before)
 			var player:int=1-g.receiver
 			var a=g.players[player]
 			check(g.events.size()>before and g.events[before][player+1]==0.,"audio outside contact step")
@@ -97,7 +104,7 @@ func run():
 			if g.rally==3: g.meet=100
 		if g.phase==g.OVER: break
 	check(g.phase==g.OVER and g.result=="落地" and checked==3,"serve, AI, smash, landing")
-	check(g.events.size()==3 and g.events[0][0]==0 and g.events[1][0]==0 and g.events[2][0]==1,"wrong impact sounds")
+	check(g.events.size()==3,"wrong impact sounds")
 	g.reset()
 	g.finish(true,"触网未过")
 	check(g.events.size()==3,"point-end sound")
@@ -110,6 +117,16 @@ func run():
 	tap(g,KEY_EQUAL)
 	tap(g,KEY_0)
 	check(g.audio_lead_ms==20,"automatic")
+	g.server=0
+	for short_serve in [true,false]:
+		g.reset()
+		g.events.clear()
+		g.audio_lead_ms=20
+		g.wind_up(short_serve,.92)
+		g.serve_clock=.01
+		g.cue_impact(DT,DT)
+		var kind:=F.SHORT if short_serve else F.SERVE
+		check(g.events.size()==1 and g.events[0][0]==g.impact_sound(kind,.92,false),"serve cue")
 	check_lead(20,1.,false)
 	check_lead(20,.82,false)
 	check_lead(80,.82,true)

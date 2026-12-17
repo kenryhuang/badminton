@@ -7,8 +7,8 @@ var errors:=0
 class Probe:
 	extends "res://match.gd"
 	var events:Array[int]=[]
-	func play_sound(index:int,variant:=-1):
-		super.play_sound(index,variant)
+	func play_sound(index:int):
+		super.play_sound(index)
 		events.append(index)
 
 func _initialize(): call_deferred("run")
@@ -34,7 +34,6 @@ func run():
 	g.set_process(false)
 	g.random.seed=343
 	g.audio_lead_ms=20
-	g.next_sample[1]=1
 	tap(KEY_SPACE)
 	for i in 2000:
 		if g.phase==g.OVER: break
@@ -51,6 +50,8 @@ func run():
 	var snapshot:=[g.players[0].position,g.players[1].position,g.ball.p,g.timer,g.random.state,g.best,g.rally,g.scores.duplicate(),g.energy.duplicate()]
 	var hip:Transform3D=g.players[0].rig.get_bone_global_pose(g.players[0].bones["Grip"])
 	var r=g.replay
+	var live_hit:int=g.events.back()
+	check(live_hit==g.impact_sound(F.SMASH,g.players[0].struck_power,true),"live jump smash")
 	g.events.clear()
 	tap(KEY_C)
 	var court:Transform3D=g.arena.cam.transform
@@ -65,16 +66,15 @@ func run():
 	if errors: quit(1); return
 	var hit=r.frames[r.markers[0]]
 	var stamp:float=hit.time-r.frames[0].time
-	check(hit.clip==1 and hit.variant==1,"wrong recorded smash sample")
-	var next_sample=g.next_sample.duplicate()
+	check(hit.clip==live_hit,"wrong recorded smash sample")
 	check(r.duration-stamp>=.50,"replay cut off the landing")
 	g._process(.4)
 	check(is_equal_approx(r.time,.10),"expected quarter-speed replay")
 	g._process((stamp-.025-r.time)/r.RATE)
 	check(g.events.is_empty() and g.players[0].position.y>.1,"jump preparation")
 	g._process(.025/r.RATE+.000001)
-	check(g.events==[1] and r.shot==g.last,"hit cue")
-	check(g.sounds[1].stream==g.HIT_SAMPLES[1][1] and g.next_sample==next_sample,"replay changed the sample rotation")
+	check(g.events==[live_hit] and r.shot==g.last,"hit cue")
+	check(g.sounds[live_hit].stream==g.HIT_SAMPLES[live_hit],"replay changed the sample")
 	var a=g.players[0]
 	var tip:Vector3=a.to_global(a.grip_socket.transform*Vector3(0,.535,0))
 	check(tip.distance_to(hit.point)<.005 and g.arena.bird.position.distance_to(hit.point)<.005,"missed recorded contact")
@@ -85,7 +85,7 @@ func run():
 	check(g.arena.cam.basis.z.y>.95,"overhead replay")
 	tap(KEY_C)
 	check(g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.cam.position.z>a.position.z,"follow replay")
-	check(r.time==time and g.events==[1] and g.arena.bird.position==r.point,"switch restarted clip")
+	check(r.time==time and g.events==[live_hit] and g.arena.bird.position==r.point,"switch restarted clip")
 	tap(KEY_HOME)
 	check(g.arena.cam.projection==Camera3D.PROJECTION_ORTHOGONAL,"replay default")
 	tap(KEY_I)
@@ -95,7 +95,7 @@ func run():
 	tap(KEY_R)
 	check(r.active and r.time==0 and r.cursor==0,"restart")
 	g._process(r.duration/r.RATE+.01)
-	check(r.point.is_equal_approx(g.ball.p) and g.events==[1,1],"last frame or repeated audio")
+	check(r.point.is_equal_approx(g.ball.p) and g.events==[live_hit,live_hit],"last frame or repeated audio")
 	g._process(r.HOLD+.01)
 	check(not r.active and g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.ring.visible,"camera restore")
 	check(g.panels_hidden(),"replay exit lost score only mode")

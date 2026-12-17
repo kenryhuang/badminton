@@ -158,13 +158,17 @@ var aim_result:=""
 var preview_wait:=0.0
 var speed:=1.0
 var review_swing:=false
+enum HitSound { TOUCH, OPEN, TAP, CRACK, BOOM, WHIP }
 const HIT_SAMPLES:=[
-	[preload("res://audio/normal1.wav"),preload("res://audio/normal2.wav"),preload("res://audio/normal3.wav")],
-	[preload("res://audio/hard1.wav"),preload("res://audio/hard2.wav"),preload("res://audio/hard3.wav")],
+	preload("res://audio/normal1.wav"),
+	preload("res://audio/normal2.wav"),
+	preload("res://audio/normal3.wav"),
+	preload("res://audio/hard1.wav"),
+	preload("res://audio/hard2.wav"),
+	preload("res://audio/hard3.wav"),
 ]
 var sounds:Array[AudioStreamPlayer]=[]
-var next_sample:=[0,0]
-var last_impact:=Vector2i.ZERO
+var last_impact:=-1
 const SYNC_FILE:="user://audio_sync.cfg"
 const MAX_LEAD_MS:=200
 var auto_lead_ms:=0
@@ -953,7 +957,7 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	last_jump=(jump_order if index==0 else a.footwork.china_jump) and a.position.y>.12
 	if index==0: jump_order=false
 	a.strike(origin,h,kind,force_ratio,vector)
-	if not sound_sent: play_sound(impact_sound(kind,last_power,last_jump))
+	if not sound_sent: play_sound(impact_sound(kind,force_ratio,last_jump))
 	sound_sent=false
 	phase=PLAY
 	ball=outgoing
@@ -1723,7 +1727,7 @@ func cue_impact(dt:float,wall_dt:float):
 	if phase==READY:
 		if serve_clock<=0 or ceilf(serve_clock/dt)*wall_dt>lead+.5*wall_dt: return
 		sound_sent=true
-		play_sound(impact_sound(F.SERVE,serve_strength if server==0 and slot>0 else -1.,false))
+		play_sound(impact_sound(F.SHORT if serve_short else F.SERVE,serve_strength,false))
 		return
 	if phase!=PLAY or (receiver==0 and (slot<0 or locked_hand==0)): return
 	# Intercepts are actual trajectory samples. An uncertain or late return
@@ -1733,34 +1737,45 @@ func cue_impact(dt:float,wall_dt:float):
 	var eta:=maxf(0.,remaining-delay)/rate
 	if eta>lead: return
 	var receiving=players[receiver]
-	var rise:float=jump_height if jump_order else receiving.position.y
+	var rise:float=jump_height if receiver==0 and jump_order else receiving.position.y
 	if waiting_to_land or not in_reach(receiver,intercept,rise): return
-	var kind:int=players[1].kind if receiver==1 else F.choose(slot,intercept,expected_velocity)
-	var strength:=power if receiver==0 and slot>0 else -1.
+	var kind:int=receiving.kind if receiver==1 else F.choose(slot,intercept,expected_velocity)
+	var strength:float=receiving.effort if receiver==1 else power
 	if receiver==0 and charging: strength=minf(1.,power+eta/CHARGE_SECONDS)
+	var jumping:bool=jump_order if receiver==0 else receiving.footwork.china_jump
 	sound_sent=true
-	play_sound(impact_sound(kind,strength,jump_order or receiving.position.y>.12))
+	play_sound(impact_sound(kind,strength,jumping and rise>.12))
 
-# The default power on automatic returns is not a held key.
-func impact_sound(kind:int,manual_power:float,airborne:bool)->int:
-	var smash:=kind==F.SMASH or (kind==F.KILL and airborne)
-	return 1 if smash or manual_power>=.5-.00001 else 0
+# Charge is relative to the stroke. Even a firm net shot has a soft contact.
+func impact_sound(kind:int,strength:float,airborne:bool)->int:
+	match kind:
+		F.NET,F.CROSS,F.SHORT:
+			return HitSound.TAP if strength<.65 else HitSound.TOUCH
+		F.DROP,F.BLOCK:
+			if strength<.3: return HitSound.TAP
+			return HitSound.TOUCH if strength<.75 else HitSound.OPEN
+		F.LIFT,F.SERVE,F.CLEAR:
+			if strength<.3: return HitSound.TOUCH
+			return HitSound.OPEN if strength<.8 else HitSound.CRACK
+		F.DRIVE:
+			if strength<.3: return HitSound.TOUCH
+			return HitSound.OPEN if strength<.65 else HitSound.WHIP
+		F.KILL,F.SMASH:
+			if strength<.25: return HitSound.OPEN
+			if strength>=(.55 if airborne else .8): return HitSound.BOOM
+			return HitSound.CRACK
+	return HitSound.TOUCH
 
 func create_audio():
-	for bank in HIT_SAMPLES:
+	for clip in HIT_SAMPLES:
 		var voice:=AudioStreamPlayer.new()
-		voice.stream=bank[0]
+		voice.stream=clip
 		add_child(voice)
 		sounds.append(voice)
 
-# Rotate independently of the gameplay RNG. Record the sample when it
-# is cued, since the selected shot can still change during audio lead.
-func play_sound(idx:int,variant:=-1):
-	if variant<0:
-		variant=next_sample[idx]
-		next_sample[idx]=(variant+1)%HIT_SAMPLES[idx].size()
-		last_impact=Vector2i(idx,variant)
-	sounds[idx].stream=HIT_SAMPLES[idx][variant]
+func play_sound(idx:int):
+	# Capture the actual cue even if the shot changes during audio lead.
+	if not replay.active: last_impact=idx
 	if DisplayServer.get_name()!="headless" and (not automation or recording): sounds[idx].play()
 
 func trial():
