@@ -57,7 +57,17 @@ func run():
 			if j==-6:
 				elbow=e
 				angle_pre=bend
-				check(a.last_twist*h<-.8,"forearm not loaded")
+				if h>0:
+					check(r.z>w.z+.35 and r.y<w.y,"racket should trail during extension")
+					check(r.x<w.x+.30,"racket swung out to the side")
+				else: check(a.last_twist*h<-.8,"backhand not loaded")
+			if j==-4 and h>0:
+				check(bend>140. and absf(r.y-w.y)<.09 and r.z>w.z+.45,"hand must lead a trailing, level shaft")
+			if j==-2 and h>0:
+				check(bend>150. and r.z>w.z+.29,"elbow must open before the racket catches up")
+				hand=w
+			if h>0 and j>=-2 and j<=1:
+				check(r.z<previous_tip.z and r.x<previous_tip.x+.01,"racket doubled back at contact")
 			if j>=-6 and j<=0:
 				drift=maxf(drift,e.distance_to(elbow))
 				peak=maxf(peak,r.distance_to(previous_tip)/DT)
@@ -66,7 +76,8 @@ func run():
 				check(r.distance_to(a.to_local(p))<.0005,"contact")
 				check(bend>155 and bend<168 and wrist>140 and wrist<155,"high impact angles")
 				check(bend>angle_pre+22 and drift<.015,"elbow translation during release")
-				check(grip.basis.z.dot(-out)>.95,"face at contact")
+				check(h*grip.basis.z.dot(-out)>.95,"face at contact")
+				if h>0: check(w.distance_to(hand)<.035,"grip did not brake before impact")
 				hand=w
 				head=r
 			if j==3:

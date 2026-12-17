@@ -68,6 +68,61 @@ def rod(a,b,r,c,n=8,r2=None):
     w=u.cross(v)
     pts=[Vector(p)+radius*(v*cos(i*2*pi/n)+w*sin(i*2*pi/n)) for p,radius in [(a,r),(b,r if r2 is None else r2)] for i in range(n)]
     add(pts,[(i,(i+1)%n,(i+1)%n+n,i+n) for i in range(n)]+[tuple(reversed(range(n))),tuple(range(n,2*n))],c)
+
+def racket_fist():
+    # Sculpt in hand space, +Y towards the thumb and +Z on the dorsum.
+    loft((0,0,0),[
+        (-.046,.012,.006,-.006,.033),(-.041,.027,.013,-.005,.033),
+        (-.029,.036,.017,-.004,.032),(-.009,.041,.019,-.003,.032),
+        (.016,.042,.019,-.003,.032),(.026,.036,.016,0,.032),
+        (.032,.025,.010,0,.033),(.034,.012,.005,0,.033)],skin,20)
+    # Fill the heel up to the thumb web on the wrist side of the handle.
+    loft((0,0,0),[
+        (-.040,.007,.012,-.027,.014),(-.033,.013,.022,-.029,.011),
+        (-.018,.018,.029,-.030,.006),(.002,.019,.032,-.031,.004),
+        (.019,.017,.029,-.031,.003),(.030,.013,.022,-.032,.004),
+        (.036,.009,.012,-.034,.005)],skin,18)
+
+    def finger(path,n=12):
+        # Continuous rings through the knuckles, tapering at the fingertip.
+        pts=[]; faces=[]
+        centers=[Vector(p[:3]) for p in path]
+        for i,(_,_,_,radius) in enumerate(path):
+            t=(centers[min(i+1,len(path)-1)]-centers[max(i-1,0)]).normalized()
+            w=t.cross(Vector((0,1,0))).normalized()
+            v=w.cross(t)
+            for k in range(n):
+                a=2*pi*k/n
+                pts.append(centers[i]+radius*(v*cos(a)+w*sin(a)))
+                if i:
+                    j=(i-1)*n+k; h=(i-1)*n+(k+1)%n
+                    faces.append((j,h,h+n,j+n))
+        faces.extend([tuple(reversed(range(n))),tuple(range(len(pts)-n,len(pts)))])
+        add(pts,faces,skin)
+
+    # The web is on the wrist side (-X) of the handle. The index
+    # knuckle and thumb rise on opposite sides of the strings (Z=0).
+    web=(-.034,.023,0,.012)
+    for y,r,tip in [(.036,.0115,-.019),(.010,.012,-.024),
+                    (-.012,.011,-.021),(-.032,.010,-.013)]:
+        root=[web,(-.030,.034,.020,.013),(-.012,.037,.034,.013),
+              (.010,.038,.035,.012)] if y>.03 else [(.011,y,.033,r)]
+        finger(root+[(.025,y,.029,r*1.12),(.033,y,.019,r),
+                (.038,y,.002,r),(.037,y-.001,-.009,r*1.04),
+                (.029,y-.002,-.023,r),(.018,y-.003,-.033,r),
+                (.007,y-.003,-.037,r), (tip*.65,y-.002,-.035,r*.94),
+                (tip,y,-.031,r*.72),(tip-.004,y,-.028,r*.32)])
+    # The web opens towards the shaft. The thumb crosses the curled fingers.
+    finger([web,(-.037,.034,-.015,.015),
+            (-.030,.026,-.032,.014),(-.019,.018,-.044,.013),
+            (-.006,.009,-.049,.012),(.001,.005,-.049,.009),
+            (.005,.003,-.048,.004)])
+    # The frame spans hand X/Y. The palm faces -Z. Convert from
+    # Blender mesh coordinates into the Grip bone's bind frame.
+    for i,(x,y,z) in enumerate(V):
+        V[i]=(x,z,-y)
+    finish('Grip')
+
 def export(name):
     if '--court' not in sys.argv or name=='court':
         bpy.ops.wm.save_as_mainfile(filepath=str(root/'art'/(name+'.blend')))
@@ -191,18 +246,10 @@ for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','
         rod((0,.236,0),(0,.245,0),.042,accent,20)
         finish('Wrist'+side)
         if side=='R':
-            # Palm heel follows the wrist. The closed fingers rotate
-            # about the same axis as the racket handle.
-            ell((0,.032,0),(.038,.042,.038),skin)
+            # The heel bridges the wrist and the rigid grip.
+            ell((0,.022,0),(.032,.036,.035),skin)
             finish('HandR')
-            for i in range(4):
-                z=(i-1.5)*.021
-                for k in range(6):
-                    def curl(angle):
-                        return (.032*cos(angle),.032*sin(angle),z)
-                    rod(curl(k*.88),curl((k+1)*.88),.012,skin,10)
-            rod((-.031,-.012,.035),(.012,-.031,-.006),.015,skin)
-            finish('Grip')
+            racket_fist()
         else:
             ell((0,.048,0),(.039,.055,.024),skin)
             for i in range(4):

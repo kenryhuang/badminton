@@ -31,7 +31,10 @@ func measure(a,label:String,verbose:=false):
 		grip=undo*grip
 		head=undo*head
 	var ok:=bend>=60 and bend<=70 and wrist>=130 and wrist<=150
-	ok=ok and elbow.x>grip.x and grip.x>head.x and head.y>grip.y
+	var drawing:bool=label=="set" and a.current_style==Stroke.OVERHEAD and a.stroke_hand>0 and a.time_to<.43
+	ok=ok and (drawing or elbow.x>grip.x) and grip.x>head.x and head.y>grip.y
+	if drawing and a.time_to<=.22:
+		ok=ok and grip.z>shoulder.z+.14 and grip.x>elbow.x and socket.basis.z.z>.96
 	if label!="set": ok=ok and grip.z<elbow.z
 	if label in ["serve","ready","startup"]:
 		# Lock the accepted v0.8 guard, including the actual racket on the first frame.
@@ -42,7 +45,7 @@ func measure(a,label:String,verbose:=false):
 			ok=ok and actual_head.distance_to(a.to_global(head))<.001
 			ok=ok and (g.x-r.x)/game.get_viewport().get_visible_rect().size.x>.010
 	# Check the silhouette in the match camera too. The far player faces us.
-	if not turning: ok=ok and a.side*(e.x-g.x)>0 and a.side*(g.x-r.x)>0
+	if not turning: ok=ok and (drawing or a.side*(e.x-g.x)>0) and a.side*(g.x-r.x)>0
 	if verbose or (not ok and failures<5):
 		print(label," elbow %.2f wrist %.2f screen x %.1f %.1f %.1f"%[bend,wrist,e.x,g.x,r.x])
 	samples+=1

@@ -69,7 +69,7 @@ var struck_power:=.5
 var planned_direction:=Vector3.ZERO
 var struck_direction:=Vector3.ZERO
 var strike_age:=10.0
-var smash_contact:Stroke.Chain
+var forehand_contact:Stroke.Chain
 var landing_span:=0.
 var split_stance:=0.
 var knee_bend:=0.0
@@ -80,8 +80,6 @@ var elbow_position:=Vector3.ZERO
 var current_style:=0
 var readiness:=0.0
 var path:Array[Vector3]=[]
-var fore_frame:=Basis.IDENTITY
-var palm_roll:=0.
 var last_twist:=0.
 var stroke_time:=-1.
 var stroke_hand:=1
@@ -178,13 +176,12 @@ func reset_motion():
 	knee_bend=0
 	launch_time=-1.
 	launch_weight=0.
-	palm_roll=0.
 	pivot=0.
 	around_head=false
 	position.y=0
 	approaching=false
 	strike_age=10.0
-	smash_contact=null
+	forehand_contact=null
 	landing_span=0.
 	split_stance=0.
 	time_to=1.0
@@ -282,7 +279,7 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	hit=to_local(point)
 	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO,hit if shot<F.SERVE else Vector3.ZERO)
 	approach_velocity=Vector3.ZERO
-	smash_contact=null
+	forehand_contact=null
 	landing_span=0.
 	if shot==F.SMASH and h>0 and position.y>.12:
 		landing_span=sqrt(2.*position.y/JUMP_G)
@@ -559,12 +556,6 @@ func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float,ribs:Basis,su
 		# around a fixed court axis as the player changes direction.
 		wrist_frame=Basis(Vector3.UP,angle*support)
 	skin_arm("L",down_axis(arm),wrist_frame*down_axis(wrist_frame.transposed()*fore))
-
-# Parallel transport instead of rebuilding a rotation from DOWN to a
-# nearly vertical UP each frame. This removes the half-turn singularity.
-func transport(previous:Basis,direction:Vector3,spin:float)->Basis:
-	var swing:=Basis(Quaternion(-previous.y,direction))
-	return (Basis(direction,spin)*swing*previous).orthonormalized()
 
 func pose(dt:float):
 	clock+=dt
@@ -858,6 +849,12 @@ func pose(dt:float):
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
 	var air:=smoothstep(.0,.21,position.y)
+	# Bring the racket shoulder under the shuttle as the hips release.
+	# The hand can then turn square without flexing the wrist.
+	var transfer_weight:=0.
+	if overhead and h>0:
+		transfer_weight=smoothstep(-.104,-.052,t)*(1.-smoothstep(.02,.21,t))
+		lean+=clampf((point.z+.10)*1.05,-.45,.28)*transfer_weight
 	var bow:=0.
 	var recoil:=0.
 	var reach_up:=0.
@@ -917,6 +914,22 @@ func pose(dt:float):
 	var scapula:=collar*Basis.from_euler(Vector3(0,-.43*bow*retract_scale+.32*recoil+reach_forward,.21*bow))
 	var free_scapula:=free_collar*Basis.from_euler(Vector3(0,-.24*reach_up*retract_scale+.27*drive,-.36*reach_up))
 	var right:=shoulders+collar.x*.145+scapula.x*.086
+	if transfer_weight>0.:
+		var line:=point-right
+		var height:=sqrt(maxf(0.,Stroke.SET_REACH*Stroke.SET_REACH-line.x*line.x))
+		var shift:=Vector3(0,clampf(line.y-height,-.115,.04),
+			clampf(line.z+Stroke.ELBOW_LEAD,-.245,.18))*transfer_weight
+		# The shoulder transfer must not pull either planted foot up.
+		if foot_mix>0.:
+			for i in 2:
+				var socket:=hip+shift+waist.x*(.109 if i==1 else -.109)
+				var ankle:=footwork.shoes[i]
+				var span2:=Footwork.flat(socket-ankle).length_squared()
+				var limit:=ankle.y+sqrt(maxf(.21,.834*.834-span2))
+				shift.y-=maxf(0.,socket.y-limit)*foot_mix
+		hip+=shift
+		shoulders+=shift
+		right+=shift
 	if drive>.01:
 		# Shift weight into a lunge instead of stretching the arm.
 		var extra:=(point-right)
@@ -1021,67 +1034,32 @@ func pose(dt:float):
 		var outgoing:=struck_direction if follow else planned_direction
 		# Once the shuttle leaves the strings it no longer constrains
 		# the arm. Retain the contact frame as the start of the arc.
-		var impact:=smash_contact if smash and follow else null
-		if impact==null:
-			impact=Stroke.impact(point-right,h,style,outgoing)
-			if around_head:
-				impact=Stroke.round_contact(point-right,impact,smoothstep(0.,.22,-point.x),outgoing)
-			if smash and follow:
-				if landing_span>0.: impact=Stroke.jump_impact(point-right,impact)
-				smash_contact=impact
-		if smash and t<0. and launch_weight>0.:
-			key=Stroke.jump_load(t,ready,impact,power)
-			if t> -1./24.:
-				var square:=Stroke.jump_impact(point-right,impact)
-				var approach:=Stroke.whip(square,1,style,shot,t,power)
-				key=Stroke.blend(key,approach,smoothstep(-1./24.,-.006,t))
-				impact=square
-			if launch_weight<1.:
-				key=Stroke.blend(Stroke.smash_arc(t,ready,impact,power),key,launch_weight)
-		elif smash and follow and landing_span>0.:
-			key=Stroke.jump_finish(t,ready,impact,power)
+		var forehand:=overhead and h>0
+		if forehand:
+			var jump_weight:=float(smash and landing_span>0.) if follow else launch_weight
+			var impact:=forehand_contact if follow else null
+			if impact==null:
+				impact=Stroke.forehand_impact(point-right)
+				if follow: forehand_contact=impact
+			key=Stroke.forehand(t,ready,impact,shot,power,jump_weight)
 		else:
+			var impact:=Stroke.impact(point-right,h,style)
+			var face:=-outgoing.slide(Vector3.UP if overhead else impact.shaft)
+			# A short serve uses the backhand side of the strings.
+			if face.is_zero_approx(): face=Vector3.BACK
+			Stroke.align_contact(impact,face*(-1 if shot==F.SHORT else h))
 			key=Stroke.sample(style,h,t,ready,impact,power,shot)
-		if overhead and h>0:
-			if setting: Stroke.high_loop(ready,key,t,smash)
-			Stroke.turn_strings(key,impact,t)
 	shoulder_position=right
 	elbow_position=right+key.upper*Stroke.UPPER
 	grip_position=elbow_position+key.fore*Stroke.FOREARM
-	if t<=-.19 and launch_weight<=0.:
-		fore_frame=Basis(key.fore,key.twist)*down_axis(key.fore)
-	else:
-		fore_frame=transport(fore_frame,key.fore,key.twist-last_twist)
-		if t>.25:
-			var reset:=smoothstep(.25,.49,t)
-			fore_frame=fore_frame.slerp(Basis(key.fore,key.twist)*down_axis(key.fore),reset)
 	last_twist=key.twist
-	# HandR faces -X at rest. Turn around the actual elbow-to-wrist
-	# axis without translating the grip or twisting the elbow crease.
-	var lower:=fore_frame
-	if overhead and h>0 and t>-.19 and t<.49:
-		var f:=key.fore
-		var palm:=Stroke.inward(f).rotated(f,-PI*Stroke.roll_phase(t))
-		var outside:=Vector3(.96,-.18,-.34).slide(f).normalized()
-		if t>.041: palm=palm.slerp(outside,smoothstep(.041,.072,t))
-		# Relax from the same outward pose on either side of the head.
-		# Carry the neutral wrist to the current axis to avoid unwinding
-		# the accumulated roll of the entire backswing during recovery.
-		if t>=.10:
-			var neutral:=Basis(ready.fore,ready.twist)*down_axis(ready.fore)
-			fore_frame=transport(neutral,f,0.)
-		var correction:=(-fore_frame.x).signed_angle_to(palm,f)
-		# Rebase while fully rolled, before relaxing into the neutral grip.
-		if t>=-.09 and t<=.13: palm_roll=correction
-		else: palm_roll+=wrapf(correction-palm_roll,-PI,PI)
-		var mix:=smoothstep(-.19,-.11,t)*(1.-smoothstep(.14,.39,t))
-		lower=Basis(f,palm_roll*mix)*fore_frame
-	else:
-		palm_roll=0.
-	skin_arm("R",down_axis(key.upper),lower)
+	# The thumb web faces the narrow edge (-X in racket space).
+	# The back of the hand and the strings share the same normal.
 	var axis:=key.shaft
-	var normal:=key.normal
-	var racket_basis:=Basis(axis.cross(normal).normalized(),axis,normal)
+	var back:=key.hand_back()
+	var lower:=Basis(back,-key.fore,back.cross(-key.fore))
+	skin_arm("R",down_axis(key.upper),lower)
+	var racket_basis:=Basis(axis.cross(back),axis,back)
 	orient("Grip",racket_basis*rest[bones["Grip"]].transposed())
 	# The attachment otherwise retains the imported rest pose until the
 	# skeleton's deferred update. Sync immediately on startup and reset.
