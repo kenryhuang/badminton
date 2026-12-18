@@ -106,18 +106,34 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 		NET,CROSS: return clampf(scoop+(9. if kind==NET else 7.)+z*4.+d*8.,-12.,80.)
 	return 0.
 
+# Horizontal component of a tilted overhead reach. Use a nominal metre
+# from shoulder to strings. Depth is positive toward the player's baseline.
+static func rear_reach(depth:float)->float:
+	var back:=maxf(0.,depth)
+	return back/sqrt(1.+back*back)
+
 # Horizontal contact relative to the player's moving centre, in metres.
 # Positive depth is behind the body. A wide reach limits downward rotation,
 # while an overhead contact out in front allows a steeper swing.
 static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 	if kind>=SERVE: return angle
-	var behind:=smoothstep(0.,1.25,offset.y)
-	var wide:=smoothstep(.7,1.4,absf(offset.x))
+	var lateral:=.35*smoothstep(.7,1.4,absf(offset.x))
 	var forward:=smoothstep(.6,1.3,-offset.y)
-	var open_face:=maxf(behind,.35*wide)
+	# Side reach and backward tilt both constrain the overhead stroke.
+	# Rotate the whole range of aim so even the steepest smash flattens.
+	if kind==SMASH:
+		var tilt:=rear_reach(offset.y)
+		# Preserve wrist control near the shoulder. More of the backward
+		# tilt carries through to the racket face at full extension.
+		var loss:=.85*tilt*lerpf(.4,1.,tilt)
+		return angle*(1.-.55*lateral+.10*forward)*(1.-loss)
+	if kind==CLEAR:
+		var upright:=angle+11.*lateral-2.*forward
+		# As the body leans back it gets harder to drive a low, deep clear.
+		return lerpf(upright,62.+.60*(angle-48.),rear_reach(offset.y))
+	var open_face:=maxf(smoothstep(0.,1.25,offset.y),lateral)
 	match kind:
-		DROP,SMASH,KILL: return angle*(1.-.55*open_face+.10*forward)
-		CLEAR: return angle+11.*open_face-2.*forward
+		DROP,KILL: return angle*(1.-.55*open_face+.10*forward)
 		LIFT: return minf(84.,angle+11.*open_face)
 		DRIVE: return angle+1.5*open_face
 		_: return minf(84.,angle+8.*open_face)

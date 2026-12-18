@@ -682,7 +682,14 @@ func pose(dt:float,jump_planned:=false):
 		tall=lerpf(standing,extension,smash_air)
 	lean=lerpf(lean,0.,tall)
 	roll=lerpf(roll,.025,tall)
-	var rear:=smoothstep(.02,1.15,point.z)*drive if not service else 0.
+	# Weight transfer already moved the hips. Only the remaining distance
+	# behind that support calls for a backward lean. Keep the racket target
+	# in player-local coordinates so the strings still meet the shuttle.
+	var contact_depth:=point.z
+	var rear:=smoothstep(.02,1.15,contact_depth)*drive if not service else 0.
+	if overhead and shot in [F.CLEAR,F.SMASH]:
+		contact_depth-=weight_offset.z
+		rear=F.rear_reach(contact_depth)*drive
 	var stretch:=smoothstep(.82,1.5,Vector2(point.x,point.z).length())*drive if not service else 0.
 	var reach_weight:=maxf(rear,stretch)
 	if reach_weight>0:
@@ -691,7 +698,7 @@ func pose(dt:float,jump_planned:=false):
 		var turn:=atan2(-point.z,point.x)
 		yaw=lerp_angle(yaw,turn,reach_weight*.71)
 		roll=lerpf(roll,-.31*point.x,stretch)
-		lean=lerpf(lean,clampf(.53*point.z,-.74,.65),reach_weight)
+		lean=lerpf(lean,clampf(.53*contact_depth,-.74,.65),reach_weight)
 	# A high backhand is played with the back to the net. Keep player
 	# coordinates fixed so the contact, footwork and camera agree.
 	var turn_in:=smoothstep(-.54,-.195,t) if high_back else 0.
@@ -712,7 +719,7 @@ func pose(dt:float,jump_planned:=false):
 		var across:=smoothstep(.0,.72,-point.x)*drive
 		yaw=lerp_angle(yaw,.20,across)
 		roll=lerpf(roll,.81,across)
-		lean=lerpf(lean,clampf(point.z*.38,-.47,.42),across)
+		lean=lerpf(lean,clampf(contact_depth*.38,-.47,.42),across)
 	if service: lean=-.14
 	if not high_back:
 		match shot:
@@ -906,7 +913,7 @@ func pose(dt:float,jump_planned:=false):
 	var transfer_weight:=0.
 	if overhead and h>0:
 		transfer_weight=smoothstep(-.104,-.052,t)*(1.-smoothstep(.02,.21,t))
-		lean+=clampf((point.z+.10)*1.05,-.45,.28)*transfer_weight
+		lean+=clampf((contact_depth+.10)*1.05,-.45,.28)*transfer_weight
 	var bow:=0.
 	var recoil:=0.
 	var reach_up:=0.

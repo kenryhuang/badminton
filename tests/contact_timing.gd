@@ -1,0 +1,160 @@
+extends SceneTree
+const F=preload("res://flight.gd")
+const DT:=1./120.
+var g
+var errors:=0
+
+func _initialize(): call_deferred("run")
+
+func check(ok:bool,label:String):
+	if not ok:
+		errors+=1
+		push_error(label)
+
+func press(code:int,down:=true):
+	var event:=InputEventKey.new()
+	event.keycode=code
+	event.pressed=down
+	g._input(event)
+
+func feed(guided:=false,preselect:=false):
+	g.reset()
+	g.phase=g.PLAY
+	g.assist=guided
+	g.players[0].position=Vector3(0.,0.,3.65 if guided else 5.15)
+	if preselect:
+		g.receiver=1
+		press(KEY_I)
+		press(KEY_3)
+		check(g.timing_points.is_empty(),"selected timing before a return")
+	g.receiver=0
+	g.ball=F.shot(Vector3(.3,2.42,-4.5),F.CLEAR,-1,0.,0.,.5)
+	g.plan()
+
+func play_to_contact():
+	for i in 420:
+		if g.rally or g.phase!=g.PLAY: break
+		g.tick(DT,DT)
+
+func exercise(index:int,guided:bool):
+	feed(guided,index==1)
+	if index!=1:
+		press(KEY_3)
+		check(g.timing_choice==-1,"timing without shot")
+		press(KEY_I)
+	check(g.timing_open() and g.timing_points.size()==3,"missing timing options")
+	if g.timing_points.size()!=3: return
+	var hand:int=g.locked_hand
+	var route=g.players[0].footwork
+	var options:Array=g.timing_points.duplicate()
+	for i in 36: g.tick(DT,DT)
+	press(KEY_D)
+	press(KEY_D,false)
+	var aim:float=g.aim
+	press(KEY_3)
+	check(g.charging and g.timing_choice==2,"timing while charging")
+	press(KEY_I,false)
+	press(KEY_1+index)
+	var chosen:Array=options[index]
+	check(g.timing_choice==index and g.intercept==chosen[0] and g.meet==chosen[2],"wrong sample")
+	check(g.expected_velocity==chosen[1] and g.expected_velocity.y<0.,"wrong velocity")
+	check(g.aim==aim and g.locked_hand==hand and is_equal_approx(g.power,.5),"lost shot inputs")
+	check(g.players[0].footwork==route,"restarted footwork")
+	g.update_aim_preview(0.)
+	var predicted:Vector3=g.aim_velocity
+	check(g.aim_path[0]==chosen[0],"stale preview origin")
+	var feed_ball=g.ball
+	play_to_contact()
+	check(g.rally==1 and g.start==chosen[0] and is_equal_approx(feed_ball.elapsed,chosen[2]),"contact missed chosen sample")
+	check(predicted.distance_to(g.ball.v)<.05,"preview drift")
+	check(g.timing_points.is_empty() and g.timing_choice==-1,"timing carried over")
+	print("guided ",guided," option ",index+1," at ",feed_ball.elapsed," position ",g.start," pitch ",g.pitch)
+
+func net_approach(depth:float):
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=true
+	g.players[0].position=Vector3(-.57,0.,depth)
+	g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
+	g.plan()
+	press(KEY_K)
+	var early:Vector3=g.intercept
+	if depth>3.:
+		check(not g.timing_open() and g.timing_choice==0,"long run left time to choose")
+		check(g.meet>=g.time_to_plant(),"hit before the last step")
+		press(KEY_3)
+		check(g.intercept==early,"delayed rushed return")
+	else:
+		check(g.timing_open(),"same net feed should allow a choice from nearby")
+		press(KEY_2)
+		check(g.timing_choice==1 and g.intercept.y<early.y,"could not wait at the net")
+	var planned:Vector3=g.intercept
+	play_to_contact()
+	check(g.rally==1 and g.start==planned,"missed net contact")
+
+func change_during_step():
+	feed()
+	var a=g.players[0]
+	a.position=Vector3(-1.8,0.,g.landing.z)
+	g.plan()
+	press(KEY_J)
+	press(KEY_F)
+	press(KEY_1)
+	for i in 360:
+		g.tick(DT,DT)
+		if a.step_time>0.: break
+	var before:float=a.step_time
+	press(KEY_3)
+	var target:Vector3=g.intercept
+	check(before>0. and g.timing_choice==2,"could not wait for a lower point on a step")
+	g.tick(DT,DT)
+	check(a.step_time>before,"step froze on retiming")
+	play_to_contact()
+	check(g.rally==1 and g.start==target,"step missed retimed point")
+
+func run():
+	g=load("res://main.tscn").instantiate()
+	root.add_child(g)
+	g.set_process(false)
+	g.set_physics_process(false)
+	g.server=1
+	for guided in [false,true]:
+		for i in 3: exercise(i,guided)
+	net_approach(1.1)
+	net_approach(3.92)
+	change_during_step()
+	feed()
+	for i in 252: g.tick(DT,DT)
+	press(KEY_L)
+	var first:=[]
+	for sample in g.candidates:
+		if sample[2]>=g.earliest_hit and sample[1].y<0. and g.players[0].can_intercept(sample[0],g.landing,sample[2]-g.ball.elapsed):
+			first=sample
+			break
+	check(not first.is_empty() and g.intercept==first[0] and not g.timing_open(),"late swing did not prioritize highest reachable sample")
+	var high:Vector3=g.intercept
+	press(KEY_3)
+	play_to_contact()
+	check(g.rally==1 and g.start==high,"late input delayed contact")
+	feed(true)
+	press(KEY_I)
+	var original:Vector3=g.intercept
+	press(KEY_3)
+	press(KEY_BACKSPACE)
+	check(g.timing_points.is_empty() and g.intercept==original,"cancel left stale contact")
+	press(KEY_I)
+	press(KEY_2)
+	press(KEY_SPACE)
+	var jump:Vector3=g.intercept
+	press(KEY_3)
+	check(g.jump_order and g.intercept==jump and g.timing_points.is_empty(),"retimed jump")
+	feed()
+	press(KEY_I)
+	press(KEY_3)
+	var later:float=g.meet
+	while g.timing_open() and g.phase==g.PLAY: g.tick(DT,DT)
+	press(KEY_1)
+	check(g.meet==later and g.timing_choice==2,"changed point during swing")
+	print("Contact timing tests failed: ",errors)
+	quit(errors)

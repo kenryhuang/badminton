@@ -224,6 +224,7 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 	elif live and g.slot>0:
 		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O"][g.slot]+"  预备"
 		charge_meter(shot,"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
+		if incoming: draw_timing()
 	elif incoming:
 		panel(514,26,412,60)
 		txt(532,58,"智能" if g.slot==0 else "建议",17,CYAN)
@@ -284,14 +285,14 @@ func draw_footwork(incoming:bool,y:int):
 		stage="玩家得分" if g.winner==0 else "对手得分"
 		detail=g.result
 	elif incoming:
-		var waiting:bool=g.foot_phase==g.FootPhase.WAIT
+		var waiting:bool=g.foot_phase in [g.FootPhase.WAIT,g.FootPhase.FREE]
 		var delta:Vector3=g.landing-(a.reach_center() if waiting else g.route_start)
 		var side:="左" if delta.x<0 else "右"
 		if w.is_lateral(delta.z,delta.x): side=""
 		label=side+("侧" if w.is_lateral(delta.x,delta.z) else ("前场" if delta.z<0 else "后场"))
 		if waiting:
 			stage="等待落地" if g.waiting_to_land else "原地准备" if g.aiming() else "等待启动"
-			detail="选招后方向键瞄准" if g.aiming() else "左右优先，近身按前后"
+			detail="WASD 瞄准 · 左 Shift 取消" if g.aiming() else "左右优先，近身按前后"
 			if not g.assist and not g.aiming() and not g.waiting_to_land:
 				var cue:Vector3=w.start_direction(delta)
 				if cue.x!=0.:
@@ -323,6 +324,9 @@ func draw_footwork(incoming:bool,y:int):
 		else: stage="左脚蹬地"
 	elif w.china_jump and w.active: stage="右脚落地" if a.position.y<.01 else "随挥下落"
 	elif w.lunge>.9 and a.strike_age<.22+w.brake_extra: stage="右脚蹬回"
+	if g.phase==g.PLAY and g.foot_phase==g.FootPhase.FREE:
+		stage="自由移动"
+		detail="WASD 或方向键调整站位"
 	panel(30,y,242,92)
 	txt(48,y+24,label,17,CYAN)
 	if g.phase==g.READY and not g.tour:
@@ -481,7 +485,9 @@ func corner_controls(incoming:bool):
 		var active:bool=(incoming or g.charging) and g.slot==j+1
 		small_key(x,y,["J","K","L","I","O"][j],active)
 		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
-	if not incoming or front:
+	if g.slot>=0 and g.serve_clock<0.:
+		txt(155,761,"左 Shift 取消",14,LIME)
+	elif not incoming or front:
 		txt(155,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位",14,PALE)
 	else:
 		txt(42,761,"A / D 左右    W / S 深浅" if g.aiming() else "选招后用 WASD 调角度",14,PALE)
@@ -600,7 +606,13 @@ func draw_jump(y:int):
 	var active:bool=available or g.jump_order or g.jump_queued
 	key(47,y+7,"SPACE",active,74)
 	txt(132,y+28,title,16,LIME if active else PALE)
-	txt(48,y+55,"击球高度  %.2f m"%g.intercept.y if incoming else "击球高度  —",16,PALE)
+	if incoming and g.meet<9. and g.meet>=g.ball.elapsed:
+		var depth:float=g.contact_offset(0,g.intercept,true).y
+		var location:="前后齐平" if absf(depth)<.005 else ("身后" if depth>0. else "身前")+" %.2f m"%absf(depth)
+		txt(42,y+55,"击球高度 %.2f m"%g.intercept.y,14,PALE)
+		txt(160,y+55,location,14,CYAN if depth>.005 else PALE)
+	else:
+		txt(48,y+55,"击球高度  —",16,PALE)
 	small_key(47,y+63,"F",(incoming and g.step_used) or g.step_queued)
 	var step_text:String=g.step_hint
 	if step_text=="": step_text="已预选跨步" if g.step_queued else "向来球跨一步"
@@ -643,13 +655,33 @@ func charge_meter(shot:String,hint:String):
 	if ratio>.001: panel(532,72,376*ratio,8,color,4)
 	draw_line(Vector2(720,69),Vector2(720,83),WHITE,2)
 
+func draw_timing():
+	var g=game
+	panel(514,96,412,39)
+	if g.timing_open():
+		txt(532,121,"选击球点",16,CYAN)
+		for i in g.timing_points.size():
+			var x:int=617+i*100
+			var active:bool=g.timing_choice==i
+			small_key(x,105,str(i+1),active)
+			txt(x+30,121,"%.2f m"%g.timing_points[i][0].y,16,LIME if active else WHITE)
+		return
+	var state:="自动选点"
+	if g.jump_order: state="起跳击球"
+	elif g.timing_points.size()==1 and g.timing_choice==0: state="抢最高点"
+	elif g.timing_choice>=0: state="击球点已锁定"
+	var label:="%s    %.2f m"%[state,g.intercept.y]
+	if g.meet<g.earliest_hit or g.meet>=9. or g.meet<g.ball.elapsed: label="已错过预计击球点"
+	txt(720,121,label,16,CYAN,false,true)
+
 func help_screen():
 	draw_rect(Rect2(0,0,1440,810),Color(.01,.04,.1,.68))
 	panel(304,68,832,675,INK,22)
 	stripe(358,135,LIME)
 	txt(406,137,"单打  /  操作指南",32)
 	txt(840,133,"P / Esc   继续     H   返回主菜单",19,LIME)
-	txt(356,185,"球种确定基本方向，WASD 调角度，蓄力定初速。0.6 秒蓄满，松开锁定力度。",19,PALE)
+	txt(356,166,"球种确定基本方向，WASD 调角度，蓄力定初速。0.6 秒蓄满，松开锁定力度。",18,PALE)
+	txt(356,193,"选招后按 1 / 2 / 3 从高到低选击球点。准备时间不足时自动抢能打到的最高点。",17,PALE)
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
 	for i in 5:
@@ -660,8 +692,8 @@ func help_screen():
 		txt(816,y,["高弧线压后场","轻放网前","低弧度快速回球","高点下压，低点改抽挡","网前斜线变向"][i],18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
-		txt(356,534+j*32,["W A S D","方向键","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,534+j*32,["M 开自动启动和回中，关闭后朝落点轻按启动。","选招后只瞄准，按 F 向来球跨一步，退格取消。","跑位、轨迹、对打速度。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+		txt(356,534+j*32,["W A S D","左 Shift","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
+		txt(528,534+j*32,["选招前跑位，选招后瞄准。F 向来球跨一步。","轻点取消选招，按住的 WASD 直接切回移动。","辅助跑位、轨迹、对打速度。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
 	txt(356,695,"U 调试面板    B 骨骼    空格发高球或智能回击，选招后按空格起跳。",17,LIME)
 	txt(356,723,"比分下方显示当前体力 / 上限。冲刺和跳杀更耗体力，疲劳会降低跑速和球速。",16,PALE)
 

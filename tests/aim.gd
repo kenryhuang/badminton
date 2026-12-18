@@ -80,6 +80,39 @@ func check_geometry():
 	g.players[1].position=player.position*mirror
 	check(g.shot_direction(1,point*mirror,F.SMASH,-.3,0.,false).is_equal_approx(late*mirror),"AI contact differs from player")
 
+# Fix the shuttle and vary only the centre of support, including a wide
+# reach where using max(lateral, rear) used to hide small changes in depth.
+func check_rear_contact():
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=false
+	var a=g.players[0]
+	var point:=Vector3(.3,2.40,3.)
+	for width in [.3,1.1]:
+		for aim in [-1.,0.,1.]:
+			var peak:=0.
+			var distance:=0.
+			var pitch:=-90.
+			for depth in [0.,.25,.50,.75,1.]:
+				a.weight_offset=Vector3(0.,0.,depth*.20)
+				a.position=point-Vector3(width,point.y,depth)-a.weight_offset
+				var clear=g.stroke_flight(0,point,F.CLEAR,.5,0.,aim,false)
+				var smash=g.stroke_flight(0,point,F.SMASH,.5,0.,aim,false)
+				var angle:=rad_to_deg(asin(smash.v.normalized().y))
+				check(is_equal_approx(clear.v.length(),44.) and is_equal_approx(smash.v.length()*3.6,300.),"lean changed launch speed")
+				check(angle>pitch and angle<0.,"rear smash did not flatten")
+				for shot in [clear,smash]:
+					while not (shot.landed or shot.hit_net) and shot.elapsed<5.: shot.step()
+				check(clear.peak>peak,"rear clear did not rise")
+				check(smash.landed and -smash.p.z>distance,"rear smash could still hit short")
+				peak=clear.peak
+				distance=-smash.p.z
+				pitch=angle
+				if width==.3:
+					print("Aim %.1f, behind %.2f m, clear apex %.2f m, smash %.2f deg, depth %.2f m"%[aim,depth,peak,pitch,distance])
+	g.reset()
+
 func check_swing_time():
 	# Use the same feed and Space's fixed effort to isolate swing timing.
 	var early:=Vector3.ZERO
@@ -210,6 +243,7 @@ func run():
 		var v2:Vector3=g.player_flight(origin,kind,.5).v
 		check(v1.x<0 and v2.x>0,"steering ignored for "+F.NAMES[kind])
 	check_geometry()
+	check_rear_contact()
 	check_swing_time()
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))
