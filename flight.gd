@@ -106,21 +106,32 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 		NET,CROSS: return clampf(scoop+(9. if kind==NET else 7.)+z*4.+d*8.,-12.,80.)
 	return 0.
 
-static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,behind:=0.)->Vector3:
+# Horizontal contact relative to the player's moving centre, in metres.
+# Positive depth is behind the body. A wide reach limits downward rotation,
+# while an overhead contact out in front allows a steeper swing.
+static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
+	if kind>=SERVE: return angle
+	var behind:=smoothstep(0.,1.25,offset.y)
+	var wide:=smoothstep(.7,1.4,absf(offset.x))
+	var forward:=smoothstep(.6,1.3,-offset.y)
+	var open_face:=maxf(behind,.35*wide)
+	match kind:
+		DROP,SMASH,KILL: return angle*(1.-.55*open_face+.10*forward)
+		CLEAR: return angle+11.*open_face-2.*forward
+		LIFT: return minf(84.,angle+11.*open_face)
+		DRIVE: return angle+1.5*open_face
+		_: return minf(84.,angle+8.*open_face)
+
+static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer))
-	var angle:=elevation(origin,kind,depth,jump)
-	# A late contact behind the shoulder opens the face without adding power.
-	if behind>0. and kind<SERVE:
-		var tilt:=smoothstep(0.,1.25,behind)
-		if kind in [DROP,SMASH,KILL]: angle*=1.-.55*tilt
-		else: angle=minf(84.,angle+tilt*(11. if kind in [CLEAR,LIFT] else 8.))
+	var angle:=contact_pitch(elevation(origin,kind,depth,jump),kind,offset)
 	var pitch:=deg_to_rad(angle)
 	# Project the down-court slope onto the longer diagonal to the net.
 	if kind in [SMASH,KILL]: pitch=atan(tan(pitch)*cos(yaw))
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
-static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,behind:=0.):
-	return new(origin,direction(origin,kind,side,steer,depth,jump,behind)*launch_speed(kind,power))
+static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,offset:=Vector2.ZERO):
+	return new(origin,direction(origin,kind,side,steer,depth,jump,offset)*launch_speed(kind,power))
 
 static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 	var front:=absf(contact.z)<2.18

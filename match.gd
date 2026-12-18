@@ -25,6 +25,7 @@ var replay:=Replay.new()
 const Hud=preload("res://hud.gd")
 const SLOTS=[KEY_SPACE,KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]
 const CHARGE_SECONDS:=.60
+const FORWARD_SWING:=.108
 const STANCE_GAP:=.47
 const ROUND_HEAD_LIMIT:=1.0
 var round_head:=false
@@ -900,19 +901,40 @@ func adjust_angle(key:int,held_delta:float):
 		if (steer_keys.has(KEY_W) or steer_keys.has(KEY_UP)) and (steer_keys.has(KEY_S) or steer_keys.has(KEY_DOWN)): depth_aim=0
 	if held_delta==0: preview_wait=0
 
-func behind_body(p:Vector3)->float:
-	if phase!=PLAY or receiver!=0: return 0.
-	if step_chosen and step_distance>0.: return maxf(0.,p.z-players[0].step_to.z)
-	if assist and not step_chosen: return 0.
-	var offset:Vector3=players[0].contact_offset(p,landing,meet-ball.elapsed)
-	return maxf(0.,offset.z)
+# Preview the intended support position. At impact only the current centre
+# of weight counts, even if the last step has not reached its target.
+func contact_offset(index:int,p:Vector3,preview:bool)->Vector2:
+	var a=players[index]
+	var eta:float=meet-ball.elapsed-delay if preview else 0.
+	if eta<=0.:
+		var gap:Vector3=(p-a.reach_center())*a.side
+		return Vector2(gap.x,gap.z)
+	if index==0 and step_chosen and step_distance>0.:
+		return Vector2(p.x-a.step_to.x,p.z-a.step_to.z)
+	# Express the future contact and landing in the current stance so the
+	# same weight transfer is used for preview and reach planning.
+	var travel:=Vector3.ZERO
+	if index==1 or (on_route() and not step_chosen):
+		travel=Athlete.Footwork.flat(destination-a.position).limit_length(run_speed(index)*eta)
+	var local:Vector3=a.contact_offset(p,landing,eta,travel)
+	return Vector2(local.x,local.z)
+
+func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview:bool)->Vector3:
+	var a=players[index]
+	var jump:bool=jump_order if index==0 else a.footwork.china_jump
+	var offset:=contact_offset(index,p,preview) if kind<F.SERVE else Vector2.ZERO
+	return F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset)
+
+func stroke_flight(index:int,origin:Vector3,kind:int,strength:float,steer:float,depth:float,preview:bool):
+	var axis:=shot_direction(index,origin,kind,steer,depth,preview)
+	return apply_power(F.new(origin,axis*F.launch_speed(kind,strength)),index,kind)
 
 func player_flight(origin:Vector3,kind:int,strength:float):
-	return apply_power(F.shot(origin,kind,1,aim,depth_aim,strength,jump_order,behind_body(origin)),0,kind)
+	return stroke_flight(0,origin,kind,strength,aim,depth_aim,true)
 
 func update_aim_preview(dt:float):
 	# A preselected shot has no contact point until the AI has returned.
-	if not aiming() or (phase==PLAY and receiver!=0):
+	if not aiming() or (phase==PLAY and (receiver!=0 or meet<maxf(earliest_hit,ball.elapsed))):
 		aim_path.clear()
 		return
 	preview_wait-=dt
@@ -958,8 +980,7 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	if index==1: drill_number=0
 	var a=players[index]
 	var origin:Vector3=ball.p
-	var outgoing=player_flight(origin,kind,force_ratio) if index==0 else F.shot(origin,kind,a.side,steer,depth,force_ratio,a.footwork.china_jump and a.position.y>.12)
-	if index==1: apply_power(outgoing,1,kind)
+	var outgoing=stroke_flight(index,origin,kind,force_ratio,aim if index==0 else steer,depth_aim if index==0 else depth,false)
 	# Charge the stroke after launch so a preview never pays for a swing.
 	spend(index,Stamina.shot_cost(kind,force_ratio))
 	var vector:Vector3=outgoing.v
@@ -994,7 +1015,7 @@ func stance_for(a)->int:
 	if dx < -ROUND_HEAD_LIMIT: return BACKHAND
 	# Test the remaining incoming path, not its apex on the opponent's side.
 	# A low left drive still needs the backhand. Once locked, never reclassify.
-	var first:=maxf(reaction+.05,ball.elapsed+(.108 if slot>=0 else F.DT))
+	var first:=maxf(reaction+.05,ball.elapsed+delay+(FORWARD_SWING if slot>=0 else F.DT))
 	var dz:float=(landing.z-a.reach_center().z)*a.side
 	var left_rear:=dz>0. and not Athlete.Footwork.is_lateral(dx,dz)
 	if a.side<0 and not left_rear: return BACKHAND
@@ -1400,7 +1421,7 @@ func lock_stance():
 	var old_round:=round_head
 	if not on_route(): round_head=wants_round_head(players[0],locked_hand)
 	# Late key-down still requires an actual forward swing.
-	earliest_hit=ball.elapsed+.108
+	earliest_hit=ball.elapsed+delay+FORWARD_SWING
 	if earliest_hit>meet:
 		for sample in candidates:
 			if sample[2]>=earliest_hit:
@@ -1508,14 +1529,14 @@ func movement(dt:float):
 			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt
 			if not stepping: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
 			if i==0:
-				var outgoing:=F.direction(intercept,selected,1,aim,depth_aim,jump_order,behind_body(intercept))
+				var outgoing:=shot_direction(0,intercept,selected,aim,depth_aim,true)
 				a.prepare(intercept,planned_hand,until,selected,power,locked_hand!=0,outgoing)
 			else:
 				# Prepare the same face and stroke that the AI will use on contact.
 				var state:int=random.state
 				var choice:=ai_stroke(intercept,expected_velocity)
 				random.state=state
-				var outgoing:=F.direction(intercept,choice[0],-1,choice[2],choice[3])
+				var outgoing:=shot_direction(1,intercept,choice[0],choice[2],choice[3],true)
 				a.prepare(intercept,planned_hand,until,choice[0],choice[1],true,outgoing)
 			if guided and not a.footwork.china_jump: update_approach(a,dt,until,rate)
 		else:
@@ -1668,7 +1689,7 @@ func tick(dt:float,wall_dt:float=-1):
 				if tour and rally==1 and Court.service_out(ball.p,players[server].side,scores[server]):
 					finish(true,"发球区外")
 				else: finish(out,"出界" if out else "落地")
-			elif ball.elapsed>=maxf(meet,earliest_hit)-.004 and (receiver==1 or slot>=0):
+			elif ball.elapsed>=maxf(meet,earliest_hit)-.000001 and (receiver==1 or slot>=0):
 				return_ball()
 				# Leave the shuttle at the strings for the impact frame even
 				# when a low scoop fell on an odd 240 Hz trajectory sample.
@@ -1794,9 +1815,28 @@ func play_sound(idx:int,volume_db:float):
 	sounds[idx].volume_db=volume_db
 	if DisplayServer.get_name()!="headless" and (not automation or recording): sounds[idx].play()
 
+# Per stroke: attempts, net faults and out calls. Count only adjudicated
+# faults, since a predicted out ball can be intercepted before it lands.
+func print_trial_rates(strokes:Array):
+	for team in [0,1,2]:
+		print(["脚本方","AI","双方合计"][team],"（含发球）")
+		var total:=Vector3i.ZERO
+		for kind in F.NAMES.size()+1:
+			var row:=total
+			if kind<F.NAMES.size():
+				row=strokes[0][kind]+strokes[1][kind] if team==2 else strokes[team][kind]
+				total+=row
+			if row.x==0: continue
+			var label:String=F.NAMES[kind] if kind<F.NAMES.size() else "总计"
+			print("%s %d 拍  下网 %d (%.2f%%)  出界 %d (%.2f%%)"%[label,row.x,row.y,100.*row.y/row.x,row.z,100.*row.z/row.x])
+
 func trial():
 	automation=true
 	random.seed=343
+	var strokes:=[[],[]]
+	for team in strokes:
+		team.resize(F.NAMES.size())
+		team.fill(Vector3i.ZERO)
 	var total:=0
 	var counts={}
 	var reasons={}
@@ -1807,6 +1847,7 @@ func trial():
 	for i in points:
 		reset()
 		serve(i%3==0)
+		strokes[server][players[server].struck_kind].x+=1
 		for j in 14400:
 			if phase==OVER: break
 			if receiver==0 and slot<0:
@@ -1823,6 +1864,7 @@ func trial():
 			tick(1.0/120)
 			if rally!=before:
 				var striker=players[1-receiver]
+				strokes[1-receiver][striker.struck_kind].x+=1
 				if last_jump: jumps+=1
 				var technique:String=("正手" if striker.struck_hand>0 else "反手")+F.NAMES[striker.struck_kind]
 				counts[technique]=counts.get(technique,0)+1
@@ -1835,8 +1877,12 @@ func trial():
 			print("timeout ",i,rally)
 			get_tree().quit(1)
 			return
+		var kind:int=players[1-receiver].struck_kind
+		if result=="触网未过": strokes[1-receiver][kind].y+=1
+		elif result=="出界": strokes[1-receiver][kind].z+=1
 		reasons[result]=reasons.get(result,0)+1
 		total+=rally
+	print_trial_rates(strokes)
 	print("max contact error ",worst," miss count ",dist_count)
 	print(points," points; jumps ",jumps," total ",total," best ",best," score ",scores," ",reasons," ",counts)
 	get_tree().quit(0 if total>120 and jumps>0 and dist_count==0 and counts.size()==18 and scores[0]>0 and scores[1]>0 else 2)

@@ -255,20 +255,23 @@ func covers(p:Vector3)->bool:
 
 # Plan only a planted step. The arm IK correction must never feed back
 # into the next frame's coverage or a distant target could pull us along.
-func plant_offset(p:Vector3,landing:Vector3)->Vector3:
+func plant_offset(p:Vector3,landing:Vector3,support:Vector3=stride)->Vector3:
 	var v:=to_local(p)
 	v.y=0.
 	# Check eligibility from the supporting stance, before this lunge.
 	# A drive can be intercepted in front while its landing is behind us.
 	# Testing the moving centre again would cancel the step midway.
-	if not inside_radius(to_local(landing)-stride) and not inside_radius(v-stride):
-		return stride
+	if not inside_radius(to_local(landing)-support) and not inside_radius(v-support):
+		return support
 	var amount:=smoothstep(.84,1.53,v.length())
-	return stride.lerp(v.normalized()*MAX_TRANSFER,amount)
+	return support.lerp(v.normalized()*MAX_TRANSFER,amount)
 
-func contact_offset(p:Vector3,landing:Vector3,eta:float)->Vector3:
-	var transfer:=weight_offset.move_toward(plant_offset(p,landing),maxf(0.,eta)*TRANSFER_SPEED)
-	return to_local(p)-transfer
+func contact_offset(p:Vector3,landing:Vector3,eta:float,travel:=Vector3.ZERO)->Vector3:
+	# A completed run no longer carries the current stride into the swing.
+	var support:=Vector3.ZERO if not travel.is_zero_approx() else stride
+	var goal:=plant_offset(p-travel,landing-travel,support)
+	var transfer:=weight_offset.move_toward(goal,maxf(0.,eta)*TRANSFER_SPEED)
+	return to_local(p-travel)-transfer
 
 func can_intercept(p:Vector3,landing:Vector3,eta:float)->bool:
 	return inside_radius(contact_offset(p,landing,eta))

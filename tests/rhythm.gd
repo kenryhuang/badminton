@@ -141,7 +141,7 @@ func recover(auto_move:bool):
 
 # A fast drive catches the stationary opponent behind the shoulder.
 # Both replies use the normal swing, flight, interception and scoring path.
-func pressured_reply(fast:bool,dt:float):
+func pressured_reply(fast:bool,dt:float,wide:=false):
 	g.reset()
 	g.random.seed=4
 	g.phase=g.PLAY
@@ -165,7 +165,7 @@ func pressured_reply(fast:bool,dt:float):
 	g.begin_charge(3 if fast else 1)
 	g.charging=false
 	g.power=.47 if fast else .25
-	g.aim=-.70 if fast else -.62
+	g.aim=-.70 if wide else (-.65 if fast else -.62)
 	g.depth_aim=.01
 	for i in 480:
 		g.tick(dt,dt)
@@ -188,7 +188,8 @@ func pressured_reply(fast:bool,dt:float):
 			check(absf(g.reaction-maxf(wait+.075,read))<=dt+.001,"charged reaction twice")
 			check(absf(g.ball.elapsed-dt+a.footwork.drive_start-g.reaction)<.002,"split deadline counted twice")
 	check(restarted,"did not restart after recovery")
-	if fast: check(g.rally==2 and g.phase==g.OVER and g.winner==0 and g.result=="落地","reached a passing drive too soon")
+	if wide: check(g.rally==2 and g.phase==g.OVER and g.winner==1 and g.result=="出界","wide drive was steered back in")
+	elif fast: check(g.rally==2 and g.phase==g.OVER and g.winner==0 and g.result=="落地","reached a passing drive too soon")
 	else: check(g.rally==3,"failed to use time on the high clear")
 	print("AI support %.3f s, remaining %.3f s, fast "%[old.push_at(),wait],fast," contacts ",g.rally)
 
@@ -245,6 +246,7 @@ func run():
 	balance_load()
 	for dt in [DT,DT*2.]:
 		pressured_reply(true,dt)
+		pressured_reply(true,dt,true)
 		pressured_reply(false,dt)
 	for dt in [DT,DT*2.]:
 		for seed_value in [157,4]:

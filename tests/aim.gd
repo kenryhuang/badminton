@@ -57,6 +57,64 @@ func take_shot(direction:int)->Vector3:
 	print("launch ",direction," yaw %.2f elevation %.2f landing "%[rad_to_deg(atan2(g.ball.v.x,-g.ball.v.z)),g.pitch],g.landing)
 	return Vector3(g.landing.x,-g.landing.z,g.launch/3.6)
 
+func check_geometry():
+	var point:=Vector3(.3,2.37,4.)
+	var player=g.players[0]
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=true
+	player.position=Vector3(0.,0.,4.4)
+	var normal:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	player.position.z=5.1
+	var front:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	player.position=Vector3(-.9,0.,4.4)
+	var wide:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	player.position=Vector3(0.,0.,3.)
+	var late:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	check(front.y<normal.y and normal.y<wide.y and wide.y<late.y and late.y<0.,"contact geometry lost the smash angle")
+	check(is_equal_approx(atan2(front.x,-front.z),atan2(late.x,-late.z)),"stance changed horizontal aim")
+	g.assist=false
+	check(late.is_equal_approx(g.shot_direction(0,point,F.SMASH,.3,0.,false)),"assist changed a real contact")
+	var mirror:=Vector3(-1,1,-1)
+	g.players[1].position=player.position*mirror
+	check(g.shot_direction(1,point*mirror,F.SMASH,-.3,0.,false).is_equal_approx(late*mirror),"AI contact differs from player")
+
+func check_swing_time():
+	# Use the same feed and Space's fixed effort to isolate swing timing.
+	var early:=Vector3.ZERO
+	var pitch:=0.
+	for wait in [0.,2.1,2.4]:
+		g.server=1
+		g.reset()
+		g.assist=false
+		g.phase=g.PLAY
+		g.receiver=0
+		g.players[0].position=Vector3(0,0,5.15)
+		var feed=F.shot(Vector3(.3,2.42,-4.5),F.CLEAR,-1,0.,0.,.5)
+		g.ball=feed
+		g.plan()
+		for i in roundi(wait/F.DT): g.tick(F.DT,F.DT)
+		tap(KEY_SPACE)
+		var ready:float=feed.elapsed+g.FORWARD_SWING
+		g.update_aim_preview(1.)
+		var preview:Vector3=g.aim_velocity
+		if wait==2.4: check(g.aim_path.is_empty(),"expired contact still shown")
+		for i in 700:
+			if g.rally or g.phase!=g.PLAY: break
+			g.tick(F.DT,F.DT)
+		if wait==2.4:
+			check(g.rally==0 and feed.landed,"late swing rescued a landed shuttle")
+			continue
+		check(g.rally==1 and feed.elapsed>=ready and g.start==feed.p,"strike before swing or away from shuttle")
+		check(g.players[0].struck_kind==F.CLEAR and is_equal_approx(g.launch,158.4),"timing changed power")
+		check(preview.is_equal_approx(g.ball.v),"timed return differs from preview")
+		if wait==0.:
+			early=g.start
+			pitch=g.pitch
+		else:
+			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>pitch,"late contact did not follow the falling shuttle")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -151,5 +209,7 @@ func run():
 		g.aim=1
 		var v2:Vector3=g.player_flight(origin,kind,.5).v
 		check(v1.x<0 and v2.x>0,"steering ignored for "+F.NAMES[kind])
+	check_geometry()
+	check_swing_time()
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))
