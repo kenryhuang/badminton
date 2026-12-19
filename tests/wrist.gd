@@ -74,7 +74,7 @@ func run():
 		for h in [1,-1]:
 			for k in F.DATA.size():
 				if k>=F.SERVE and h<0: continue
-				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,1.09,1.09][k]
+				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,2.36,1.09,1.09][k]
 				var p:Vector3=a.to_global(Vector3(h*.47,height,-.51 if height>=1.8 else -.92))
 				a.reset_motion()
 				a.serving=k>=F.SERVE

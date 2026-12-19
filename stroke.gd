@@ -97,6 +97,14 @@ static func align_contact(hit:Chain,direction:Vector3):
 	hit.fore=hit.fore.rotated(ray,roll)
 	hit.shaft=hit.shaft.rotated(ray,roll)
 
+# Cut across the cork. Roll both links about the elbow-to-contact
+# line so the strings still meet the shuttle at the same instant.
+static func slice_face(hit:Chain,h:int,power:float):
+	var ray:=(FOREARM*hit.fore+LENGTH*hit.shaft).normalized()
+	var angle:=h*deg_to_rad(lerpf(13.,21.,power))
+	hit.fore=hit.fore.rotated(ray,angle)
+	hit.shaft=hit.shaft.rotated(ray,angle)
+
 # Author the forearm and its axial roll. The thumb side of the hand
 # carries the handle throughout. No independent string rotation.
 static func held(upper:Vector3,fore:Vector3,back:Vector3,tilt:float,turn:float)->Chain:
@@ -172,6 +180,7 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 	var time:=t/strength
 	var through:=.052
 	var forward:=Vector3(0,.10,-.995).normalized()
+	if kind==F.SLICE: forward=Vector3(-.24,-.075,-1.).normalized()
 	# Keep the elbow at its impact direction during the turnover.
 	if time<through:
 		var u:=time/through
@@ -333,6 +342,10 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 			travel=Vector3(-.58*h,-.18,-1.)
 			amount=.58
 			roll=1.22
+		F.SLICE:
+			travel=Vector3(-.85*h,-.46,-1.)
+			amount=.72
+			roll=1.12
 		F.DRIVE:
 			travel=Vector3(-.35*h,.05,-1.)
 			amount=.59
@@ -433,8 +446,10 @@ static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,ki
 		var drop:=Chain.new(Vector3(-.60,.59,.57),Vector3(.63,-.46,.87),
 			Vector3(.14,-.93,.34),1.14)
 		if kind==F.DROP: drop=blend(drop,ready,.24)
-		if t<-.108: return blend(ready,drop,smoothstep(-.19,-.108,t),true)
-		return blend(drop,lag,smoothstep(-.108,start,t),true)
+		# Start turning the angled strings earlier on a backhand slice.
+		var folded:=-.121 if kind==F.SLICE else -.108
+		if t<folded: return blend(ready,drop,smoothstep(-.19,folded,t),true)
+		return blend(drop,lag,smoothstep(folded,start,t),true)
 	var through:=whip(hit,h,style,kind,end,effort)
 	if back:
 		# Fold towards guard after braking without a second sweep.

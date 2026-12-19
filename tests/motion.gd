@@ -248,7 +248,7 @@ func run_test():
 		for h in [1,-1]:
 			for shot in F.DATA.size():
 				if shot>=F.SERVE and h<0: continue
-				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,1.09,1.09][shot]
+				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,2.36,1.09,1.09][shot]
 				var point:=Vector3(h*.47,height,-.51 if height>1.8 else -.92)
 				if shot>=F.SERVE: point=Vector3(.206,1.09,-.575)
 				var world:Vector3=player.to_global(point)
@@ -273,7 +273,7 @@ func run_test():
 					check_grip(player,socket.basis)
 					check(-hand.y.dot(fore)>.999 and absf(fore.dot(socket.basis.z))<.001,"bent wrist")
 					var rotation:=hand.get_rotation_quaternion()
-					if j> -65: check(rotation.angle_to(last_hand)<deg_to_rad(34.),"grip flipped")
+					if j> -65: check(rotation.angle_to(last_hand)<deg_to_rad(34.),"grip flipped team %d hand %d kind %d frame %d angle %.1f"%[team,h,shot,j,rad_to_deg(rotation.angle_to(last_hand))])
 					last_hand=rotation
 					var tip:=socket*Vector3(0,.535,0)
 					check(tip.is_finite(),"invalid pose")

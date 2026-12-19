@@ -5,8 +5,8 @@ const DT := 1.0/240
 # Quadratic drag (1/m). Without gravity speed falls as v0 * exp(-K * distance).
 const K := 0.22
 const GRAV := Vector3(0,-9.81,0)
-const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","高发球","短发球"]
-enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SERVE, SHORT }
+const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","劈吊","高发球","短发球"]
+enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SLICE, SERVE, SHORT }
 # Speeds at 0%, 10%, 50%, 100% charge (km/h), then steering limit (degrees).
 # Keep touch shots slow enough to play just over the net.
 const MAX_KMH:=350.
@@ -23,6 +23,7 @@ const DATA := [
 	[19.8,22.32,32.4,46.8,57.],    # cross
 	[72.,100.,200.,300.,35.],      # kill
 	[28.8,33.84,54.,93.6,26.],     # block
+	[56.,61.4,86.,134.,24.],     # slice at a 4.5 m contact depth
 	[90.,100.,144.,210.,21.],      # high serve
 	[32.4,35.64,48.6,64.8,32.]     # short serve
 ]
@@ -34,7 +35,16 @@ var hit_net := false
 var landed := false
 var peak := 0.0
 
-func _init(origin:Vector3, velocity:Vector3):
+# A gameplay approximation of the extra downward bend from a cut.
+# Apply it continuously, including before the tape and in predictions.
+var cut:=0.
+var slice_brake:=0.
+
+func _init(origin:Vector3, velocity:Vector3, slice_force:=0.):
+	cut=clampf(slice_force,0.,1.)
+	# Horizontal damping in 1/s. Match the steeper launch speed curve
+	# above half charge without slowing the initial flight to the tape.
+	slice_brake=11.*cut+3.4*maxf(0.,cut-.5)
 	p=origin
 	v=velocity
 	peak=p.y
@@ -42,12 +52,23 @@ func _init(origin:Vector3, velocity:Vector3):
 static func tape(x:float)->float:
 	return Court.height(x)
 
+# Ease in over the first 12 cm beyond the tape, in either court.
+# Only the horizontal motion is braked. The shuttle keeps dropping.
+func slice_drag(z:float,velocity:Vector3)->Vector3:
+	var gain:=smoothstep(0.,.12,z*signf(velocity.z))
+	return Vector3(velocity.x,0.,velocity.z)*(slice_brake*gain)
+
 func step()->void:
 	if landed or hit_net: return
 	var start:=p
-	var mid:=v+(GRAV-K*v.length()*v)*(.5*DT)
+	var acceleration:=GRAV*(1.+cut)
+	var first:=acceleration-K*v.length()*v
+	if slice_brake>0.: first-=slice_drag(p.z,v)
+	var mid:=v+first*(.5*DT)
+	var change:=acceleration-K*mid.length()*mid
+	if slice_brake>0.: change-=slice_drag(p.z+mid.z*.5*DT,mid)
 	p+=mid*DT
-	v+=(GRAV-K*mid.length()*mid)*DT
+	v+=change*DT
 	elapsed+=DT
 	peak=maxf(peak,p.y)
 	if start.z*p.z<=0 and start.z!=p.z and net_height<0:
@@ -61,12 +82,17 @@ func step()->void:
 		p=start.lerp(p,clampf((start.y-.02)/(start.y-p.y),0,1))
 		landed=true
 
-static func launch_speed(kind:int,power:float)->float:
+static func launch_speed(kind:int,power:float,contact_z:=4.5)->float:
 	var row:Array=DATA[kind]
 	var t:=clampf(power,0.,1.)
-	if t<=.1: return lerpf(row[0],row[1],t/.1)/3.6
-	if t<=.5: return lerpf(row[1],row[2],(t-.1)/.4)/3.6
-	return lerpf(row[2],row[3],(t-.5)/.5)/3.6
+	var kmh:float
+	if t<=.1: kmh=lerpf(row[0],row[1],t/.1)
+	elif t<=.5: kmh=lerpf(row[1],row[2],(t-.1)/.4)
+	else: kmh=lerpf(row[2],row[3],(t-.5)/.5)
+	# Compensate for drag on the way to the tape. Midcourt requires a
+	# shorter cut than the back line at the same requested pressure.
+	if kind==SLICE: kmh*=exp(K*(clampf(absf(contact_z),2.18,7.)-4.5))
+	return kmh/3.6
 
 # Signed world-space bearing, measured from the forward direction of each side.
 static func bearing(origin:Vector3,kind:int,steer:float)->float:
@@ -103,23 +129,26 @@ static func defense_speed_limit(origin:Vector3,kind:int,strength:float)->float:
 
 # With a launch slope m, gravity costs drop * (1 + m²). Use the
 # lower-angle root, allowing a soft block to lift more than a drive.
-static func defense_pitch(origin:Vector3,kind:int,yaw:float,speed:float,depth:float)->float:
+static func net_pitch(origin:Vector3,yaw:float,speed:float,clearance:float,cut:=0.)->float:
 	var distance:=maxf(.15,absf(origin.z)/cos(yaw))
 	var net_x:=origin.x+distance*sin(yaw)
-	var clearance:=DRIVE_CLEARANCE if kind==DRIVE else BLOCK_CLEARANCE
 	var rise:=tape(net_x)+clearance-origin.y
 	var slope:=rise/distance
 	for i in 3:
 		# Estimate the mean slope again after accounting for gravity.
 		var mean:=lerpf(rise/distance,slope,.5)
 		var rate:=2.*K*sqrt(1.+mean*mean)
-		var drop:=drop_factor(distance,rate)/(speed*speed)
+		var drop:=(1.+cut)*drop_factor(distance,rate)/(speed*speed)
 		var disc:=distance*distance-4.*drop*(rise+drop)
 		if disc<=0.:
 			slope=distance/(2.*drop)
 			break
 		slope=2.*(rise+drop)/(distance+sqrt(disc))
-	return clampf(rad_to_deg(atan(slope)),-20.,65.)+clampf(depth,-1.,1.)*(3. if kind==DRIVE else 7.)
+	return rad_to_deg(atan(slope))
+
+static func defense_pitch(origin:Vector3,kind:int,yaw:float,speed:float,depth:float)->float:
+	var clearance:=DRIVE_CLEARANCE if kind==DRIVE else BLOCK_CLEARANCE
+	return clampf(net_pitch(origin,yaw,speed,clearance),-20.,65.)+clampf(depth,-1.,1.)*(3. if kind==DRIVE else 7.)
 
 static func drive_pitch(origin:Vector3,yaw:float,speed:float)->float:
 	var distance:=maxf(.15,absf(origin.z)/cos(yaw))
@@ -192,10 +221,18 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		DRIVE: return angle+.4*open_face
 		_: return minf(84.,angle+8.*open_face)
 
-static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false)->Vector3:
+static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer))
 	var angle:float
-	if one_step and kind in [DRIVE,BLOCK] and speed>0.:
+	if kind==SLICE:
+		var cut:=clampf(charge,0.,1.)
+		if speed<=0.: speed=launch_speed(SLICE,cut,origin.z)
+		# Aim relative to the actual crossing point. A late or wide
+		# contact opens the face slightly, making the shot less tight.
+		var open:=maxf(rear_reach(offset.y),.4*smoothstep(.7,1.4,absf(offset.x)))
+		var gap:=lerpf(.185,.09,cut)+.14*open+.115*clampf(depth,-1.,1.)
+		angle=net_pitch(origin,yaw,speed,gap,cut)
+	elif one_step and kind in [DRIVE,BLOCK] and speed>0.:
 		angle=defense_pitch(origin,kind,yaw,speed,depth)
 	else:
 		angle=contact_pitch(elevation(origin,kind,depth,jump,yaw,speed),kind,offset)
@@ -205,8 +242,9 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
 static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,offset:=Vector2.ZERO):
-	var speed:=launch_speed(kind,power)
-	return new(origin,direction(origin,kind,side,steer,depth,jump,offset,speed)*speed)
+	var speed:=launch_speed(kind,power,origin.z)
+	var axis:=direction(origin,kind,side,steer,depth,jump,offset,speed,false,power)
+	return new(origin,axis*speed,clampf(power,0.,1.) if kind==SLICE else 0.)
 
 static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 	var front:=absf(contact.z)<2.18
@@ -218,7 +256,7 @@ static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 		2: return NET if front else (DROP if high else BLOCK)
 		3: return BLOCK if front else DRIVE
 		4: return (KILL if front else SMASH) if high else (BLOCK if front else DRIVE)
-		5: return CROSS if front else (DROP if high else BLOCK)
+		5: return CROSS if front else (SLICE if high else BLOCK)
 	if high and front: return KILL
 	if fast or (wide and contact.y<1.35): return BLOCK if front else DRIVE
 	if front: return NET if contact.y>1.1 else LIFT

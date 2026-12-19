@@ -17,6 +17,7 @@ const STEP_SPEED:=6.2
 var height_m:=1.80
 var chasse_frequency:=1.
 var crossover_length:=1.
+var max_step_hz:=6.0
 var push_strength:=1.
 var braking_strength:=1.
 var step_ratio:=1.0
@@ -138,6 +139,10 @@ func rear_jump_height()->float:
 	var push:=clampf((launch_time-PUSH_START)/-PUSH_START,0.,1.)
 	return lerpf(loaded,.909,push*push*(1.5-.5*push))
 
+# Forward projection between consecutive alternating crossover plants.
+func crossover_limit()->float:
+	return minf(step_limit(),1.75*height_m/1.80*crossover_length)
+
 func step_limit()->float:
 	return clampf(height_m*step_ratio,0.,STEP_LIMIT)
 
@@ -181,9 +186,16 @@ func release_step(dt:float):
 	if step_blend<=0.: step_duration=0.
 
 func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.,pad:=false):
+	var credit:=footwork.landing_credit(self,landing)
 	footwork=Footwork.new()
+	footwork.landing_split=credit
 	footwork.malay_pad=pad
 	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
+	if credit>0. and footwork.active:
+		footwork.amount=1.
+		footwork.shoes.assign(footwork.initial)
+		footwork.angles.assign(footwork.start_angle)
+		footwork.knee_yaw.assign(footwork.start_angle)
 	# The opponent's contact frame still poses both players before the
 	# first movement tick. Do not release this new split as old recovery.
 	approaching=footwork.active
@@ -336,7 +348,7 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	if h>0 and position.y>.12 and (shot==F.SMASH or launch_time>=0.):
 		landing_span=sqrt(2.*position.y/JUMP_G)
 		split_stance=0. if footwork.china_jump else 1.
-	if h>0 and shot in [F.CLEAR,F.SMASH,F.DROP]: footwork.begin_exchange(self)
+	if h>0 and shot in [F.CLEAR,F.SMASH,F.DROP,F.SLICE]: footwork.begin_exchange(self)
 	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO,hit if shot<F.SERVE else Vector3.ZERO)
 	approach_velocity=Vector3.ZERO
 	struck_power=strength
@@ -640,7 +652,7 @@ func pose(dt:float,jump_planned:=false):
 			t=lerpf(0.,t,phase)
 	readiness=move_toward(readiness,prep,dt*5.4)
 	var smash:=shot==F.SMASH and overhead and h>0
-	var half_side:=overhead and h>0 and shot in [F.CLEAR,F.SMASH]
+	var half_side:=overhead and h>0 and shot in [F.CLEAR,F.SMASH,F.SLICE]
 	var land:=strike_age-landing_span
 	# Jump clears and smashes share the leg drive. Keep the last stride
 	# until the rear foot arrives, and leave China jump footwork intact.
@@ -685,6 +697,7 @@ func pose(dt:float,jump_planned:=false):
 		twist*=.78
 		final_yaw*=.67
 	if shot==F.DROP: final_yaw*=.64
+	elif shot==F.SLICE: final_yaw*=.84
 	var yaw:=lerpf(twist,final_yaw,release)*weight
 	var hip_set:=twist*.52*weight
 	var chest_set:=twist*weight
@@ -721,7 +734,7 @@ func pose(dt:float,jump_planned:=false):
 	# in player-local coordinates so the strings still meet the shuttle.
 	var contact_depth:=point.z
 	var rear:=smoothstep(.02,1.15,contact_depth)*drive if not service else 0.
-	if overhead and shot in [F.CLEAR,F.SMASH]:
+	if overhead and shot in [F.CLEAR,F.SMASH,F.SLICE]:
 		contact_depth-=weight_offset.z
 		rear=F.rear_reach(contact_depth)*drive
 	var stretch:=smoothstep(.82,1.5,Vector2(point.x,point.z).length())*drive if not service else 0.
@@ -765,6 +778,8 @@ func pose(dt:float,jump_planned:=false):
 				roll+=.045*drive
 			F.DROP:
 				lean+=.08*load-.04*finish
+			F.SLICE:
+				lean+=.105*load-.135*finish
 			F.LIFT:
 				lean-=.12*load
 				lean+=.16*finish
@@ -1177,6 +1192,7 @@ func pose(dt:float,jump_planned:=false):
 			var impact:=forehand_contact if follow else null
 			if impact==null:
 				impact=Stroke.forehand_impact(point-right)
+				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
 			key=Stroke.forehand(t,ready,impact,shot,power,jump_weight)
 		elif side_drive:
@@ -1196,6 +1212,7 @@ func pose(dt:float,jump_planned:=false):
 				var face:=-outgoing.slide(Vector3.UP if overhead else impact.shaft)
 				if face.is_zero_approx(): face=Vector3.BACK
 				Stroke.align_contact(impact,face*(-1 if shot==F.SHORT else h))
+				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
 			key=Stroke.sample(style,h,t,ready,impact,power,shot,reach_early)
 	shoulder_position=right

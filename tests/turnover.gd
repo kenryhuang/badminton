@@ -16,7 +16,7 @@ func run():
 	root.add_child(a)
 	a.position=Vector3(0.,0.,3.)
 	for h in [1,-1]:
-		for kind in [F.DRIVE,F.CLEAR,F.SMASH,F.DROP,F.LIFT,F.NET,F.BLOCK,F.KILL]:
+		for kind in [F.DRIVE,F.CLEAR,F.SMASH,F.DROP,F.SLICE,F.LIFT,F.NET,F.BLOCK,F.KILL]:
 			var p:=Vector3(h*.47,2.37,-.51)
 			if kind==F.DRIVE: p=Vector3(h*1.12,1.37,-.19)
 			if kind in [F.NET,F.BLOCK,F.LIFT]: p=Vector3(h*.62,.93,-.84)

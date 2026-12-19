@@ -11,7 +11,38 @@ func finish(f):
 	while not (f.landed or f.hit_net) and f.elapsed<5.: f.step()
 	return f
 
+func check_slice():
+	var high:=Vector3(.3,2.4,4.5)
+	check(F.choose(2,high,Vector3.DOWN)==F.DROP,"K changed")
+	check(F.choose(5,high,Vector3.DOWN)==F.SLICE,"O must slice")
+	check(F.choose(5,Vector3(.3,2.4,1.8),Vector3.DOWN)==F.CROSS,"front O changed")
+	for z in [2.2,3.5,5.2,6.5]:
+		for y in [1.95,2.45,2.85]:
+			for steer in [-.65,0.,.65]:
+				var origin:=Vector3(-1.5*signf(steer),y,z)
+				var last_depth:=INF
+				var previous_launch:=0.
+				var last_time:=INF
+				var last_speed:=0.
+				for q in [0.,.25,.5,.75,1.]:
+					var f=F.shot(origin,F.SLICE,1,steer,0.,q)
+					check(f.v.length()>previous_launch,"stronger cut lost launch speed")
+					previous_launch=f.v.length()
+					while f.net_height<0. and f.elapsed<3. and not f.landed: f.step()
+					var at:float=f.elapsed
+					finish(f)
+					var tag:=" y %.2f z %.1f aim %.2f charge %.2f"%[y,z,steer,q]
+					check(f.landed and f.net_height>1.55 and f.net_height<1.8,"slice clearance"+tag)
+					check(-f.p.z<last_depth and -f.p.z>.35,"slice depth"+tag)
+					check(f.elapsed-at<last_time and -f.v.y>last_speed,"slice drop rate"+tag)
+					last_depth=-f.p.z
+					last_time=f.elapsed-at
+					last_speed=-f.v.y
+					if z==5.2 and y==2.45 and steer==0.:
+						print("Slice %.0f%% depth %.2f m, after tape %.3f s, down %.2f m/s"%[q*100,last_depth,last_time,last_speed])
+
 func _init():
+	check_slice()
 	for kind in [F.SMASH,F.DRIVE,F.KILL,F.CLEAR,F.SERVE]:
 		check(is_equal_approx(F.launch_speed(kind,.1)*3.6,100.),"10% launch "+F.NAMES[kind])
 	for pair in [[0.,80.],[.1,100.],[.25,175.],[.5,300.],[.75,325.],[1.,350.]]:
@@ -33,9 +64,9 @@ func _init():
 					check(is_equal_approx(v.length(),F.launch_speed(k,level)),"aim changed speed")
 					check(v.length()*3.6<=350.001,"launch cap "+F.NAMES[k])
 					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
-					if k==F.DRIVE:
-						check(is_equal_approx(atan2(v.x,-v.z),atan2(unit.x,-unit.z)),"drive changed yaw")
-						if d==0: check(v.y<0.,"high drive should angle down")
+					if k in [F.DRIVE,F.SLICE]:
+						check(is_equal_approx(atan2(v.x,-v.z),atan2(unit.x,-unit.z)),"charge changed yaw")
+						if k==F.DRIVE and d==0: check(v.y<0.,"high drive should angle down")
 					else: check(v.normalized().distance_to(unit)<.00001,"power changed direction")
 					if k in [F.CLEAR,F.LIFT]: check(v.y>0,"upward stroke")
 					if k in [F.DROP,F.SMASH,F.KILL]: check(v.y<0,"downward stroke")

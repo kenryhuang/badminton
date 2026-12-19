@@ -44,6 +44,26 @@ func feed_set(mode:int):
 		if mode in [1,2,5,8]: check(f.peak>4. and f.p.z>5.5,"short clear")
 	check(lanes.size()==count,"missing directions "+str(mode))
 
+func slice_targets():
+	var m=g.multi
+	for mode in [M.DROPS,M.FOUR,M.SIX]:
+		m.mode=mode
+		for side in [-1.,1.]:
+			var origin:=Vector3(side*1.97,2.4,5.45)
+			var previous_speed:=0.
+			var previous_depth:=INF
+			for q in [0.,.25,.5,.75,1.]:
+				var target:Vector3=m.control_target(origin,-1.,F.SLICE,q)
+				var f=g.stroke_flight(0,origin,F.SLICE,q,-1.,0.,true,1)
+				check(f.v.length()>previous_speed,"stronger guided slice lost speed")
+				previous_speed=f.v.length()
+				while not f.landed and not f.hit_net and f.elapsed<3.: f.step()
+				check(f.landed and f.p.distance_to(target)<.05,"slice missed training marker")
+				if mode==M.DROPS: check(-f.p.z<previous_depth,"heavy slice must finish closer to the net")
+				else: check(absf(f.p.z+1.36)<.05,"slice moved fixed training target")
+				previous_depth=-f.p.z
+	m.mode=M.MENU
+
 func session(i:int):
 	tap(KEY_1+i-1)
 	var m=g.multi
@@ -64,6 +84,7 @@ func session(i:int):
 			if i==4 and m.kind==F.BLOCK:
 				check(g.intercept.z>2.50 and g.intercept.y<1.60,"waist intercepted too early")
 			var slot:int=[0,1,2,2,2,4,2,3,2 if m.net_follow else 4][i]
+			if (i==2 and returns%2==1) or i==4: slot=5
 			tap(g.SLOTS[slot])
 			g.power=.64 if i==1 else .5
 			if i in [1,7,8]: g.aim=-.55*signf(g.intercept.x)
@@ -71,13 +92,55 @@ func session(i:int):
 		if g.phase==g.PLAY and prev!=g.rally and g.receiver==1:
 			returns+=1
 			if m.fixed(): check(g.landing.distance_to(m.control_target(g.start,0.))<.08,"lost fixed target")
-			if i==2: check(absf(g.landing.x)>1.7 and absf(g.landing.z)<1.8,"short target")
+			if i==2:
+				var shot:=F.SLICE if returns%2==0 else F.DROP
+				check(g.players[0].struck_kind==shot,"K/O selection in drop drill")
+				var goal:Vector3=m.control_target(g.start,1. if shot==F.SLICE else -1.,shot,.5)
+				check(g.landing.distance_to(goal)<.08,"lost drop lane or depth")
 		prev=g.rally
 		if m.feeds>=5: break
 	check(not stopped,"coach moved off station")
 	check(m.feeds>=5 and returns>=2 and m.hits>=2,"failed to continue "+str(i))
 	if i==8: check(net,"missing block after smash")
 	print("Practice ",i," feeds ",m.feeds," hits ",m.hits," best ",m.longest)
+
+func smash_follow(side:int,manual:bool):
+	tap(KEY_8)
+	g.assist=true
+	g.random.seed=37
+	g.multi.rng.seed=982
+	g.multi.target.x=absf(g.multi.target.x)*side
+	for i in 1600:
+		g.tick(F.DT,F.DT)
+		if g.phase==g.PLAY and g.receiver==0 and g.slot==-1:
+			tap(KEY_I)
+			tap(KEY_SPACE)
+			g.power=1.
+		if g.phase==g.PLAY and g.receiver==1 and g.rally>=2: break
+	var a=g.players[0]
+	check(g.last_jump and a.struck_kind==F.SMASH,"missing jump smash")
+	var start:Vector3=a.position.slide(Vector3.UP)
+	var block:=-1.
+	var left:=-1.
+	var right:=-1.
+	var move:=-1.
+	g.assist=not manual
+	for i in 420:
+		g.tick(F.DT,F.DT)
+		var t:float=(i+1)*F.DT
+		if g.receiver==0 and block<0.:
+			block=t
+			if manual: tap(KEY_UP)
+			tap(KEY_K)
+		if left<0. and a.to_global(a.rig.get_bone_global_pose(a.bones["ShoeL"]).origin).y<=.113: left=t
+		if right<0. and a.to_global(a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin).y<=.113: right=t
+		if move<0. and start.distance_to(a.position.slide(Vector3.UP))>.01:
+			move=t
+			check(a.footwork.landing_split>.95,"repeated full split after landing")
+		if g.rally>=4 or g.phase!=g.PLAY: break
+	check(block>0. and block<left and left<right and right<move,"incorrect smash landing order")
+	check(move<left+.125 and g.rally>=4,"slow or missed net follow-up")
+	g.assist=true
 
 func run():
 	g=load("res://tour.tscn").instantiate()
@@ -87,6 +150,7 @@ func run():
 	g.set_physics_process(false)
 	tap(KEY_G)
 	check(g.multi!=null and g.multi.mode==0 and not g.menu.visible,"G menu")
+	slice_targets()
 	var click:=InputEventMouseButton.new()
 	click.position=g.hud.training_rect(5).get_center()
 	click.button_index=MOUSE_BUTTON_LEFT
@@ -99,6 +163,8 @@ func run():
 	for i in range(1,9):
 		feed_set(i)
 		session(i)
+	smash_follow(-1,false)
+	smash_follow(1,true)
 	tap(KEY_3)
 	tap(KEY_N)
 	check(g.multi.fixed_side==1 and g.players[1].position.x>0.,"switch station")

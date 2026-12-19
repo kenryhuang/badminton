@@ -8,7 +8,7 @@ const INK=Color("061329")
 const CYAN=Color("53dbff")
 const LIME=Color("c4ff4e")
 const RED=Color("ff735c")
-const MID=["高远","吊球","平抽","杀球"]
+const MID=["高远球","吊球","平抽","杀球","劈吊"]
 const FRONT=["挑球","搓球","抽挡","扑球","勾球"]
 var game
 var cn:=SystemFont.new()
@@ -125,7 +125,7 @@ func training_menu():
 	txt(304,132,"多球练习",35)
 	txt(304,164,"选择项目后连续喂球，失误自动补球",17,PALE)
 	txt(854,133,"按 1 – 8 或点击选择",19,CYAN)
-	var lines:=["左右后场随机来球，连续回高远","两侧后场起球，直线或斜线吊网前","控回固定网前点，跑动接四角","四角加左右腰部，控回同一点","左右后场连续喂高球，跑动下压","左右两侧直线、斜线随机来球","两侧快速对抽，可变换抽挡","后场杀球，跟进处理网前挡球"]
+	var lines:=["左右后场随机来球，连续回高远","两侧后场起球，吊球或劈吊选边","控回固定网前点，跑动接四角","四角加左右腰部，控回同一点","左右后场连续喂高球，跑动下压","左右两侧直线、斜线随机来球","两侧快速对抽，可变换抽挡","后场杀球，跟进处理网前挡球"]
 	var focus:=training_pick(get_local_mouse_position())
 	for i in 8:
 		var cell:=training_rect(i)
@@ -160,7 +160,7 @@ func draw_training(live:bool,incoming:bool):
 	if g.panels_hidden(): return
 	if m.fixed(): training_marker(m.control_target(Vector3.ZERO,0.))
 	elif m.mode==m.DROPS:
-		for side in [-1,1]: training_marker(m.control_target(Vector3.ZERO,side))
+		for side in [-1,1]: training_marker(m.control_target(Vector3.ZERO,side,g.selected if incoming else -1,g.power))
 	if live:
 		draw_footwork(incoming,169)
 		if g.aiming() and incoming and g.aim_path.size()>1 and g.guide:
@@ -596,7 +596,7 @@ func draw_split():
 func corner_controls(incoming:bool):
 	var g=game
 	var front:bool=incoming and absf(g.intercept.z)<2.18
-	var names=["高远 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","勾球"]
+	var names=["高远 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","劈吊 / 勾球"]
 	var label:="击球"
 	var hand_label:="按住蓄力"
 	var locked:bool=incoming and g.locked_hand!=0
@@ -618,10 +618,8 @@ func corner_controls(incoming:bool):
 		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
 	if g.slot>=0 and g.serve_clock<0.:
 		txt(155,761,"左 Shift 取消",14,LIME)
-	elif not incoming or front:
-		txt(155,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位",14,PALE)
 	else:
-		txt(42,761,"A / D 左右    W / S 深浅" if g.aiming() else "选招后用 WASD 调角度",14,PALE)
+		txt(155,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位",14,PALE)
 	panel(1172,661,238,120)
 	small_key(1186,672,"V",g.review_swing)
 	txt(1219,688,"0.25× 慢放" if g.review_swing else "全程慢放",15,LIME if g.review_swing else WHITE)
@@ -821,9 +819,9 @@ func help_screen():
 	for i in 5:
 		var y:=301+i*43
 		key(373,y-21,["J","K","L","I","O"][i])
-		txt(491,y,["高远球","吊球","平抽","杀球","吊球"][i],19)
+		txt(491,y,MID[i],19)
 		txt(647,y,FRONT[i],19)
-		txt(816,y,["高弧线压后场","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","网前斜线变向"][i],18,PALE)
+		txt(816,y,["高弧线压后场","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
 		txt(356,534+j*32,["W A S D","左 Shift","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)

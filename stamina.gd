@@ -24,6 +24,7 @@ static func shot_cost(kind:int,charge:float)->float:
 		F.KILL: return .64+.70*exertion
 		F.CLEAR,F.LIFT: return .38+.49*exertion
 		F.DRIVE: return .34+.42*exertion
+		F.SLICE: return .29+.34*exertion
 		F.DROP,F.BLOCK: return .21+.19*exertion
 		F.SERVE: return .25+.26*exertion
 		_: return .13+.12*exertion

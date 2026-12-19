@@ -111,6 +111,27 @@ func exercise():
 		if game.receiver==1 or game.phase!=game.PLAY: break
 		game.tick(DT)
 	check(game.receiver==1 and player.hand==1,"diagonal did not keep forehand")
+	check(player.struck_kind==F.BLOCK and game.start.y<1.95,"low O should still block")
+	# A separate high contact uses the new cut, including the charge
+	# actually held, the aiming preview, and the receiver's prediction.
+	incoming(1.87,1.87)
+	key(KEY_RIGHT)
+	key(KEY_RIGHT,false)
+	key(KEY_O)
+	for i in 36: game.tick(DT,DT)
+	key(KEY_O,false)
+	game.preview_wait=0.
+	game.update_aim_preview(DT)
+	check(game.aim_kind==F.SLICE and absf(game.power-.5)<.02,"slice preview or charge")
+	var preview:Vector3=game.aim_path[-1]
+	for i in 480:
+		if game.receiver==1 or game.phase!=game.PLAY: break
+		game.tick(DT,DT)
+	check(game.receiver==1 and player.struck_kind==F.SLICE,"O lost slice at contact")
+	check(absf(game.ball.cut-.5)<.02 and preview.distance_to(game.landing)<.1,"slice preview lost cut")
+	var projected:=F.new(game.ball.p,game.ball.v,game.ball.cut)
+	while not projected.landed and not projected.hit_net and projected.elapsed<4.: projected.step()
+	check(projected.p.distance_to(game.landing)<.003,"AI planned against a different trajectory")
 	game.server=0
 	game.reset()
 	game.serve(false)

@@ -110,36 +110,55 @@ func recover(auto_move:bool):
 	key(KEY_LEFT,false)
 	g.begin_charge(1)
 	g.charging=false
+	var pressed:=false
 	for frame in ceili(g.meet/DT)+2:
 		if g.rally: break
+		if not auto_move and not pressed and g.meet-g.ball.elapsed<.025:
+			key(KEY_W)
+			pressed=true
 		advance(1)
 	var previous=player.footwork
 	var base:Vector3=g.BASE_MARK
 	var start:Vector3=player.position
-	key(KEY_A)
-	advance(96)
+	if auto_move: key(KEY_A)
+	for i in 96:
+		var age:float=player.strike_age
+		advance(1)
+		if age<previous.push_at(): check(start.is_equal_approx(player.position),"moved before push-off")
 	check(g.receiver==1 and g.foot_phase==g.FootPhase.RECOVER,"not in recovery")
 	check(player.footwork==previous and not previous.active,"recovery triggered new split")
 	if auto_move:
 		check(player.position.distance_to(base)<start.distance_to(base),"did not return to centre")
 	else:
-		check(player.position.x<start.x-.3 and is_equal_approx(player.position.z,start.z),"manual recovery")
+		check(player.position.z<start.z-.3 and is_equal_approx(player.position.x,start.x),"lost direction at own hit")
+		key(KEY_W,false)
+		pressed=false
 	for frame in 550:
 		if g.receiver==0 or g.phase!=g.PLAY: break
+		if not auto_move and not pressed and g.meet-g.ball.elapsed<.2:
+			key(KEY_RIGHT)
+			pressed=true
 		advance(1)
 	check(g.phase==g.PLAY and g.receiver==0,"no opponent return")
 	if auto_move:
 		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"auto missed incoming return")
 		key(KEY_A,false)
 		return
-	var prior:Vector3=player.position
-	advance(32)
-	check(g.foot_phase==g.FootPhase.WAIT and prior.is_equal_approx(player.position),"held recovery key carried over")
-	key(KEY_A,false)
+	check(player.position.x>start.x+.6,"late manual return did not start before reply")
+	for i in 24:
+		var before:Vector3=player.position
+		advance(1)
+		check(absf(player.position.x-before.x-g.run_speed(0)*DT)<.0001,"held return stalled at opponent contact")
+	check(g.foot_phase==g.FootPhase.WAIT and g.wrong_step==null,"held return triggered a split")
+	key(KEY_RIGHT,false)
+	var stop:Vector3=player.position
+	advance(8)
+	check(stop.is_equal_approx(player.position),"released return continued")
 	var delta:Vector3=g.landing-player.reach_center()
 	var code:=KEY_RIGHT if delta.x>0 else KEY_LEFT
 	if absf(delta.x)<=W.CENTRAL_HALF_WIDTH and not is_zero_approx(delta.z): code=KEY_DOWN if delta.z>0 else KEY_UP
 	key(code)
+	if g.waiting_to_land: advance(ceili((previous.restart_at-player.strike_age)/DT)+1)
 	check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"new press ignored")
 	key(code,false)
 
@@ -286,6 +305,40 @@ func auto_lunge(dt:float):
 	check(at.is_equal_approx(player.position),"teleported at restart")
 	print("Auto lunge: along %.3f reverse %.3f actual %.3f s"%[along,reverse,deadline])
 
+func early_manual_reply(dt:float):
+	for choice in [0,KEY_LEFT,KEY_RIGHT]:
+		g.reset()
+		g.assist=false
+		g.phase=g.PLAY
+		g.receiver=1
+		player.position=g.BASE_MARK
+		player.serving=false
+		player.strike(player.position+Vector3(.32,2.15,.93),1,F.CLEAR,.6)
+		var old=player.footwork
+		player.strike_age=.19
+		var start:Vector3=player.position
+		key(KEY_W)
+		g.receiver=0
+		g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
+		g.plan(F.CLEAR)
+		if choice:
+			key(choice)
+			key(choice,false)
+			check(g.waiting_to_land,"early press lost")
+		var deadline:float=old.restart_at if choice else old.push_at()
+		while player.strike_age<deadline:
+			g.tick(dt,dt)
+			check(player.position.is_equal_approx(start) and player.footwork==old,"early reply bypassed balance")
+		g.tick(dt,dt)
+		if not choice:
+			for i in ceili(.15/dt): g.tick(dt,dt)
+			check(player.position.z<start.z-.1 and not g.on_route(),"held recovery never resumed")
+		elif choice==KEY_LEFT:
+			check(g.on_route() and g.movement_keys()==Vector3.ZERO,"correct press lost or stale direction")
+		else:
+			check(g.wrong_step!=null and not g.on_route(),"missed early wrong split")
+		key(KEY_W,false)
+
 func reverse_run(dt:float):
 	g.reset()
 	g.assist=true
@@ -348,8 +401,69 @@ func tempo_trial(eta:float,dt:float)->Dictionary:
 	print("Net ETA %.3f cadence %.3f first %.3f heel offset %.3f energy %.3f"%[eta,w.cadence,first,heel-eta,energy])
 	return {"cadence":w.cadence,"heel":heel-eta,"first":first,"cost":energy}
 
+# Compare the actual advancing shoe plants (not the same-foot cycle)
+# across the court. The split and the final stance are separate actions.
+func crossover_checks(dt:float):
+	var axis:=Vector3(.38,0.,-1.).normalized()
+	for side in [-1,1]:
+		for front in [true,false]:
+			for limited in [false,true]:
+				g.reset()
+				player.step_ratio=.60 if limited else 1.
+				g.apply_stride(player,{"max_step_hz":3. if limited else 6.})
+				player.hand=1
+				var line:=axis*Vector3(side,1.,1. if front else -1.)
+				var mark:=Vector3(1.6*side,0.,1.8 if front else 6.1)
+				var origin:=mark-line*5.60
+				var point:=mark+Vector3(.14*side,1.11,-.9) if front else mark+Vector3(.42,2.35,-.52)
+				player.position=origin
+				player.pose(0.)
+				var w:=W.new()
+				var eta:=1.15 if front else 1.85
+				w.begin(player,point,point,mark,.08,eta,5.58)
+				check(w.step_hz>0. and w.step_hz<=player.max_step_hz+.001,"cadence outside profile")
+				if limited:
+					check(w.lead_time>eta-w.drive_start,"forced arrival above cadence limit")
+					check(is_equal_approx(w.step_cap,1.08),"ignored character step ratio")
+				elif front:
+					check(w.front_stride>1.45 and w.front_passes<=5,"fragmented long crossover")
+					if side>0: check(w.front_pad>.0 and w.front_pad<.7,"missing quick pad")
+				else:
+					check(w.passes==2,"excess rear passing steps")
+				var last_time:=-1.
+				var last_mark:=0.
+				var up:=[false,false]
+				var plants:=0
+				for tick in ceili(eta/dt):
+					var remaining:float=player.position.distance_to(mark)
+					var step:=w.travel_dt(dt,eta-w.age,remaining,5.58)*5.58
+					check(step<=w.travel_limit*dt+.00001,"deadline bypassed stride limit")
+					player.position=player.position.move_toward(mark,step)
+					w.update(player,dt,point,mark,eta-w.age-dt,5.58)
+					if w.age<=w.drive_start: continue
+					if w.closing or w.finish>.8: break
+					for j in 2:
+						var foot:=w.shoes[j]
+						if foot.y>W.FLOOR+.035: up[j]=true
+						if not up[j] or foot.y>W.FLOOR+.00001: continue
+						up[j]=false
+						var along:float=(player.position-origin+foot).dot(line)
+						if last_time>0.:
+							check(along-last_mark<=w.step_cap+.003,"overlong passing step")
+							check(w.age-last_time+dt+.001>=1./player.max_step_hz,"foot planted too early side %d front %s limited %s dt %.4f interval %.4f d %.3f prev %.3f"%[side,front,limited,dt,w.age-last_time,along,last_mark])
+						last_time=w.age
+						last_mark=along
+						plants+=1
+				check(plants>=2,"missing crossover plants")
+				if limited:
+					check(player.position.distance_to(mark)>.1,"unreachable mark reached")
+					check(w.travel_dt(dt,.001,8.,7.)*7.<=w.travel_limit*dt+.00001,"retarget broke cap")
+	player.step_ratio=1.
+	g.apply_stride(player,{})
+
 func tempo_checks():
 	for dt in [DT,DT*2.]:
+		crossover_checks(dt)
 		var sprint:=tempo_trial(.70,dt)
 		var timed:=tempo_trial(.83,dt)
 		var easy:=tempo_trial(1.28,dt)
@@ -436,6 +550,7 @@ func run():
 	balance_load()
 	for dt in [DT,DT*2.]:
 		auto_lunge(dt)
+		early_manual_reply(dt)
 		reverse_run(dt)
 		pressured_reply(true,dt)
 		pressured_reply(true,dt,true)

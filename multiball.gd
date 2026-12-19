@@ -5,7 +5,7 @@ const F=preload("res://flight.gd")
 const Court=preload("res://court.gd")
 enum { MENU, CLEARS, DROPS, FOUR, SIX, ATTACK, DEFEND, DRIVES, COMBO }
 const TITLES:=["多球练习","两点高远对拉","两点吊球","一点控四点","一点控六点","跑动杀球","四线接杀","左右平抽挡","杀上网"]
-const HINTS:=["","J 高远回后场","K 吊球 · A / D 选边","K / O 控回固定点","K / O 控回固定点","I 杀球 · 空格起跳","K 挡网 / J 挑球 / L 抽","L 平抽 / K 挡球","I 杀球 → 上网 K / O"]
+const HINTS:=["","J 高远回后场","K 吊 / O 劈吊 · A / D 选边","K / O 控回固定点","K / O 控回固定点","I 杀球 · 空格起跳","K 挡网 / J 挑球 / L 抽","L 平抽 / K 挡球","I 杀球 → 上网 K / O"]
 const CHOICES:=["左前","右前","左后","右后","左腰","右腰"]
 const SMASH_LINES:=["左路直线","左路斜线","右路直线","右路斜线"]
 var mode:=MENU
@@ -30,6 +30,7 @@ var cached_velocity:=Vector3.ZERO
 var control_from:=Vector3.INF
 var control_to:=Vector3.ZERO
 var control_power:=-1.
+var control_kind:=-1
 var controlled:=Vector3.ZERO
 
 func fixed()->bool: return mode in [FOUR,SIX]
@@ -153,26 +154,53 @@ func feed_velocity(p:Vector3)->Vector3:
 	return cached_velocity
 
 func guided(kind_id:int)->bool:
-	return (fixed() or mode==DROPS) and kind_id in [F.DROP,F.BLOCK,F.NET,F.CROSS]
+	return (fixed() or mode==DROPS) and kind_id in [F.DROP,F.SLICE,F.BLOCK,F.NET,F.CROSS]
 
-func control_target(p:Vector3,aim:float)->Vector3:
+func control_target(p:Vector3,aim:float,shot:=-1,strength:=0.)->Vector3:
 	if fixed(): return Vector3(1.62*fixed_side,.02,-1.36)
 	var side:=signf(aim) if absf(aim)>.025 else (1. if p.x>=0. else -1.)
-	return Vector3(side*1.97,.02,-1.42)
+	var depth:=1.78/(1.+.90*strength) if shot==F.SLICE else 1.42
+	return Vector3(side*1.97,.02,-depth)
 
-func control_velocity(p:Vector3,aim:float,strength:float)->Vector3:
-	var goal:=control_target(p,aim)
-	if control_from!=p or control_to!=goal or control_power!=strength:
+# In fixed-point drills the player must carry the shot to the coach.
+# Use a milder cut there so a diagonal never needs smash speed.
+func control_cut(shot:int,strength:float)->float:
+	if shot!=F.SLICE: return 0.
+	return strength*(.70 if fixed() else 1.)
+
+# The post-tape brake changes the shape of the flight. Fit the launch
+# speed along the chosen lane using the same integrator as live play.
+static func guided_slice(p:Vector3,goal:Vector3,strength:float)->Vector3:
+	var yaw:=atan2(goal.x-p.x,p.z-goal.z)
+	var line:=Vector3(sin(yaw),0.,-cos(yaw))
+	var speed:=minf(F.MAX_KMH/3.6,F.launch_speed(F.SLICE,strength,p.z/cos(yaw)))
+	var velocity:=Vector3.ZERO
+	for i in 6:
+		var pitch:=deg_to_rad(F.net_pitch(p,yaw,speed,lerpf(.185,.09,strength),strength))
+		velocity=(line*cos(pitch)+Vector3.UP*sin(pitch))*speed
+		var probe=F.new(p,velocity,strength)
+		while not probe.landed and not probe.hit_net and probe.elapsed<3.: probe.step()
+		if absf(probe.p.z-goal.z)<.006: break
+		speed=clampf(speed*pow(-goal.z/maxf(.1,-probe.p.z),.72),1.,F.MAX_KMH/3.6)
+	return velocity
+
+func control_velocity(p:Vector3,aim:float,strength:float,shot:int)->Vector3:
+	var goal:=control_target(p,aim,shot,strength)
+	if control_from!=p or control_to!=goal or control_power!=strength or control_kind!=shot:
+		control_kind=shot
 		control_from=p
 		control_to=goal
 		control_power=strength
-		controlled=arc(p,goal,lerpf(.43,.095,strength))
+		if shot==F.SLICE:
+			controlled=guided_slice(p,goal,control_cut(shot,strength))
+		else:
+			controlled=arc(p,goal,lerpf(.43,.095,strength))
 	return controlled
 
 func expected(shot:int)->bool:
 	match mode:
 		CLEARS: return shot==F.CLEAR
-		DROPS: return shot==F.DROP
+		DROPS: return shot in [F.DROP,F.SLICE]
 		FOUR,SIX: return guided(shot)
 		ATTACK: return shot==F.SMASH
 		DEFEND: return true

@@ -130,11 +130,22 @@ func check_late_load():
 		prior=height
 	key(KEY_I,false)
 
+func check_smash_clocks():
+	# Both smashes leave the strings at the apex. Let each fly without a receiver.
+	var landing:=sqrt(2.*(2.89-g.jump_base(0))/g.JUMP_G)
+	for z in [3.,5.66]:
+		var f=F.shot(Vector3(0.,2.89,z),F.SMASH,1,0.,0.,1.,true,Vector2(.47,-.59))
+		while not f.landed and not f.hit_net and f.elapsed<2.: f.step()
+		check(f.landed and not F.Court.singles_out(f.p),"smash must land in court")
+		check(f.elapsed<landing if z<4. else f.elapsed>landing,"smash flight vs landing")
+		print("Smash depth ",z," floor ",f.elapsed," support ",landing)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
+	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)
 	check_late_load()
 	for depth in [4.4,6.12]:

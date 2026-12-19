@@ -53,7 +53,12 @@ var reach:=Vector3.FORWARD
 var rear:=false
 var rear_forehand:=false
 var stride_scale:=1.
-var cross_scale:=1.
+var step_cap:=1.75
+var travel_limit:=INF
+var step_hz:=0.
+var beat_span:=0.
+var cross_stride:=0.
+var front_pad:=0.
 var chasse_scale:=1.
 var hip_turn:=0.
 var shoulder_turn:=0.
@@ -76,6 +81,7 @@ var push_time:=0.
 var air_speed:=0.
 var air_brake:=.105
 var long_cross:=false
+# Includes the left support and the final right heel.
 var front_passes:=0
 var front_stride:=0.
 # Relative to the player's ordinary passing rhythm. An isolated lunge
@@ -136,6 +142,8 @@ var braking:=1.
 var brake_extra:=0.
 var balance_extra:=0.
 var landing_ready:=0.
+var smash_drive:=0.
+var landing_split:=0.
 var load_axis:=Vector3.ZERO
 var turn_time:=0.
 var restart_at:=0.
@@ -176,6 +184,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	drift=Vector3.ZERO
 	contact_offset=a.weight_offset
 	landing_ready=0.
+	smash_drive=0.
 	load_axis=Vector3.ZERO
 	turn_time=0.
 	restart_at=0.
@@ -188,7 +197,25 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		turn_time=air_brake
 		return
 	if a.landing_span>0.:
-		landing_ready=a.landing_span+clampf((.055+.23*a.landing_span)/a.braking_strength,.075,.16)
+		if a.struck_kind!=a.F.SMASH:
+			landing_ready=a.landing_span+clampf((.055+.23*a.landing_span)/a.braking_strength,.075,.16)
+			return
+		# The left support takes the landing and the right shoe finishes
+		# the scissor. Use the contact relative to the loaded centre, not
+		# the arch during preparation, to decide how long it takes to turn.
+		var scale:float=1.80/a.height_m
+		var arm:=flat(contact-contact_offset)*scale
+		var behind:=smoothstep(.04,.92,arm.z)
+		var back_load:=smoothstep(.07,.34,contact_offset.z*scale)
+		var wide:=smoothstep(.82,1.35,absf(arm.x))
+		var stress:=clampf(behind+.38*back_load+.60*wide,0.,1.)
+		var cushion:=clampf((.036+.075*a.landing_span)/a.braking_strength,.05,.09)
+		balance_extra=.176*stress/a.braking_strength
+		load_axis=Vector3(signf(arm.x)*wide,0.,behind+back_load).normalized()
+		balance_shift=load_axis*(.085*stress)
+		turn_time=.062*stress/a.braking_strength
+		landing_ready=a.landing_span+cushion+balance_extra
+		smash_drive=1.-stress
 		return
 	if a.position.y>.01: return
 	# Either player can be wrong-footed even at zero running speed.
@@ -229,10 +256,11 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	load_axis=(load_axis+drift).normalized()
 	turn_time=minf(.18,.45*balance_extra+.8*brake_extra)
 
-# Freeze the deadline once per incoming flight in time since OUR contact.
+# Freeze the deadline when committing to the next direction.
 # Reading the shuttle and braking overlap. If already returning, only
 # the current run can require a new stop, never the expired lunge.
 func plan_restart(a,landing:Vector3):
+	coast_time=0.
 	var next:Vector3=flat(landing-a.reach_center())*a.side
 	var direction:=next.normalized()
 	var travel:=smoothstep(.35,1.4,next.length())
@@ -281,7 +309,7 @@ func push_at()->float:
 
 func return_gain(t:float)->float:
 	var start:=push_at()
-	return smoothstep(start,start+.115+.52*brake_extra+.23*balance_extra,t)
+	return smoothstep(start,start+lerpf(.115,.083,smash_drive)+.52*brake_extra+.23*balance_extra,t)
 
 
 static func flat(v:Vector3)->Vector3:
@@ -301,10 +329,18 @@ static func start_axes(delta:Vector3)->Vector3:
 	var side:=signf(delta.x) if absf(delta.x)>CENTRAL_HALF_WIDTH or depth==0. else 0.
 	return Vector3(side,0.,depth)
 
-static func split_duration(eta:float,run_time:float)->float:
+# If the block is already visible, use the landing as the split.
+# A later reply, a change of direction, or a passive hit needs a new hop.
+func landing_credit(a,landing:Vector3)->float:
+	if not struck or smash_drive<=0. or a.strike_age<landing_ready: return 0.
+	var next:Vector3=flat(landing-a.reach_center())*a.side
+	var forward:=smoothstep(.5,1.6,-next.z)*smoothstep(.3,.68,-next.normalized().z)
+	return smash_drive*forward*(1.-smoothstep(.015,.115,a.strike_age-landing_ready))
+
+static func split_duration(eta:float,run_time:float,credit:=0.)->float:
 	# Keep the hop compact under pressure, with a longer load on high clears.
 	var spare:=eta-run_time
-	return lerpf(.082,.106,smoothstep(.14,.58,spare))
+	return lerpf(lerpf(.082,.106,smoothstep(.14,.58,spare)),.030,credit)
 
 static func yaw(v:Vector3)->float:
 	return atan2(-v.x,-v.z)
@@ -336,13 +372,15 @@ func planned_advance(dt:float)->float:
 func travel_dt(dt:float,eta:float,remaining:float,speed:float)->float:
 	var free:=clampf(age+dt-drive_start,0.,dt)
 	if free<=0.: return 0.
-	if remaining<=0.: return 0.
+	if remaining<=0. or speed<=0.: return 0.
+	# Even a retarget or an impossible deadline must respect the feet.
+	free*=minf(1.,travel_limit/speed)
 	# Budget both halves of the velocity ramp at take-off. Sample the
 	# integral so a short push also finishes at zero speed at 120/240 Hz.
 	var t:=age+dt-drive_start
 	var stride:=planned_advance(dt)
 	# A late shot selection or a jump can move the target mid-stride.
-	if t-free>=lead_time or eta*speed<=remaining or remaining>length-distance+.002: return free
+	if t-dt>=lead_time or eta*speed<=remaining or remaining>length-distance+.002: return free
 	return clampf(stride/speed,0.,free)
 
 func travel_at(t:float)->float:
@@ -482,14 +520,14 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	rear_forehand=rear and a.hand>0
 	braking=a.braking_strength
 	stride_scale=a.height_m/1.80
-	cross_scale=stride_scale*a.crossover_length
+	step_cap=a.crossover_limit()
 	chasse_scale=stride_scale/a.chasse_frequency
 	if rear and push==1:
 		entry=BACK_TURN if a.hand<0 else (MALAY if absf(landing.x-a.reach_center().x)<=1. else STANDARD)
 	var path:=flat(a.to_local(mark))
 	route=path.normalized() if path.length()>.05 else direction
 	lane_sign=-1. if route.z>0. else 1.
-	split_time=split_duration(eta,path.length()/speed) if a.side>0 else clampf(delay,.075,.155)
+	split_time=split_duration(eta,path.length()/speed,landing_split) if a.side>0 else clampf(delay,.075,.155)
 	drive_start=split_time if a.side>0 else delay
 	var available:=maxf(0.,eta-drive_start)
 	length=minf(path.length(),speed*available)
@@ -510,12 +548,6 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	left_pivot=rear_forehand and push>0 and length>.12 and not split_only
 	if left_pivot:
 		plan_left_pivot()
-	if left_cross:
-		pad_mark=.54*stride_scale
-		passes=1+maxi(0,ceili((length/cross_scale-4.05)/2.15))
-		pass_length=(length-pad_mark)/passes
-		gather_finish=passes==1 and length<3.20*cross_scale
-		cross_mark=pad_mark+pass_length*(.62 if gather_finish else .44)
 	var base:=.069 if net else .077
 	ramp=base*.68/a.push_strength
 	brake=base*1.32/a.braking_strength
@@ -525,13 +557,12 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	if long_cross: pattern=CHASSE_CROSS
 	if turn_step: pattern=CHASSE
 	if net and length>=2.73*stride_scale:
-		# Cross directly from the split. Finish R, L support, R lunge.
-		# Choose the fewest passing steps compatible with the push foot.
 		pattern=CROSSOVER
-		var span:=length-.96*stride_scale
-		front_passes=1 if push<0 else 2
-		while span>(front_passes*1.08+.30)*cross_scale: front_passes+=2
-		front_stride=span/front_passes
+	if pattern in [CROSSOVER,CHASSE_CROSS]:
+		plan_passes(a.crossover_length)
+		travel_limit=minf(speed,beat_span*a.max_step_hz)
+		run=length/travel_limit
+		spare=maxf(0.,available-run)
 	if pattern!=DIRECT or entry==MALAY:
 		# Protect a high contact and the option to jump. With less time,
 		# spend the reserve on reaching the shuttle, not on waiting.
@@ -550,7 +581,7 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	var minimum:=lerpf(.105,.205,smoothstep(.08,.64,length))
 	minimum=maxf(minimum,.209*side_reach)
 	if left_pivot: minimum=maxf(minimum,.203 if fixed_left else .266)
-	lead_time=minf(available,maxf(minimum,run+budget))
+	lead_time=maxf(run,minf(available,maxf(minimum,run+budget)))
 	var scale:=minf(1.,lead_time/maxf(.0001,ramp+brake))
 	ramp*=scale
 	brake*=scale
@@ -563,14 +594,69 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 		pivot_duration=minf(lead_time,pivot_end/cruise+ramp*.5+.034)+pivot_delay
 		lead_time+=pivot_delay
 	if pattern!=DIRECT:
-		var step_scale:=chasse_scale if pattern==CHASSE else cross_scale
+		var step_scale:float=chasse_scale if pattern==CHASSE else stride_scale*a.crossover_length
 		cadence=cruise/(speed*.86)*stride_scale/step_scale
-	if long_cross:
-		# Add a pair of passing steps only when one would overextend
-		# the legs. Leave a longer last stride for the split stance.
-		passes=maxi(0,ceili((length/cross_scale-3.68)/2.35))
-		pass_length=length/(passes+1.45)
+		if beat_span>0.: step_hz=cruise/beat_span
 	short_run=not net and length<=CROSS_RANGE*stride_scale and not planted
+
+# Work in court metres. A beat is one advancing step, not the distance
+# covered by the same shoe over a complete left/right cycle.
+func plan_passes(stride_factor:float):
+	var reach_scale:=stride_scale*stride_factor
+	cross_stride=minf(step_cap,lerpf(.78,1.36,smoothstep(2.55,4.05,length/stride_scale))*reach_scale)
+	beat_span=cross_stride
+	if left_cross or long_cross:
+		# Both rear routes leave a left support and finish on the right.
+		# Divide only the distance BETWEEN the two left footprints.
+		pad_mark=pivot_ankle().dot(route) if left_cross else minf(.35*stride_scale,step_cap)
+		var support:=length-flat(REAR_STANCE).dot(route)
+		# Let the pad absorb a small remainder before adding two steps.
+		var needed:=support-2.*step_cap
+		if long_cross and needed<=minf(.60*stride_scale,step_cap):
+			pad_mark=maxf(pad_mark,needed)
+		elif left_cross and needed>pad_mark and needed-pad_mark<=.11*stride_scale:
+			pivot_toe+=route*(needed-pad_mark)
+			pad_mark=needed
+		var span:=support-pad_mark
+		passes=maxi(1,ceili(span/(2.*step_cap)-.000001))
+		pass_length=span/passes
+		gather_finish=left_cross and passes==1 and length<3.20*stride_scale
+		var mid:=pass_length*(.56 if gather_finish else .50)
+		if long_cross:
+			# Shift some distance onto the first passing step to give
+			# the leg time to come through after the gather.
+			mid+=maxf(0.,gather_end()+rear_lead()-pad_mark)*.5
+		mid=clampf(mid,pass_length-step_cap,step_cap)
+		cross_mark=pad_mark+mid
+		# Use the shortest interval between successive plants, including
+		# the transition out of the pad. The closing stance is not a run.
+		beat_span=minf(mid,pass_length-mid)
+		if left_cross:
+			beat_span=minf(beat_span,cross_mark-rear_lead()-pivot_end)
+		else:
+			beat_span=minf(beat_span,cross_mark-rear_lead()-gather_end())
+	elif net and length>=2.73*stride_scale:
+		# Count the support as part of the run, avoiding two tiny steps
+		# just before the lunge. Keep the correct split push and finish L/R.
+		var span:=length-.51
+		var count:=2 if push<0 else 3
+		count+=2*maxi(0,ceili((span/step_cap-count)*.5))
+		if count>=3 and span<=(count-1)*step_cap+.60*stride_scale:
+			front_pad=minf(.60*stride_scale,span/count)
+		front_passes=count+1
+		front_stride=(span-front_pad)/(count-int(front_pad>0.))
+		beat_span=front_stride
+
+func rear_lead()->float:
+	var lead:=minf(.29*stride_scale,pass_length*.20)
+	if long_cross: lead*=smoothstep(.70,2.30,pass_length/stride_scale)
+	# The pivot shoe rolls onto its sole after touching down on its toe.
+	# On a short stride let the hips travel farther before planting R.
+	if left_cross: lead=minf(lead,pad_mark-pivot_end+.16*pass_length)
+	return lead
+
+func gather_end()->float:
+	return minf(.42*stride_scale,.49)
 
 func split_foot(s:int)->Vector3:
 	if parallel: return Vector3(s*.35,FLOOR,0.)
@@ -583,7 +669,11 @@ func split_foot(s:int)->Vector3:
 			foot=axis*(.45 if s>0 else -.36)
 		elif s<0:
 			foot+=foot.normalized()*.07
-	return foot+Vector3.UP*FLOOR
+	var goal:=foot+Vector3.UP*FLOOR
+	if landing_split>0.:
+		goal=goal.lerp(initial[1 if s>0 else 0],landing_split)
+		goal.y=FLOOR
+	return goal
 
 # Recover the heel under the thigh first. The shin unfolds toward
 # the plant later, with the ankle already descending at full reach.
@@ -658,31 +748,31 @@ func moving_foot(s:int,d:float)->Vector3:
 	var lead:=s!=push
 	var mixed:=pattern==CHASSE_CROSS
 	var cross:=pattern==CROSSOVER or mixed
-	var period:=1.58*cross_scale if cross else 1.30*chasse_scale
+	var period:=2.*cross_stride if cross else 1.30*chasse_scale
 	var lane:=across(route)*lane_sign
 	if short_run: return short_stride(s,d,first,lane)
 	# The pad is a small left-foot adjustment before the right hip opens.
 	var pad:=entry==MALAY
 	var start:=.0 if lead else (.21 if pad else .11)
 	if d<=start: return first-route*d
-	var first_cross:=cross and not mixed
-	var first_end:=.40 if lead else (.99 if first_cross else .64)
-	var stride:=.68 if lead else (1.30 if first_cross else .67)
-	if pad and lead:
+	var stride:=.68 if lead else .67
+	var first_end:=.40 if lead else .64
+	var lift:=.115 if lead else .105
+	if cross:
+		# A short gather replaces the first full step. The other shoe
+		# swings through it without a second plant beside the pad.
+		var opening:=minf(.49*stride_scale,cross_stride) if mixed else cross_stride
+		stride=opening+(0. if lead else cross_stride)
+		first_end=stride-minf(.24*stride_scale,.34*opening)
+		lift=.09 if lead and mixed else .167
+	elif pad and lead:
 		stride=.52
 		first_end=.32
 	var target:=route*stride+lane*s*(.145 if cross else .155)+Vector3.UP*FLOOR
-	var lift:=.115 if lead else (.175 if first_cross else .105)
-	if mixed and d>first_end:
-		# Start the passing stride from the actual chasse plant.
-		first=target
-		start=.66 if lead else .90
-		first_end=1.19 if lead else 1.80
-		target=route*(1.48 if lead else 2.12)+lane*s*.145+Vector3.UP*FLOOR
-		lift=.135 if lead else .175
 	if d>first_end:
 		var cycle:=floorf((d-first_end)/period)
 		first=target+route*cycle*period
+		first-=route*maxf(0.,first.dot(route)-length)
 		target=first+route*period
 		first_end+=(cycle+1.)*period
 		start=first_end-period*(.67 if cross else .70)
@@ -699,20 +789,22 @@ func moving_foot(s:int,d:float)->Vector3:
 func front_stride_foot(s:int,first:Vector3,d:float)->Vector3:
 	var lane:=across(route)*s
 	var start:=0. if s!=push else .15*stride_scale
-	for i in range(1 if s!=push else 2,front_passes+1,2):
-		var along:=i*front_stride
-		var goal:=route*along+lane*.155+Vector3.UP*FLOOR
-		var release:=along+.23*stride_scale
-		if d<=release:
-			var end:=along-minf(.24*stride_scale,front_stride*.30)
+	for i in range(1 if s!=push else 2,front_passes,2):
+		var pad:=i==1 and front_pad>0.
+		var along:=front_pad+(i-int(front_pad>0.))*front_stride
+		var support:=i==front_passes-1
+		var goal:=route*along+lane*(.079 if support else .155)+Vector3.UP*FLOOR
+		var release:=along+minf(.20*stride_scale,front_stride*.30)
+		if d<=release or support:
+			var end:=along-minf(.27*stride_scale,front_stride*.30)
 			var u:=clampf(inverse_lerp(start,end,d),0.,1.)
-			return swing_foot(s,first,goal,u,.148,route)-route*d
+			return swing_foot(s,first,goal,u,.083 if pad else .15,route)-route*d
 		first=goal
 		start=release
-	if s>0: return first-route*d
-	var support:=route*(length-.51)+lane*.079+Vector3.UP*FLOOR
-	var u:=clampf(inverse_lerp(start,length-.47,d),0.,1.)
-	return swing_foot(s,first,support,u,.112,route)-route*d
+	# The racket foot is already releasing before close_net takes over.
+	var goal:=route*(length+.675)+lane*.063+Vector3.UP*FLOOR
+	var u:=clampf(inverse_lerp(start,length,d),0.,1.)
+	return swing_foot(s,first,goal,u,.155,route)-route*d
 
 # Footprints are relative to the split. A stance interval clamps the
 # swing to its endpoint while the centre of mass continues travelling.
@@ -792,10 +884,10 @@ func left_stride(s:int,first:Vector3)->Vector3:
 		if s<0 and k==passes-1: break
 		var along:=(cross_mark if s>0 else pad_mark+pass_length)+k*pass_length
 		var plant:=route*along+lane*s*.19+Vector3.UP*FLOOR
-		var release:=along+(.045 if gather_finish else .24)*stride_scale
+		var release:=along+minf((.045 if gather_finish else .24)*stride_scale,pass_length*.16)
 		if distance<release:
-			if s>0 and k==0: return passing_foot(first,plant,along-.29*stride_scale)
-			return rear_swing(s,first,plant,start,along-.29*stride_scale,.169)
+			if s>0 and k==0: return passing_foot(first,plant,along-rear_lead())
+			return rear_swing(s,first,plant,start,along-rear_lead(),.169)
 		first=plant
 		start=release
 	var goal:=route*length+flat(REAR_STANCE)*s+Vector3.UP*FLOOR
@@ -815,7 +907,7 @@ func crossing_bounce()->float:
 	var k:=mini(passes-1,floori(offset/pass_length))
 	var d:=offset-k*pass_length
 	var mid:=cross_mark-pad_mark
-	var phase:=d/mid if d<mid else minf(1.,(d-mid)/(pass_length-mid-.19*stride_scale))
+	var phase:=d/mid if d<mid else minf(1.,(d-mid)/(pass_length-mid))
 	var lift:=sin(PI*phase)
 	return lerpf(-.045,.046,lift*lift)
 
@@ -828,27 +920,24 @@ func clear_stride(s:int,first:Vector3)->Vector3:
 		# in one long swing. The two final plants ARE the hitting stance.
 		var start:=.23
 		if s<0:
-			var gather:=route*.35-lane*.155+Vector3.UP*FLOOR
-			if d<.54: return rear_swing(s,first,gather,.075,.42,.09)
+			var gather:=route*pad_mark-lane*.155+Vector3.UP*FLOOR
+			if d<.54: return rear_swing(s,first,gather,.075,gather_end(),.09)
 			first=gather
 			start=.54
 		for i in passes:
-			var contact:=.35+pass_length*(i+(.5 if s>0 else 1.))
+			if s<0 and i==passes-1: break
+			var contact:=(cross_mark if s>0 else pad_mark+pass_length)+i*pass_length
 			var plant:=route*contact+lane*s*.158+Vector3.UP*FLOOR
-			var release:=contact+(.30 if s>0 else .19)
-			if d<release: return rear_swing(s,first,plant,start,contact-.29,.165)
+			var release:=contact+minf(.22,pass_length*.16)
+			if d<release: return rear_swing(s,first,plant,start,contact-rear_lead(),.165)
 			start=release
 			first=plant
 		if s<0:
 			var plant:=end-flat(REAR_STANCE)+Vector3.UP*FLOOR
 			var foot:=rear_swing(s,first,plant,start,length-.34,.178)
 			return foot-lane*.115*swing[0]
-		var offset:=passes*pass_length
-		var lead:=route*lerpf(offset,length,.47)+lane*.135+Vector3.UP*FLOOR
-		var release:=lerpf(offset,length,.59)
-		if d<release: return rear_swing(s,first,lead,start,lerpf(offset,length,.37),.125)
-		var u:=clampf(inverse_lerp(release,length-.015,d),0.,1.)
-		var foot:=rear_swing(s,lead,end+REAR_STANCE,release,length-.015,.145)
+		var u:=clampf(inverse_lerp(start,length-.015,d),0.,1.)
+		var foot:=rear_swing(s,first,end+REAR_STANCE,start,length-.015,.145)
 		return foot+lane*.21*sin(PI*u)*sin(PI*u)
 	# Backhand: push from the right, gather, and swing the right shoe
 	# around the front of the planted left leg into the rear corner.
@@ -1093,15 +1182,17 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	# A lateral hop lands square before the body pushes sideways.
 	var hop:=minf(1.,p/.86)
 	var opening:=smoothstep(.06,.94,hop)
-	orientation=opening*(1.-smoothstep(.10,.69,distance))*(1.-smoothstep(.24,.48,age))*smoothstep(.08,.23,eta)
+	var turn_in:=lerpf(opening,smoothstep(.0,.094,age),landing_split)
+	orientation=turn_in*(1.-smoothstep(.10,.69,distance))*(1.-smoothstep(.24,.48,age))*smoothstep(.08,.23,eta)
 	var traveling:=maxf(smoothstep(0.,.34,distance),smoothstep(drive_start,drive_start+.15,age))
 	var absorb:=smoothstep(.51,.99,p)*(1.-traveling)
 	# Start the lateral transfer in the air, before sinking onto the leading leg.
 	load=smoothstep(.27,.99,p)*(1.-traveling) if diagonal_front else absorb
+	load*=1.-landing_split
 	# Ankles touch before the hips finish absorbing the split.
 	var rise:=smoothstep(.0,.40,p)*(1.-smoothstep(.40,.86,p))
 	var sink:=.019 if diagonal_front else .083
-	bounce=(.009 if replant else .034)*rise-sink*absorb
+	bounce=((.009 if replant else .034)*rise-sink*absorb)*(1.-landing_split)
 	# An interrupted recovery already starts at the captured ankles.
 	# Blending in a second running pose here would move them twice.
 	if recovery==0.: amount=1. if defense or a.strike_age<.515 else maxf(amount,smoothstep(0.,.26,p))
@@ -1110,7 +1201,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 		var angle:=lerp_angle(yaw(route),yaw(delta),minf(1.,dt*18.))
 		route=Vector3.FORWARD.rotated(Vector3.UP,angle)
 	# A short feed may be intercepted before the nominal stance mark.
-	remaining=remaining.limit_length(maxf(0.,eta*speed))
+	remaining=remaining.limit_length(maxf(0.,eta*minf(speed,travel_limit)))
 	var gap:=remaining.length()
 	var reserve:=DIRECT_RANGE if pattern==DIRECT else clampf(length-.64,.43,1.08)
 	var front:=net and point.y<2.0 and not planted
@@ -1137,7 +1228,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			var previous:=shoes[i]
 			var sample:=split_foot(s) if split_only or china_jump or defense else moving_foot(s,distance)
 			shoes[i]=initial[i].lerp(sample,opening)
-			shoes[i].y+=(.021 if replant else .056)*sin(PI*hop)*sin(PI*hop)
+			shoes[i].y+=(.021 if replant else .056)*sin(PI*hop)*sin(PI*hop)*(1.-landing_split)
 			if i==1 and distance>.12:
 				entry_velocity=((shoes[i]-previous+delta)/maxf(.0001,dt)).limit_length(10.)
 			if left_pivot:
@@ -1155,7 +1246,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 				toe=0. if s==push else push*.52*smoothstep(.0,.36,distance)
 				if side_reach>0. and s!=push:
 					toe=push*lerpf(.52,.96,side_reach)*smoothstep(.0,length*.74,distance)
-			angles[i]=lerp_angle(start_angle[i],toe,opening)
+			angles[i]=lerp_angle(start_angle[i],toe,turn_in)
 			if rear:
 				var bearing:=(-1.46 if s>0 else -.82) if a.hand>0 else (1.15 if s>0 else 1.60)
 				angles[i]=lerp_angle(angles[i],bearing,smoothstep(.0,.72,absf(turn)))
@@ -1167,7 +1258,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			if rear: lead_angle=sin(lead_angle)
 			knee_yaw[i]=angles[i]+clampf(lead_angle,-.48,.48)*swing[i]*.70
 			if long_cross:
-				var offset:=passes*pass_length
+				var offset:=(passes-1)*pass_length
 				var step_in:=smoothstep(offset+.54,length-.34,distance) if s<0 else smoothstep(lerpf(offset,length,.59),length-.015,distance)
 				angles[i]=lerp_angle(angles[i],-PI*.25 if s<0 else -PI*.5,step_in)
 				knee_yaw[i]=lerp_angle(knee_yaw[i],-deg_to_rad(16.) if s<0 else -PI*.5,step_in)

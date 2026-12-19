@@ -31,7 +31,7 @@ func _init():
 	for k in F.DATA.size():
 		var a:=Vector3(.8,2.54,5.2)
 		if k==F.DRIVE: a.y=1.95
-		if k>=F.LIFT: a.z=1.28
+		if k in [F.LIFT,F.NET,F.CROSS,F.KILL,F.BLOCK]: a.z=1.28
 		if k in [F.LIFT,F.NET,F.CROSS,F.BLOCK]: a.y=1.05
 		if k in [F.SERVE,F.SHORT]: a=Vector3(.5,1.09,3.0)
 		var f=F.shot(a,k,1,0,0,.5)

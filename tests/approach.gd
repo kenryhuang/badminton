@@ -73,7 +73,7 @@ func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 	if mode==2: return
 	check(lead and w.exchange and ankle("R").z>ankle("L").z,"hip lead or right support")
 	if jump:
-		check(w.push_at()>=w.support_at+.075 and w.push_at()<=w.support_at+.16,"missing landing cushion")
+		check(w.push_at()>=w.support_at+.055 and w.push_at()<=w.support_at+.075,"balanced smash landing cushion")
 		check(w.return_gain(w.support_at+.055)==0.,"ran on touchdown")
 	var at:Vector3=a.position.slide(Vector3.UP)
 	var anchor:=Vector3.ZERO
@@ -90,6 +90,32 @@ func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 			check(ankle("R").z<ankle("L").z,"feet did not exchange")
 			break
 
+func smash_balance():
+	g.reset()
+	a.struck_kind=F.SMASH
+	a.landing_span=sqrt(2.*.52/g.JUMP_G)
+	a.weight_offset=Vector3.ZERO
+	a.strike_age=0.
+	var w:=W.new()
+	w.struck=true
+	var front:Vector3=a.position+Vector3.FORWARD*2.
+	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,-.59))
+	var balanced:=w.push_at()
+	a.strike_age=balanced
+	check(w.landing_credit(a,front)>.95,"landing should replace second hop")
+	check(w.landing_credit(a,a.position+Vector3.BACK*2.)==0.,"reused landing for a clear")
+	a.strike_age+=.15
+	check(w.landing_credit(a,front)==0.,"stale landing")
+	a.strike_age=0.
+	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,.48))
+	var late:=w.push_at()
+	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,.95))
+	w.plan_restart(a,front)
+	check(late>balanced+.05 and w.push_at()>late+.05,"backward reach did not delay recovery")
+	check(w.restart_at>w.push_at() and w.smash_drive==0.,"passive smash skipped rebalancing")
+	print("Smash support deadlines ",balanced," / ",late," / ",w.push_at()," reversal ",w.restart_at)
+	g.reset()
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -97,6 +123,7 @@ func run():
 	g.set_process(false)
 	g.random.seed=33
 	a=g.players[0]
+	smash_balance()
 	for scale in [.85,1.,1.16]:
 		for pair in [[1.,W.DIRECT],[1.9,W.CHASSE],[2.36,W.CROSSOVER],[3.4,W.CHASSE_CROSS]]:
 			check(W.choose_pattern(pair[0]*scale,2.,5.58,scale)==pair[1],"height scaling")
