@@ -55,9 +55,10 @@ func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 	else: check(not w.left_cross,"backhand took the overhead route")
 	tap(KEY_I if jump else KEY_J)
 	if jump:
-		var win:Dictionary=g.jump_window()
-		check(win.remaining>0. and win.remaining<g.seconds_to_contact(),"jump deadline")
+		check(g.jump_order,"attack did not choose jump")
+		var schedule:float=g.meet
 		tap(KEY_SPACE)
+		check(g.meet==schedule,"Space replaced auto jump")
 		check(g.jump_order and is_equal_approx(g.jump_height,g.intercept.y-g.jump_base(0)),"height-dependent jump")
 	elif wait>0.:
 		check(g.jump_window().reason=="来不及站稳","late jump explanation")
@@ -102,10 +103,6 @@ func smash_balance():
 	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,-.59))
 	var balanced:=w.push_at()
 	a.strike_age=balanced
-	check(w.landing_credit(a,front)>.95,"landing should replace second hop")
-	check(w.landing_credit(a,a.position+Vector3.BACK*2.)==0.,"reused landing for a clear")
-	a.strike_age+=.15
-	check(w.landing_credit(a,front)==0.,"stale landing")
 	a.strike_age=0.
 	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,.48))
 	var late:=w.push_at()
@@ -114,18 +111,16 @@ func smash_balance():
 	check(late>balanced+.05 and w.push_at()>late+.05,"backward reach did not delay recovery")
 	check(w.restart_at>w.push_at() and w.smash_drive==0.,"passive smash skipped rebalancing")
 	print("Smash support deadlines ",balanced," / ",late," / ",w.push_at()," reversal ",w.restart_at)
-	# An opponent can still block after the player has started running in.
+	# Landing alone gives no credit. Only a fresh press while actually
+	# walking in the same direction can preserve entry speed.
 	a.jump_velocity=Vector3.FORWARD*.9
 	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,-.75))
 	a.strike_age=w.push_at()+.15
-	a.approach_velocity=Vector3.FORWARD*2.
-	check(w.landing_credit(a,front)==1.,"lost a running follow-up")
-	check(w.landing_credit(a,a.position+Vector3.BACK*2.)==0.,"carried forward into a clear")
-	a.approach_velocity=Vector3.BACK
-	check(w.landing_credit(a,front)==0.,"used momentum after reversing")
-	a.approach_velocity=Vector3.FORWARD*2.
 	a.footwork=w
 	a.plan_footwork(front,front+Vector3.UP,front+Vector3.BACK*.6,.095,.49,5.58)
+	check(a.footwork.drive_start>0. and a.footwork.entry_speed==0.,"landing replaced split")
+	a.approach_velocity=Vector3.FORWARD*2.
+	a.plan_footwork(front,front+Vector3.UP,front+Vector3.BACK*.6,.095,.49,5.58,0.,false,true)
 	var run=a.footwork
 	check(run.drive_start==0. and run.entry_speed>1.9,"stopped during a forward run")
 	check(run.travel_at(.005)>.009 and absf(run.travel_at(run.lead_time-.0001)-run.length)<.001,"discontinuous run")

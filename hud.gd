@@ -410,7 +410,9 @@ func draw_footwork(incoming:bool,y:int):
 			if w.defense:
 				stage="开合 · 架拍" if w.age<w.drive_start else "蹬地 · 伸拍"
 				detail="一步接球   %.2f m"%w.length
-		if g.step_chosen: stage="单次跨步"
+		if waiting and g.close_ball and not g.waiting_to_land and g.wrong_step==null:
+			stage="近身接球" if not g.jump_order else "起跳击球"
+			detail="直接选招 · 空格请求起跳"
 	elif w.defense and w.struck and a.strike_age<w.DEFENSE_PLANT:
 		stage="右脚落地"
 		detail="随挥 · 屈膝缓冲"
@@ -620,7 +622,7 @@ func corner_controls(incoming:bool):
 	txt(42,683,label,15,CYAN)
 	txt(96,683,hand_label,14,LIME if locked else PALE)
 	if g.phase==g.PLAY and g.slot>0:
-		txt(200,683,"空格 起跳",14,LIME if g.jump_order or g.jump_queued else PALE)
+		txt(200,683,"近球 空格跳",14,LIME if g.jump_order or g.close_jump else PALE)
 	for j in names.size():
 		var x:=42+113*(j%2)
 		var y:=693+26*floori(j/2.0)
@@ -681,9 +683,7 @@ func draw_rig(a,cam:Camera3D,width:=2.4):
 func stroke_readout(a):
 	var t:float=a.stroke_time
 	var stage:="架拍" if a.approaching else "准备"
-	if a.step_blend>0. and t<-.19:
-		stage="右脚跨步" if a.step_time<a.step_duration else "落脚架拍"
-	if a.step_blend==0. and a.pivot>.01 and t<-.19: stage="转身跨步" if a.pivot<.98 else "背网架拍"
+	if a.pivot>.01 and t<-.19: stage="转身跨步" if a.pivot<.98 else "背网架拍"
 	if t>-.19: stage="倒拍" if a.current_style==a.Stroke.OVERHEAD else "引拍"
 	if t>=-.105: stage="提肘"
 	if t>=-.052: stage="挥拍"
@@ -737,17 +737,16 @@ func draw_jump(y:int):
 		if g.jump_order:
 			title="腾空击球" if g.players[0].position.y>0 else "已安排起跳"
 			if g.players[0].footwork.china_jump: title="中国跳"
-		elif g.slot<0: title="选招后起跳" if incoming else "等待来球"
-		elif not incoming: title="已预选起跳" if g.jump_queued else "预选起跳"
-		elif g.step_used: title="本拍已跨步"
-		else:
-			var window:Dictionary=g.jump_window()
-			available=not window.sample.is_empty()
-			title="可起跳 %.2f s"%(window.remaining/g.playback_rate()) if available else window.reason
-			if window.china: title="可中国跳"
+		elif incoming and g.close_ball:
+			title="空格起跳" if not g.close_jump else "已请求起跳"
+			if g.slot>0:
+				var window:Dictionary=g.jump_window()
+				available=not window.sample.is_empty()
+				if not available: title=window.reason
+		elif incoming: title="自动判断起跳" if g.on_route() else "先按方向启动"
 	panel(30,y,242,92)
-	var active:bool=available or g.jump_order or g.jump_queued
-	key(47,y+7,"SPACE",active,74)
+	var active:bool=available or g.jump_order or g.close_jump
+	key(47,y+7,"SPACE" if g.close_ball else "WASD",active,74)
 	txt(132,y+28,title,16,LIME if active else PALE)
 	if incoming and g.meet<9. and g.meet>=g.ball.elapsed:
 		var depth:float=g.contact_offset(0,g.intercept,true).y
@@ -759,10 +758,9 @@ func draw_jump(y:int):
 	if incoming and g.on_route() and g.players[0].footwork.defense:
 		txt(48,y+79,"快球蹬跨   %.2f m"%g.players[0].footwork.length,15,LIME)
 		return
-	small_key(47,y+63,"F",(incoming and g.step_used) or g.step_queued)
-	var step_text:String=g.step_hint
-	if step_text=="": step_text="已预选跨步" if g.step_queued else "向来球跨一步"
-	txt(83,y+79,step_text,15,LIME if (incoming and g.step_chosen) or g.step_queued else WHITE)
+	var tip:="近球可直接选招" if g.close_ball else "方向启动 · 自动选步"
+	if not incoming: tip="方向键回中 · 出球后重新按"
+	txt(42,y+79,tip,15,WHITE)
 
 func draw_aim_path(tint:Color):
 	var g=game
@@ -839,8 +837,8 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
 		txt(356,534+j*32,["W A S D","左 Shift","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,534+j*32,["选招前跑位，选招后瞄准。F 向来球跨一步。","轻点取消选招，按住的 WASD 直接切回移动。","辅助跑位、轨迹、对打速度。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
-	txt(356,695,"U 调试面板    B 骨骼    空格发高球。对打时先选招，再按空格起跳。",17,LIME)
+		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招。接远球时重新按方向启动。","辅助跑位、轨迹、对打速度。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+	txt(356,695,"U 调试面板    B 骨骼    空格发高球。近球可空格起跳，远球按方向启动后选招。",17,LIME)
 	txt(356,723,"比分下方显示当前体力 / 上限。冲刺和跳杀更耗体力，疲劳会降低跑速和球速。",16,PALE)
 
 func profile(p:Vector3)->Vector2:

@@ -124,6 +124,7 @@ func smash_follow(side:int,manual:bool):
 	var left:=-1.
 	var right:=-1.
 	var move:=-1.
+	var reached:=false
 	g.assist=not manual
 	for i in 420:
 		g.tick(F.DT,F.DT)
@@ -136,10 +137,13 @@ func smash_follow(side:int,manual:bool):
 		if right<0. and a.to_global(a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin).y<=.113: right=t
 		if move<0. and start.distance_to(a.position.slide(Vector3.UP))>.01:
 			move=t
-			check(a.footwork.landing_split>.95,"repeated full split after landing")
+			check(a.footwork.drive_start>0. and a.footwork.age>=a.footwork.split_time,"landing replaced the split")
+		if block>=0. and g.on_route() and a.footwork.age<=.11 and a.shoulder_position.z-a.grip_position.z>.44:
+			reached=true
 		if g.rally>=4 or g.phase!=g.PLAY: break
+	check(reached,"racket waited for smash follow-through to end")
 	check(block>0. and block<left and left<right and right<move,"incorrect smash landing order")
-	check(move<left+.125 and g.rally>=4,"slow or missed net follow-up")
+	check(move>=left+.06 and move<left+.26 and g.rally>=4,"slow or missed net follow-up")
 	g.assist=true
 
 func run():

@@ -90,7 +90,7 @@ func jump_smash(auto_move:bool,early_block:bool,dt:float):
 	check(airborne and g.last_jump and a.struck_hand<0 and a.struck_kind==F.SMASH,"no backhand smash"+tag)
 	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"missed backhand strings"+tag)
 	var w=a.footwork
-	check(w.back_turn_at>a.landing_span and w.push_at()>w.back_turn_at and w.follow_speed==0.,"invalid landing order"+tag)
+	check(w.back_turn_at>a.landing_span and w.push_at()>w.back_turn_at and w.balance_extra>=0.,"invalid landing order"+tag)
 	if early_block:
 		g.receiver=0
 		g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)

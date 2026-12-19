@@ -165,6 +165,9 @@ func run():
 		if g.wrong_step==null: break
 		g.tick(DT,DT)
 	check(g.players[0].position.x<x and g.aim==0,"before selection")
+	# Isolate aim on a ball covered without a step.
+	g.players[0].position=g.landing.slide(Vector3.UP)
+	g.plan()
 	x=g.players[0].position.x
 	tap(KEY_J)
 	var hand:int=g.locked_hand
@@ -178,16 +181,14 @@ func run():
 	check(g.aim>first and g.locked_hand==hand and g.players[0].position.x==x,"steering moved player")
 	tap(KEY_BACKSPACE)
 	check(not g.aiming() and g.depth_aim==0 and g.aim==0,"cancel")
-	# Switch to free travel to isolate steering from a committed split.
+	# Cancellation must release the old aim, including held directions.
 	tap(KEY_J)
 	tap(KEY_SHIFT)
-	check(g.foot_phase==g.FootPhase.FREE,"free movement before steering")
-	# No second key-down is required when switching from feet to aim.
-	key(KEY_D)
-	key(KEY_W)
-	g.tick(DT,DT)
+	check(g.foot_phase==g.FootPhase.WAIT,"cancel did not reset start")
 	var before:Vector3=g.players[0].position
 	key(KEY_L)
+	key(KEY_D)
+	key(KEY_W)
 	for i in 24: g.tick(DT,DT)
 	check(g.players[0].position==before and g.aim>.25 and g.depth_aim>.25,"held keys did not transfer to aim")
 	key(KEY_L,false)

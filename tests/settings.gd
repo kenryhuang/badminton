@@ -42,8 +42,9 @@ func check_panels(probe:PanelProbe,context:String,shown:bool,drill:=false):
 	await process_frame
 	var labels:=" ".join(probe.labels)
 	check(not labels.is_empty() or drill,context+" missing scoreboard")
+	check(not labels.contains("向来球跨一步"),"obsolete F hint")
 	var fields:=["实时球速","出拍蓄力","大臂与小臂","对手重心回稳","击球声提前","启动时选位"]
-	fields.append_array(["球网方向","数字键换球" if g.receiver==1 else "距落点"] if drill else ["击球高度","A 左","向来球跨一步"])
+	fields.append_array(["球网方向","数字键换球" if g.receiver==1 else "距落点"] if drill else ["击球高度","A 左"])
 	for label in fields:
 		check(labels.contains(label)==shown,context+" "+label)
 

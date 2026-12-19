@@ -64,7 +64,7 @@ func check_lead(ms:int,rate:float,slow:bool):
 		if g.phase==g.OVER: break
 	print("Lead ",ms," ms / speed ",rate," / slow ",slow," / actual ",leads)
 	check(g.events.size()==3,"compensated sounds")
-	check(g.phase==g.OVER and g.result=="落地" and g.last.ends_with("杀球"),"timing changed gameplay")
+	check(g.phase==g.OVER and g.result=="落地" and g.players[0].struck_kind==F.SMASH,"timing changed gameplay")
 	g.reset()
 	g.events.clear()
 	g.wind_up(false)

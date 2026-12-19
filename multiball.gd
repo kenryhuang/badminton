@@ -5,7 +5,7 @@ const F=preload("res://flight.gd")
 const Court=preload("res://court.gd")
 enum { MENU, CLEARS, DROPS, FOUR, SIX, ATTACK, DEFEND, DRIVES, COMBO }
 const TITLES:=["多球练习","两点高远对拉","两点吊球","一点控四点","一点控六点","跑动杀球","四线接杀","左右平抽挡","杀上网"]
-const HINTS:=["","J 高远回后场","K 吊 / O 劈吊 · A / D 选边","K / O 控回固定点","K / O 控回固定点","I 杀球 · 空格起跳","K 挡网 / J 挑球 / L 抽","L 平抽 / K 挡球","I 杀球 → 上网 K / O"]
+const HINTS:=["","J 高远回后场","K 吊 / O 劈吊 · A / D 选边","K / O 控回固定点","K / O 控回固定点","I 杀球 · 远球自动判断起跳","K 挡网 / J 挑球 / L 抽","L 平抽 / K 挡球","I 杀球 → 上网 K / O"]
 const CHOICES:=["左前","右前","左后","右后","左腰","右腰"]
 const SMASH_LINES:=["左路直线","左路斜线","右路直线","右路斜线"]
 var mode:=MENU
@@ -265,7 +265,7 @@ func prepare_feed(g,dt:float):
 		if b.footwork.china_jump and b.footwork.active: g.advance_china(b,dt)
 		else:
 			var goal:Vector3=feed_mark() if b==coach else (g.BASE_MARK if g.assist else g.manual_mark(a.position,g.movement_keys()))
-			var rate:float=4.8 if b==coach else (g.return_speed(0) if g.assist else g.run_speed(0))
+			var rate:float=4.8 if b==coach else g.return_speed(0)
 			if b.footwork.struck: rate*=b.footwork.return_gain(b.strike_age)
 			if b.position.y>.001: rate=0.
 			b.move_to(goal,rate,dt)

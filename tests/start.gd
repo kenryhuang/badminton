@@ -131,7 +131,7 @@ func manual_keys():
 	for side in [-1,1]:
 		var lateral:=KEY_LEFT if side<0 else KEY_RIGHT
 		var wrong:=KEY_D if side<0 else KEY_A
-		for dz in [-.85,2.7]:
+		for dz in [-1.65,2.7]:
 			var depth:=KEY_UP if dz<0. else KEY_DOWN
 			var reverse:=KEY_DOWN if dz<0. else KEY_UP
 			for width in [.42,2.1]:

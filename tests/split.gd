@@ -435,7 +435,7 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 			key(KEY_I if china else KEY_J)
 			key(KEY_I if china else KEY_J,false)
 		if china:
-			check(not game.jump_order and not b.footwork.china_jump,"shot alone started China jump")
+			check(game.jump_order==(team==0),"wrong live or single-feed jump rule")
 			key(KEY_SPACE)
 			key(KEY_SPACE,false)
 	var w=b.footwork
@@ -594,9 +594,9 @@ func check_jump_choice():
 		if not auto_move:
 			key(KEY_D)
 			key(KEY_D,false)
-		key(KEY_I)
-		key(KEY_I,false)
-		check(game.jump_window().china and not game.jump_order,"preview committed a jump")
+		key(KEY_J)
+		key(KEY_J,false)
+		check(not game.jump_order,"clear forced a jump")
 		var high:=0.
 		for frame in 400:
 			advance(1)
@@ -605,27 +605,29 @@ func check_jump_choice():
 		check(game.rally==1 and not game.last_jump and high==0. and a.position.z>4.,"ground retreat missed attacking clear")
 	# Same position and shuttle. Only the approach direction changes.
 	for velocity in [Vector3(1,0,1),Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
-		attacking_clear(false,Vector3(.45,0.,3.85))
-		key(KEY_I)
+		attacking_clear(false,game.BASE_MARK)
+		key(KEY_D)
+		key(KEY_D,false)
 		advance(6)
 		a.approach_velocity=velocity
+		key(KEY_I)
 		var power:float=game.power
 		key(KEY_SPACE)
 		key(KEY_SPACE,false)
-		check(game.jump_order and a.footwork.china_jump==(velocity.x>0.),"jump direction "+str(velocity))
+		check(a.footwork.china_jump==(velocity.x>0.) and game.on_route(),"jump direction "+str(velocity))
 		check(game.charging and game.power==power and game.slot==4,"Space changed charge")
 		key(KEY_I,false)
 		for frame in 360:
 			advance(1)
 			if game.rally: break
-		check(game.last_jump and a.to_global(a.sweet_spot).distance_to(game.start)<.003,"missed moving contact")
+		check(game.rally==1 and a.to_global(a.sweet_spot).distance_to(game.start)<.003,"missed moving contact")
 	attacking_clear(true,game.BASE_MARK)
-	key(KEY_I)
-	key(KEY_I,false)
 	advance(60)
 	var w=a.footwork
 	var start:Vector3=a.position
 	var age:float=w.age
+	key(KEY_I)
+	key(KEY_I,false)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
 	check(a.footwork==w and w.china_jump and w.age==age and a.position==start,"restarted split")
@@ -634,8 +636,8 @@ func check_jump_choice():
 	key(KEY_BACKSPACE)
 	key(KEY_BACKSPACE,false)
 	check(not game.jump_order and not a.footwork.china_jump and game.on_route(),"cancel kept China jump")
-	key(KEY_I)
-	key(KEY_I,false)
+	key(KEY_J)
+	key(KEY_J,false)
 	for frame in 360:
 		advance(1)
 		if game.rally: break
@@ -659,7 +661,7 @@ func rally_clear(team:int):
 		key(KEY_RIGHT,false)
 		key(KEY_I)
 		key(KEY_I,false)
-		check(not b.footwork.china_jump and not game.jump_order,"unrequested China jump in rally")
+		check(b.footwork.china_jump and game.jump_order,"automatic China jump missing")
 		key(KEY_SPACE)
 		key(KEY_SPACE,false)
 	check(b.footwork.china_jump,"standard attacking clear must allow China jump")
@@ -679,7 +681,7 @@ func rally_clear(team:int):
 	advance(38)
 	check(b.position.y>.01 and b.footwork==old,"second feed interrupted flight")
 	advance(130)
-	check(b.footwork!=old and b.position.y<.001 and not game.waiting_to_land,"lost approach after landing")
+	check((b.footwork!=old or (game.close_ball and b.covers(game.landing))) and b.position.y<.001 and not game.waiting_to_land,"lost approach after landing")
 
 func run():
 	game=load("res://tour.tscn").instantiate()

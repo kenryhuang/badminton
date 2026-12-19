@@ -12,7 +12,6 @@ const MAX_TRANSFER:=.38
 var reach_radius:=DEFAULT_REACH
 const STEP_LIMIT:=1.80
 const SWING_LEAD:=.19
-const STEP_START:=.105
 const STEP_SPEED:=6.2
 var height_m:=1.80
 var chasse_frequency:=1.
@@ -21,16 +20,6 @@ var max_step_hz:=6.0
 var push_strength:=1.
 var braking_strength:=1.
 var step_ratio:=1.0
-# One right-foot plant, in the same space as move_to(). The new base
-# survives the stroke. Only the leg pose blends back after contact.
-var step_from:=Vector3.ZERO
-var step_to:=Vector3.ZERO
-var step_weight_start:=Vector3.ZERO
-var step_time:=0.
-var step_duration:=0.
-var step_blend:=0.
-var step_dir:=Vector3.ZERO
-var step_feet:=[Vector3.ZERO,Vector3.ZERO]
 var weight_offset:=Vector3.ZERO
 var stride:=Vector3.ZERO
 var approach_velocity:=Vector3.ZERO
@@ -56,6 +45,7 @@ var clock:=0.0
 var hand:=1
 var serving:=false
 var prep:=0.0
+var windup_load:=0.
 var high:=false
 var swing:=0.0
 var approaching:=false
@@ -72,6 +62,8 @@ var struck_direction:=Vector3.ZERO
 var strike_age:=10.0
 var forehand_contact:Stroke.Chain
 var prepared_drive:=false
+var net_reach_time:=0.
+var reaching_net:=false
 var struck_drive:=false
 var landing_span:=0.
 var split_stance:=0.
@@ -121,7 +113,6 @@ var jump_origin:=Vector3.ZERO
 var jump_velocity:=Vector3.ZERO
 var jump_duration:=0.
 var jump_brake:=0.
-var jump_follow:=0.
 
 # In the player's frame -Z is toward the net. A comfortable overhead
 # contact leaves room for the racket in front of a vertical jump.
@@ -129,7 +120,9 @@ func takeoff_velocity(point:Vector3,base:Vector3,rise:float)->Vector3:
 	var reach:=(point.z-base.z)*side
 	var push:=reach-clampf(reach,-.62,-.18)
 	var carry:=approach_velocity.move_toward(Vector3.ZERO,.22)*.32
-	var velocity:=(carry+Vector3.BACK*(1.55*push)).limit_length(1.55)*side
+	var lateral:=(point.x-base.x)*side
+	var shift:=lateral-clampf(lateral,-.68,.68)
+	var velocity:=(carry+Vector3(1.15*shift,0.,1.55*push)).limit_length(1.55)*side
 	# Limit the push on the floor, never clamp a trajectory in midair.
 	var duration:=2.*rise+Footwork.landing_brake(velocity.length(),braking_strength)*(1. if velocity.z*side<0. else .5)
 	var end:=base+velocity*duration
@@ -139,13 +132,12 @@ func takeoff_velocity(point:Vector3,base:Vector3,rise:float)->Vector3:
 
 # The horizontal clock starts at toe-off and survives contact, a change of
 # possession and the end of the rally. Only ground contact can slow it down.
-func advance_jump(point:Vector3,rise:float,dt:float,forward:bool):
+func advance_jump(point:Vector3,rise:float):
 	if launch_time<0.: return
 	if not jump_active:
 		if launch_time>=2.*rise: return
 		jump_active=true
 		jump_duration=2.*rise
-		jump_follow=0.
 		jump_origin=Footwork.flat(position)
 		jump_velocity=takeoff_velocity(point,jump_origin,rise)
 		jump_brake=Footwork.landing_brake(jump_velocity.length(),braking_strength)
@@ -155,13 +147,7 @@ func advance_jump(point:Vector3,rise:float,dt:float,forward:bool):
 	var land:=launch_time-jump_duration
 	var brake:=clampf(land,0.,jump_brake)
 	var elapsed:=minf(launch_time,jump_duration)+brake*(1.-.5*brake/jump_brake)
-	# Keep the forward component that would otherwise be lost to braking.
-	# Integrate only this tick so changing input never shifts a planted foot.
-	if forward and brake>0. and footwork.follow_speed>0.:
-		var previous:=clampf(land-dt,0.,brake)
-		jump_follow+=footwork.follow_speed*(brake*brake-previous*previous)/(2.*jump_brake)
 	position=jump_origin+jump_velocity*elapsed+Vector3.UP*position.y
-	position.z-=jump_follow*side
 	if land>=jump_brake: jump_active=false
 
 func jump_pose(height:float,time_from_apex:float)->float:
@@ -195,60 +181,15 @@ func crossover_limit()->float:
 func step_limit()->float:
 	return clampf(height_m*step_ratio,0.,STEP_LIMIT)
 
-func step_seconds(length_m:float,speed_factor:=1.)->float:
-	return STEP_START+length_m/(STEP_SPEED*speed_factor)
-
-func step_budget(seconds:float,speed_factor:=1.)->float:
-	return maxf(0.,seconds-SWING_LEAD-STEP_START)*STEP_SPEED*speed_factor
-
-func start_step(goal:Vector3,speed_factor:=1.):
-	step_from=position
-	step_weight_start=weight_offset
-	step_to=goal
-	step_to.y=position.y
-	var travel:=goal-reach_center()
-	step_dir=global_basis.inverse()*travel.normalized()
-	step_duration=step_seconds(travel.length(),speed_factor)
-	step_time=0.
-	step_blend=0.
-
-func advance_step(dt:float):
-	if step_time==0.:
-		for i in 2:
-			var bone:String="ShoeR" if i==1 else "ShoeL"
-			step_feet[i]=rig.get_bone_global_pose(bones[bone]).origin
-	step_time=minf(step_duration,step_time+dt)
-	var progress:=step_time/step_duration
-	var transfer:=smoothstep(0.,1.,progress)
-	run=0.
-	stride=Vector3.ZERO
-	var previous:=position
-	position=step_from.lerp(step_to,transfer)
-	track_speed(position-previous,dt)
-	weight_offset=step_weight_start*(1.-transfer)
-	step_blend=smoothstep(0.,.25,progress)
-
-func release_step(dt:float):
-	if step_duration<=0.: return
-	if strike_age<.055+footwork.brake_extra: return
-	step_blend=move_toward(step_blend,0.,dt*4.7)
-	if step_blend<=0.: step_duration=0.
-
-func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.,pad:=false):
-	var credit:=footwork.landing_credit(self,landing)
+func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.,pad:=false,running_return:=false):
 	var carry:=0.
-	if credit>0. and footwork.follows_block(self,landing):
-		carry=maxf(footwork.follow_speed,-approach_velocity.z)
+	if running_return and approach_velocity.length()>.6:
+		var axis:=Footwork.flat(to_local(mark)).normalized()
+		carry=clampf(approach_velocity.dot(axis),0.,speed)
 	footwork=Footwork.new()
 	footwork.entry_speed=carry
-	footwork.landing_split=credit
 	footwork.malay_pad=pad
 	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
-	if credit>0. and footwork.active:
-		footwork.amount=1.
-		footwork.shoes.assign(footwork.initial)
-		footwork.angles.assign(footwork.start_angle)
-		footwork.knee_yaw.assign(footwork.start_angle)
 	# The opponent's contact frame still poses both players before the
 	# first movement tick. Do not release this new split as old recovery.
 	approaching=footwork.active
@@ -257,6 +198,8 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	net_reach_time=0.
+	reaching_net=false
 	jump_active=false
 	jump_velocity=Vector3.ZERO
 	jump_duration=0.
@@ -266,9 +209,6 @@ func reset_motion():
 	approach_velocity=Vector3.ZERO
 	footwork=Footwork.new()
 	foot_mix=0.
-	step_duration=0.
-	step_blend=0.
-	step_time=0.
 	weight_offset=Vector3.ZERO
 	stride=Vector3.ZERO
 	gait=0.
@@ -377,11 +317,24 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 		# would pull the shoulders ahead of the push-off.
 		target=global_basis.inverse()*(point-footwork.origin-footwork.end_offset)
 	if choose_drive: prepared_drive=shot==F.DRIVE and h>0 and lateral_drive(target)
+	reaching_net=committed and footwork.active and not footwork.struck and (footwork.net or (footwork.defense and target.z<-.35)) and shot in [F.NET,F.BLOCK,F.DRIVE]
 	kind=shot
 	effort=strength
 	high=target.y>1.80
 	time_to=maxf(0,until) if committed else maxf(.2,until)
-	prep=smoothstep(0,1,clampf((.59-time_to)/.35,0,1))
+	# The guard may start during the split. A loaded overhead needs
+	# more preparation than a compact interception; preserve the final
+	# 100 ms release and shorten the setup on a late, moving contact.
+	var attacking:=high and shot in [F.CLEAR,F.SMASH,F.SLICE,F.DROP]
+	var angle:=absf(planned_direction.x)
+	var extra:=(.038*strength+.026*angle) if attacking else 0.
+	var unsettled:=footwork.active and not footwork.struck and not footwork.planted
+	if unsettled and attacking:
+		extra+=.022*(1.-footwork.finish)
+	var lead:=.59+extra if attacking else (.48 if reaching_net else .54)
+	prep=smoothstep(0.,1.,(lead-time_to)/.35)
+	if choose_drive:
+		windup_load=clampf(extra/.086,0.,1.) if attacking else 0.
 	if footwork.active and (footwork.net or footwork.defense):
 		# Prepare during the push, independently of the confirmation foot.
 		prep=maxf(prep,smoothstep(.025,.135,footwork.age)*(1.-smoothstep(.34,.55,time_to)))
@@ -582,33 +535,6 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],foot_mix)
 		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.knee_yaw[i])
 		bend=bend.normalized().slerp(pole,foot_mix)
-	if step_blend>0.:
-		var progress:=step_time/step_duration
-		var travel:=global_basis.inverse()*(step_to-step_from)
-		var moved:=global_basis.inverse()*(position-step_from)
-		var original:Vector3=step_feet[1 if s>0 else 0]
-		var landing:=travel+Vector3.UP*.11
-		var target:=landing
-		if s>0:
-			# Racket foot passes the support foot and lands before the pelvis.
-			var swing:=smoothstep(0.,.84,progress)
-			target=original.lerp(landing,swing)-moved
-			target.y+=sin(PI*swing)*.18
-			target.z-=maxf(0.,-step_dir.x)*.34*sin(PI*swing)
-		else:
-			# Push off on the left. For a long stride let the trailing leg
-			# follow, keeping its ankle inside the fixed two-bone span.
-			var follow:=smoothstep(.24,.96,progress)
-			var trail:=step_dir*clampf(travel.length()*.62,.36,.55)
-			target=original.lerp(landing-trail,follow)-moved
-			target.y+=sin(PI*follow)*.075
-		var heading:=atan2(-step_dir.x,-step_dir.z)
-		# Backpedalling does not require either knee to turn backwards.
-		if step_dir.z>.5 and pivot<.1: heading=-1.3 if step_dir.x>=-.01 else 1.3
-		var toe:=twist+clampf(wrapf(heading-twist,-PI,PI),-1.12,1.12)
-		foot=foot.lerp(target,step_blend)
-		shoe_yaw=lerp_angle(shoe_yaw,toe if s>0 else lerp_angle(twist,toe,.5)+.24,step_blend)
-		bend=bend.lerp(Basis(Vector3.UP,shoe_yaw)*Vector3(.18*s,0,-1.),step_blend)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	var span:=top.distance_to(foot)
 	if jump_legs>0. and span>.812:
@@ -625,7 +551,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var calf:=down_axis(foot-knee)*facing
 	# Use one hinge for both leg bones. Yawing each segment with the
 	# shoe independently would also twist the knee during heel recovery.
-	var leg_mix:=maxf(foot_mix,step_weight*(1.-step_blend)*(1.-jump_legs))
+	var leg_mix:=maxf(foot_mix,step_weight*(1.-jump_legs))
 	if leg_mix>0.:
 		var hinge:=(foot-top).cross(bend).normalized()
 		if hinge.length_squared()>.99:
@@ -681,7 +607,7 @@ func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float,ribs:Basis,su
 		# the free hand across the spine. Flex the elbow toward the front.
 		var angle:=atan2(-ribs.x.z,ribs.x.x)
 		var heading:=Basis(Vector3.UP,angle)
-		var reach:=maxf(footwork.lunge*foot_mix,step_blend)
+		var reach:=footwork.lunge*foot_mix
 		var sway:=sin(gait)*run*(1.-reach)
 		var open:=deg_to_rad(33.+29.*reach+4.*sway)
 		var upper:=Vector3(-sin(open),-cos(open),.09+.10*reach+.10*sway).normalized()
@@ -918,10 +844,6 @@ func pose(dt:float,jump_planned:=false):
 	var plant:=smoothstep(.05,.34,weight_offset.length())
 	hip.x=lerpf(hip.x,weight_offset.x,plant)
 	hip.z=lerpf(hip.z,weight_offset.z,plant)
-	if step_blend>0.:
-		hip.x=lerpf(hip.x,weight_offset.x,step_blend)
-		hip.z=lerpf(hip.z,weight_offset.z,step_blend)
-		hip.y-=step_blend*(.044+.065*sin(PI*step_time/step_duration))
 	# Shift the pelvis over the loaded foot before pushing off. A pickup
 	# rotates the racket hip toward the contact, never the hit target.
 	if footwork.active and footwork.defense and footwork.struck:
@@ -936,7 +858,7 @@ func pose(dt:float,jump_planned:=false):
 			launch_time=-1.
 			knee_bend=0.
 	var lateral_jump:=footwork.china_jump and footwork.active
-	foot_mix=footwork.amount*(1. if lateral_jump or (approaching and follow) else 1.-jump_legs)*(1.-step_blend) if footwork.active else 0.
+	foot_mix=footwork.amount*(1. if lateral_jump or (approaching and follow) else 1.-jump_legs) if footwork.active else 0.
 	if footwork.exchange and footwork.active:
 		if landing_span>0.: foot_mix=footwork.amount*smoothstep(-.102,0.,land)
 		hip.x=lerpf(hip.x,-.094,foot_mix*smoothstep(.0,footwork.support_at,strike_age))
@@ -1270,12 +1192,19 @@ func pose(dt:float,jump_planned:=false):
 		var carry:=load_weight
 		if footwork.active and footwork.rear_forehand:
 			carry=maxf(carry,.60*smoothstep(0.,footwork.split_time,footwork.age))
-		ready=Stroke.high_guard(ready,carry,t)
+		# Preserve the carrying pose and the raised guard at either
+		# end of the lift. Lead with the arm sooner for a loaded stroke.
+		var lift:=smoothstep(-.43,-.22,t)
+		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift))
 	if not follow and smash_air>0. and t<0.:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense) and not overhead and not side_drive
-	if t>(-.31 if reach_early else -.19) and t<.49:
+	var arm_time:=t
+	if setting and t<-.10:
+		var fold:=smoothstep(-.19,-.10,t)
+		arm_time+=.016*windup_load*fold*(1.-fold)
+	if arm_time>(-.31 if reach_early else -.19) and t<.49:
 		var outgoing:=struck_direction if follow else planned_direction
 		# Once the shuttle leaves the strings it no longer constrains
 		# the arm. Retain the contact frame as the start of the arc.
@@ -1285,9 +1214,10 @@ func pose(dt:float,jump_planned:=false):
 			var impact:=forehand_contact if follow else null
 			if impact==null:
 				impact=Stroke.forehand_impact(point-right)
+				if not outgoing.is_zero_approx(): Stroke.steer_forehand(impact,outgoing,smoothstep(-.18,.18,point.x))
 				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
-			key=Stroke.forehand(t,ready,impact,shot,power,jump_weight)
+			key=Stroke.forehand(arm_time,ready,impact,shot,power,jump_weight)
 		elif side_drive:
 			var impact:=forehand_contact if follow else null
 			if impact==null:
@@ -1308,6 +1238,15 @@ func pose(dt:float,jump_planned:=false):
 				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
 			key=Stroke.sample(style,h,t,ready,impact,power,shot,reach_early)
+	# Start reaching during the split, even when the torso is still
+	# finishing the last swing. The timed whip owns the final contact.
+	var reaching:=approaching and reaching_net and not footwork.struck and not prepared_drive
+	net_reach_time=net_reach_time+dt if reaching else 0.
+	var extend:=smoothstep(0.,.145,net_reach_time)*smoothstep(.105,.31,time_to)
+	if extend>0.:
+		var guide:=Stroke.impact((target-right).limit_length(1.10),hand,Stroke.TOUCH)
+		Stroke.align_contact(guide,-planned_direction*hand)
+		key=Stroke.blend(key,guide,.90*extend,true)
 	shoulder_position=right
 	elbow_position=right+key.upper*Stroke.UPPER
 	grip_position=elbow_position+key.fore*Stroke.FOREARM

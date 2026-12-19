@@ -28,8 +28,18 @@ func feed(depth:float,x:=.45,kind:=F.CLEAR):
 	g.ball=F.shot(p,kind,-1,.11 if x>0 else -.29,0,force)
 	g.plan()
 
-func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
+func nearby(depth:float,x:=.45):
+	var auto_move:bool=g.assist
+	g.assist=false
 	feed(depth,x)
+	g.assist=auto_move
+	var player=g.players[0]
+	player.position=Vector3(g.landing.x-.47,0.,g.landing.z+.24)
+	g.plan()
+	check(g.close_ball and not g.on_route(),"standing shot started feet")
+
+func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
+	nearby(depth,x)
 	var a=g.players[0]
 	key(KEY_I)
 	var hand:int=g.locked_hand
@@ -60,6 +70,7 @@ func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
 
 func check_takeoff(code:int):
 	feed(6.12)
+	if code==KEY_J: nearby(6.12)
 	key(code)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
@@ -76,7 +87,7 @@ func check_takeoff(code:int):
 		g.tick(DT,DT)
 		if g.receiver==1: break
 		var t:float=a.launch_time
-		if a.footwork.finish>.99 and t<-.10:
+		if (a.footwork.finish>.99 or (g.close_ball and t>-.245)) and t<-.10:
 			var height:float=bone.call("Hip").y
 			var knee:Vector3=bone.call("CalfR")
 			var thigh:Vector3=bone.call("ThighR")
@@ -110,7 +121,7 @@ func check_takeoff(code:int):
 	check(plant_low<INF and extended and arched and g.last_jump,"incomplete jump preparation or arch")
 
 func check_late_load():
-	feed(6.12)
+	nearby(6.12)
 	key(KEY_I)
 	var a=g.players[0]
 	for i in 320:
@@ -179,6 +190,10 @@ func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:
 		g.receiver=0
 		g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
 		g.plan()
+		if held_forward:
+			check(not g.waiting_to_land and not g.on_route(),"held key bypassed reply")
+			key(KEY_W,false)
+			key(KEY_W)
 		check(g.waiting_to_land,"early block skipped landing")
 		if direction<0:
 			key(KEY_K)
@@ -197,7 +212,7 @@ func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:
 			check(absf(a.position.z-touchdown-velocity.z*land)<.001,"steered in midair")
 			check(absf(a.position.y-.5*g.JUMP_G*(rise*rise-t*t))<.001,"wrong vertical acceleration")
 		elif direction<0 and early_reply:
-			check(absf(a.position.z-touchdown-velocity.z*land)<.002,"lost forward momentum at touchdown")
+			check(a.position.z>=stop-.002 and a.position.z<=touchdown+.002,"landing did not brake")
 		elif direction>0:
 			var left:=bone_world(a,"ShoeL")
 			var right:=bone_world(a,"ShoeR")
@@ -214,11 +229,11 @@ func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:
 	if early_reply:
 		if direction<0:
 			var route=a.footwork
-			check(route.entry_speed>.3 and route.drive_start==0. and route.landing_split==1.,"extra split after a forward smash")
-			check(route.distance>0. and route.load==0. and route.age<=DT*1.01,"delayed first step")
+			check(route.entry_speed==0. and route.drive_start>0.,"landing replaced split")
+			check(route.distance==0. and route.age<=DT*1.01,"ran before opening")
 			check(is_equal_approx(route.travel_at(route.lead_time),route.length),"carried speed changed route length")
 			if held_forward: key(KEY_W,false)
-		for i in 20: g.tick(DT,DT)
+		for i in 30: g.tick(DT,DT)
 		check(not g.waiting_to_land and a.footwork!=w,"no restart after landing")
 		if direction<0:
 			check(a.position.z<touchdown-.3 and g.depth_aim==0.,"failed to run forward or carried W into aim")
@@ -264,14 +279,14 @@ func run():
 	key(KEY_I)
 	key(KEY_SPACE)
 	check(not g.jump_order and g.slot==4 and g.charging,"low ball should keep original selection")
-	feed(6.12)
+	nearby(6.12)
 	key(KEY_I)
 	for i in 600:
 		if g.meet-g.ball.elapsed<.14: break
 		g.tick(DT,DT)
 	key(KEY_SPACE)
 	check(not g.jump_order and g.slot==4,"late jump")
-	feed(6.12)
+	nearby(6.12)
 	key(KEY_I)
 	key(KEY_SPACE)
 	key(KEY_BACKSPACE)
@@ -284,17 +299,13 @@ func run():
 	key(KEY_D)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
-	check(g.jump_queued and g.charging and g.slot==4,"preselection")
+	check(not g.close_jump and not g.jump_order and g.charging,"preselected jump")
 	for i in 600:
 		g.tick(DT,DT)
 		if g.receiver==0: break
-	check(g.jump_order and g.charging and g.power>.99 and g.aim>.99,"jump lost charge or direction")
+	check(not g.close_jump and g.charging and g.power>.99 and g.aim>.99,"lost charge or aim")
 	key(KEY_I,false)
 	key(KEY_D,false)
-	for i in 480:
-		if g.receiver==1: break
-		g.tick(DT,DT)
-	check(g.last_jump and g.last_power>.99,"queued jump did not hit")
 	# Check both the legacy clock and the game's 240 Hz clock. At 1/4
 	# speed several distinct skeleton poses must fit in one flight step.
 	for hz in [120,240]:

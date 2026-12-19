@@ -97,6 +97,16 @@ static func align_contact(hit:Chain,direction:Vector3):
 	hit.fore=hit.fore.rotated(ray,roll)
 	hit.shaft=hit.shaft.rotated(ray,roll)
 
+# Turn forearm and racket together around the elbow-to-contact line.
+# Bound the correction to preserve the elbow lead and the slice angle.
+static func steer_forehand(hit:Chain,outgoing:Vector3,room:float):
+	var ray:=(FOREARM*hit.fore+LENGTH*hit.shaft).normalized()
+	# Straight shots keep the square face. The vertical component is
+	# already set by the height of the overhead contact.
+	var roll:=room*clampf(-outgoing.x*.25,-.075,.075)
+	hit.fore=hit.fore.rotated(ray,roll)
+	hit.shaft=hit.shaft.rotated(ray,roll)
+
 # Cut across the cork. Roll both links about the elbow-to-contact
 # line so the strings still meet the shuttle at the same instant.
 static func slice_face(hit:Chain,h:int,power:float):

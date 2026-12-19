@@ -52,7 +52,7 @@ func check_space_before_selection():
 		hold_space(true)
 		hold_space(false)
 		check(game.slot<0 and not game.aiming() and game.locked_hand==0,"early Space locked stance")
-		check(game.on_route()==assist and not game.jump_queued and not game.jump_order,"early Space changed footwork")
+		check(game.on_route()==assist and not game.close_jump and not game.jump_order,"early Space changed footwork")
 		hold_space(true)
 		if not assist:
 			for i in 10: game.tick(1./120.)
@@ -65,11 +65,11 @@ func check_space_before_selection():
 		check(game.on_route() and player.position.distance_to(start)>.05 and game.slot<0 and game.aim==0.,"Space blocked movement")
 		press(KEY_I)
 		game.tick(1./120.)
-		check(game.charging and game.slot==4 and not game.jump_order and not game.jump_queued,"held Space became a jump on selection")
+		check(game.charging and game.slot==4 and game.jump_order,"high attack did not auto jump")
+		var when:float=game.meet
 		hold_space(false)
-		check(not game.jump_order,"Space release triggered a jump")
 		hold_space(true)
-		check(game.jump_order and game.slot==4 and player.footwork==route,"new Space press failed to jump on existing route")
+		check(game.meet==when and game.players[0].footwork==route,"Space restarted approach")
 		shift(true)
 		shift(false)
 		game.tick(1./120.)
@@ -117,23 +117,23 @@ func check_cancel():
 		check(game.timing_points.is_empty() and game.aim_path.is_empty() and game.aim==0 and game.depth_aim==0,"stale timing or aim")
 		check(not game.on_route() and game.assist==assist and player.position==before,"cancel moved feet or changed assist")
 		game.tick(1./120.)
-		check(player.position.x>before.x and player.position.z<before.z,"held WASD did not resume diagonal movement")
+		check(player.position==before,"cancel resumed unplanned travel")
 		press(KEY_K)
 		press(KEY_D,false)
 		press(KEY_W,false)
 		press(KEY_I,false)
-		check(game.slot==2 and game.charging and game.locked_hand!=0 and game.aim>0. and game.depth_aim>0.,"reselection while moving")
+		check(game.slot==2 and game.charging and game.locked_hand!=0 and game.aim==0. and game.depth_aim==0.,"stale aim on reselection")
 		press(KEY_K,false)
 		press(KEY_SPACE if assist else KEY_F)
-		check(game.jump_order if assist else game.step_chosen,"missing jump or step before cancel")
+		check(game.jump_order==assist and not game.on_route(),"F or Space changed the feet")
 		shift(true)
 		shift(false)
-		check(not game.jump_order and not game.step_chosen and not game.step_queued,"Shift kept jump or step")
+		check(not game.jump_order and not game.close_jump,"Shift kept jump or step")
 	game.reset()
 	game.serve(false)
 	hold_space(true)
 	hold_space(false)
-	check(game.slot<0 and not game.jump_queued,"Space preselected the next return")
+	check(game.slot<0 and not game.close_jump,"Space preselected the next return")
 	press(KEY_J)
 	press(KEY_SPACE)
 	press(KEY_A)
@@ -141,13 +141,13 @@ func check_cancel():
 	shift(false)
 	var x:float=game.players[0].position.x
 	for i in 32: game.tick(1./120.)
-	check(game.players[0].position.x<x and game.slot<0 and not game.jump_queued,"cancel preselection and move")
+	check(game.players[0].position.x<x and game.slot<0 and not game.close_jump,"cancel preselection and move")
 	press(KEY_A,false)
 	press(KEY_J,false)
 	for i in 400:
 		game.tick(1./120.)
 		if game.receiver==0: break
-	check(game.receiver==0 and game.on_route() and game.slot<0,"assist did not resume on next return")
+	check(game.receiver==0 and (game.on_route() or game.close_ball) and game.slot<0,"assist did not resume on next return")
 
 func check_views():
 	var arena=game.arena
@@ -235,7 +235,7 @@ func exercise():
 	for j in 480:
 		game.tick(1.0/120)
 		if game.rally>=3: break
-	check(game.rally==3 and game.last.ends_with("杀球"),"smash")
+	check(game.rally==3 and game.players[0].struck_kind==game.F.SMASH,"smash")
 	check(game.last_power==1.0 and not game.charging,"full at contact")
 	check(is_equal_approx(game.launch,350.),"full charge launch speed")
 	press(KEY_I,false)

@@ -24,7 +24,7 @@ func feed(guided:=false,preselect:=false):
 	g.players[0].position=Vector3(0.,0.,3.65 if guided else 5.15)
 	if preselect:
 		g.receiver=1
-		press(KEY_I)
+		press(KEY_J)
 		press(KEY_3)
 		check(g.timing_points.is_empty(),"selected timing before a return")
 	g.receiver=0
@@ -41,7 +41,7 @@ func exercise(index:int,guided:bool):
 	if index!=1:
 		press(KEY_3)
 		check(g.timing_choice==-1,"timing without shot")
-		press(KEY_I)
+		press(KEY_J)
 	check(g.timing_open() and g.timing_points.size()==3,"missing timing options")
 	if g.timing_points.size()!=3: return
 	var hand:int=g.locked_hand
@@ -53,7 +53,7 @@ func exercise(index:int,guided:bool):
 	var aim:float=g.aim
 	press(KEY_3)
 	check(g.charging and g.timing_choice==2,"timing while charging")
-	press(KEY_I,false)
+	press(KEY_J,false)
 	press(KEY_1+index)
 	var chosen:Array=options[index]
 	check(g.timing_choice==index and g.intercept==chosen[0] and g.meet==chosen[2],"wrong sample")
@@ -98,18 +98,19 @@ func change_during_step():
 	var a=g.players[0]
 	a.position=Vector3(-1.8,0.,g.landing.z)
 	g.plan()
+	press(KEY_RIGHT)
+	press(KEY_RIGHT,false)
 	press(KEY_J)
-	press(KEY_F)
 	press(KEY_1)
 	for i in 360:
 		g.tick(DT,DT)
-		if a.step_time>0.: break
-	var before:float=a.step_time
+		if a.footwork.distance>0.: break
+	var before:float=a.footwork.distance
 	press(KEY_3)
 	var target:Vector3=g.intercept
 	check(before>0. and g.timing_choice==2,"could not wait for a lower point on a step")
 	g.tick(DT,DT)
-	check(a.step_time>before,"step froze on retiming")
+	check(a.footwork.distance>before,"step froze on retiming")
 	play_to_contact()
 	check(g.rally==1 and g.start==target,"step missed retimed point")
 
@@ -139,8 +140,8 @@ func switch_drive():
 	feed(true)
 	var original:Vector3=g.intercept
 	press(KEY_L)
-	press(KEY_I)
-	check(g.intercept==original,"drive height leaked into smash")
+	press(KEY_J)
+	check(g.intercept==original,"drive height leaked into clear")
 	press(KEY_L)
 	press(KEY_1)
 	check(g.timing_choice==0 and g.intercept.y>2.,"explicit height lost to automatic drive")
@@ -190,7 +191,7 @@ func run():
 	play_to_contact()
 	check(g.rally==1 and g.start==high,"late input delayed contact")
 	feed(true)
-	press(KEY_I)
+	press(KEY_J)
 	var original:Vector3=g.intercept
 	press(KEY_3)
 	press(KEY_BACKSPACE)
@@ -202,7 +203,7 @@ func run():
 	press(KEY_3)
 	check(g.jump_order and g.intercept==jump and g.timing_points.is_empty(),"retimed jump")
 	feed()
-	press(KEY_I)
+	press(KEY_J)
 	press(KEY_3)
 	var later:float=g.meet
 	while g.timing_open() and g.phase==g.PLAY: g.tick(DT,DT)

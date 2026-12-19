@@ -130,7 +130,7 @@ func recover(auto_move:bool):
 	if auto_move:
 		check(player.position.distance_to(base)<start.distance_to(base),"did not return to centre")
 	else:
-		check(player.position.z<start.z-.3 and is_equal_approx(player.position.x,start.x),"lost direction at own hit")
+		check(player.position.is_equal_approx(start),"aim became recovery without new input")
 		key(KEY_W,false)
 		pressed=false
 	for frame in 550:
@@ -144,23 +144,15 @@ func recover(auto_move:bool):
 		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"auto missed incoming return")
 		key(KEY_A,false)
 		return
-	check(player.position.x>start.x+.6,"late manual return did not start before reply")
-	for i in 24:
-		var before:Vector3=player.position
-		advance(1)
-		check(absf(player.position.x-before.x-g.run_speed(0)*DT)<.0001,"held return stalled at opponent contact")
-	check(g.foot_phase==g.FootPhase.WAIT and g.wrong_step==null,"held return triggered a split")
+	check(player.position.x>start.x+.24,"late manual return did not start before reply")
+	check(g.matches_landing(KEY_RIGHT) and not g.on_route() and player.footwork==previous,"held return started the next shot")
 	key(KEY_RIGHT,false)
-	var stop:Vector3=player.position
-	advance(8)
-	check(stop.is_equal_approx(player.position),"released return continued")
-	var delta:Vector3=g.landing-player.reach_center()
-	var code:=KEY_RIGHT if delta.x>0 else KEY_LEFT
-	if absf(delta.x)<=W.CENTRAL_HALF_WIDTH and not is_zero_approx(delta.z): code=KEY_DOWN if delta.z>0 else KEY_UP
-	key(code)
-	if g.waiting_to_land: advance(ceili((previous.restart_at-player.strike_age)/DT)+1)
-	check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"new press ignored")
-	key(code,false)
+	key(KEY_RIGHT)
+	check(g.on_route() and player.footwork!=previous and player.footwork.entry_speed>0.,"fresh running split lost speed")
+	var route=player.footwork
+	key(KEY_RIGHT,false)
+	advance(24)
+	check(g.on_route() and player.footwork==route,"release cancelled running split")
 
 # A fast drive catches the stationary opponent behind the shoulder.
 # Both replies use the normal swing, flight, interception and scoring path.
@@ -187,6 +179,10 @@ func pressured_reply(fast:bool,dt:float,wide:=false):
 	var old=a.footwork
 	check(g.rally==1 and a.hit.z>1. and old.balance_extra>.25,"late contact needs balance even without a run")
 	var base:Vector3=a.position
+	if not g.close_ball:
+		var code:=KEY_W if g.landing.z<player.reach_center().z else KEY_S
+		key(code)
+		key(code,false)
 	g.begin_charge(3 if fast else 1)
 	g.charging=false
 	g.power=.32 if fast else .25
@@ -286,11 +282,11 @@ func auto_lunge(dt:float):
 	key(KEY_J)
 	key(KEY_F)
 	key(KEY_F,false)
-	check(g.step_queued and not g.step_chosen,"early F bypassed braking")
+	check(g.waiting_to_land and player.footwork==old,"early F bypassed braking")
 	key(KEY_BACKSPACE)
 	key(KEY_BACKSPACE,false)
 	key(KEY_J,false)
-	check(g.waiting_to_land and not g.step_queued,"cancel removed support")
+	check(g.waiting_to_land and player.footwork==old,"cancel removed support")
 	key(KEY_J)
 	var begin:float=player.strike_age
 	for frame in 180:
@@ -317,7 +313,7 @@ func early_manual_reply(dt:float):
 		var old=player.footwork
 		player.strike_age=.19
 		var start:Vector3=player.position
-		key(KEY_W)
+		if choice!=KEY_RIGHT: key(KEY_W)
 		g.receiver=0
 		g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
 		g.plan(F.CLEAR)
@@ -332,12 +328,92 @@ func early_manual_reply(dt:float):
 		g.tick(dt,dt)
 		if not choice:
 			for i in ceili(.15/dt): g.tick(dt,dt)
-			check(player.position.z<start.z-.1 and not g.on_route(),"held recovery never resumed")
+			check(player.position.is_equal_approx(start) and not g.on_route(),"opposite recovery ran after transfer")
 		elif choice==KEY_LEFT:
 			check(g.on_route() and g.movement_keys()==Vector3.ZERO,"correct press lost or stale direction")
 		else:
 			check(g.wrong_step!=null and not g.on_route(),"missed early wrong split")
 		key(KEY_W,false)
+
+func manual_reversal(dt:float,early:bool):
+	g.reset()
+	g.assist=false
+	g.phase=g.PLAY
+	g.receiver=1
+	player.serving=false
+	player.position=g.BASE_MARK
+	player.strike(player.position+Vector3(.5,1.5,-.4),1,F.DRIVE,.45)
+	player.strike_age=.9
+	player.approach_velocity=Vector3.RIGHT*4.
+	key(KEY_D)
+	g.receiver=0
+	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
+	g.plan(F.CLEAR)
+	var old=player.footwork
+	var start:Vector3=player.position
+	var deadline:float=old.restart_at
+	check(g.awaiting_direction and not g.waiting_to_land and old.coast_time>.05,"reverse did not brake immediately")
+	var speed:=4.
+	for i in 48:
+		if player.strike_age>=deadline: break
+		if early and i==3:
+			key(KEY_LEFT)
+			key(KEY_LEFT,false)
+			check(g.waiting_to_land and deadline==old.restart_at,"braking restarted on correction")
+		var x:float=player.position.x
+		g.tick(dt,dt)
+		var v:float=(player.position.x-x)/dt
+		check(v>=0. and v<=speed+.001 and player.footwork==old,"manual reversal skipped braking")
+		speed=v
+	check(absf(player.position.x-start.x-2.*old.coast_time)<.001,"wrong manual stopping distance")
+	if not early:
+		var stop:Vector3=player.position
+		for i in 20: g.tick(dt,dt)
+		check(g.wrong_step==null and not g.on_route() and player.position.is_equal_approx(stop),"started without correct direction")
+		key(KEY_A)
+		key(KEY_A,false)
+	g.tick(dt,dt)
+	check(g.on_route() and not g.waiting_to_land and player.footwork!=old,"missed restart after braking")
+	key(KEY_D,false)
+
+func net_chord(side:int,code:int,order:int):
+	g.reset()
+	g.assist=false
+	g.phase=g.PLAY
+	g.receiver=1
+	player.serving=false
+	player.position=Vector3(0.,0.,4.6)
+	player.pose(0.)
+	var start:Vector3=player.position
+	if order==2:
+		player.strike(start+Vector3(.4,2.35,-.55),1,F.CLEAR,.5)
+		player.strike_age=.9
+		player.approach_velocity=Vector3.FORWARD*4.
+		key(KEY_UP)
+	g.receiver=0
+	g.ball=F.shot(Vector3(side*1.42,1.13,-1.26),F.NET,-1,side*.18,0.,.34)
+	g.plan(F.NET)
+	if order==2:
+		check(not g.on_route(),"held recovery auto-started")
+		key(KEY_UP,false)
+	if order!=1: key(KEY_UP)
+	key(code)
+	if order==1: key(KEY_UP)
+	key(code,false)
+	key(KEY_UP,false)
+	var w=player.footwork
+	var line:Vector3=(g.destination-start).normalized()
+	check(g.on_route() and w.net and g.depth_aim==0.,"missing net start or direction leaked into aim")
+	if order==2: check(w.entry_speed>2. and w.drive_start==0.,"matching recovery stopped")
+	advance(24)
+	check((player.grip_position-player.shoulder_position).dot(line)>.46 and player.sweet_spot.dot(line)>.98,"racket did not lead net approach")
+	advance(48)
+	var gap:=start.distance_to(player.position)
+	check(gap>1.20 and gap<=.30*g.run_speed(0)+.001,"slow or over-speed approach")
+	for i in 240:
+		if g.rally or g.phase!=g.PLAY: break
+		advance(1)
+	check(g.rally==1 and player.to_global(player.sweet_spot).distance_to(g.start)<.005,"net chord missed contact")
 
 func reverse_run(dt:float):
 	g.reset()
@@ -551,6 +627,7 @@ func run():
 	for dt in [DT,DT*2.]:
 		auto_lunge(dt)
 		early_manual_reply(dt)
+		for early in [false,true]: manual_reversal(dt,early)
 		reverse_run(dt)
 		pressured_reply(true,dt)
 		pressured_reply(true,dt,true)
@@ -564,6 +641,9 @@ func run():
 			for i in 2:
 				check(auto_run.feet[i].is_equal_approx(manual_run.feet[i]),"assist and manual steps differ")
 		live_start(0,157,dt,true)
+	for side in [-1,1]:
+		for code in [KEY_K,KEY_L]:
+			for order in 3: net_chord(side,code,order)
 	tempo_checks()
 	for dt in [DT,DT*2.]:
 		for side in [-1,1]: deep_to_net(side,dt)

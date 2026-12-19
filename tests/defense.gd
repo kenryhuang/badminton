@@ -77,7 +77,7 @@ func take(kind:int,x:float,z:float,code:=KEY_J,team:=0,auto:=false,dt:=DT):
 		check(g.landing.z>z and stride.z<0.,"chased floor mark "+tag)
 	if team==0:
 		tap(KEY_F)
-		check(g.step_used and not g.step_chosen and not g.jump_order and w==a.footwork,"second push "+tag)
+		check(g.one_step_return(0) and not g.jump_order and w==a.footwork,"second push "+tag)
 	var ready:=false
 	var airborne:=false
 	for i in 320:
@@ -269,7 +269,7 @@ func diagonal(number:int,code:int,practice:bool):
 		press(KEY_1+number-1,true,true)
 		press(KEY_1+number-1,false)
 	else:
-		feed(F.SMASH if smash else F.DRIVE,side*1.12,4.75)
+		feed(F.SMASH if smash else F.DRIVE,side*1.52,4.75)
 		var origin:=Vector3(0.,2.6 if smash else 1.71,-5.45)
 		g.ball=F.shot(origin,F.SMASH if smash else F.DRIVE,-1,0.,0.,.30 if smash else .36)
 		g.plan(F.SMASH if smash else F.DRIVE)
@@ -320,7 +320,7 @@ func simultaneous_start():
 				for i in 3: g.tick(DT,DT)
 				press(second)
 				var w=a.footwork
-				check(g.on_route() and w.defense and g.step_used,"simultaneous press missed the step")
+				check(g.on_route() and w.defense and g.one_step_return(0),"simultaneous press missed the step")
 				check(g.slot==2 and g.charging and g.aim==0.,"start direction changed shot")
 				for i in 4: g.tick(DT,DT)
 				press(first,false)
@@ -335,12 +335,12 @@ func simultaneous_start():
 	press(KEY_K)
 	for i in 10: g.tick(DT*.25,DT)
 	tap(KEY_D)
-	check(g.aim>0. and not g.on_route(),"late aim started the feet in slow motion")
+	check(g.aim==0. and g.on_route() and g.slot<0,"expired chord consumed the new direction")
 	press(KEY_K,false)
 	feed(F.DRIVE,2.3,3.5)
 	tap(KEY_K)
 	tap(KEY_D)
-	check(g.aim>0. and not g.on_route(),"non-overlapping aim started the feet")
+	check(g.aim==0. and g.on_route() and g.slot<0,"expired selection blocked start")
 
 func compare_speed():
 	var previous:float=a.push_strength
@@ -417,7 +417,7 @@ func run():
 	tap(KEY_A)
 	tap(KEY_K)
 	tap(KEY_BACKSPACE)
-	check(not g.step_used and not a.footwork.defense,"cancel before push")
+	check(not g.one_step_return(0) and not a.footwork.defense,"cancel before push")
 	feed(F.DRIVE,2.3,3.5)
 	tap(KEY_RIGHT)
 	var route=a.footwork

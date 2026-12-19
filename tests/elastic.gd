@@ -27,6 +27,8 @@ func receive(s:int,z:float,radius:float,dt:float)->float:
 	player.serving=false
 	player.reach_radius=radius
 	var start:=Vector3(s*(1.02 if z<2.5 else .4),0,z)
+	# Place the short lunge just outside the landing circle.
+	if z==2.16: start.x=s*.27
 	player.position=start
 	player.pose(0.)
 	game.ball=F.shot(Vector3(s*1.42,1.13,-1.26),F.NET,-1,s*.18,0,.34)
@@ -37,10 +39,10 @@ func receive(s:int,z:float,radius:float,dt:float)->float:
 	var path:float=game.destination.distance_to(start)
 	var gap:float=W.flat(game.intercept-game.destination).length()
 	var tag:=" side %d z %.2f radius %.2f"%[s,z,radius]
-	var still:=z<2. and radius>=1.5
-	check(w.planted==still,"wrong standing decision"+tag)
-	check(gap<=radius+.001,"destination outside reach"+tag)
-	if not still: check(absf(gap-radius+.06)<.003,"did not stop at circle"+tag)
+	var still:bool=player.covers(game.landing)
+	check(game.on_route()!=still,"wrong standing decision"+tag)
+	check((player.can_intercept(game.intercept,game.landing,game.meet) if still else gap<=radius+.001),"destination outside reach"+tag)
+	if not still: check(gap>=radius-.064 and gap<=radius+.001,"did not stop at circle"+tag)
 	var feet:=[]
 	var drift:=0.
 	var last:=start
@@ -104,7 +106,7 @@ func receive(s:int,z:float,radius:float,dt:float)->float:
 	check(absf(w.distance-path)<.002 and peak<game.run_speed(0)+.002,"missed mark or speed limit"+tag)
 	if still:
 		check(path<.001 and not w.closing and swings==0 and drift<.02,"extra step inside circle"+tag)
-	elif z<2.5:
+	elif z<2.8:
 		check(w.pattern==W.DIRECT and swings==1,"extra stride"+tag)
 		check(first_speed<peak*.35 and final_speed<peak*.35,"abrupt push or stop"+tag)
 		check(high-low>.035,"no rebound"+tag)
@@ -124,6 +126,7 @@ func run():
 		for dt in [DT,DT*2.]:
 			receive(s,1.9,1.5,dt)
 			receive(s,2.38,1.5,dt)
+			receive(s,2.16,1.5,dt)
 			var normal:=receive(s,2.98,1.5,dt)
 			var short_arm:=receive(s,2.98,1.15,dt)
 			check(short_arm>normal+.08,"ignored reach setting")

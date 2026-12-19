@@ -136,21 +136,18 @@ const JUMP_G=Athlete.JUMP_G
 @export_group("玩家跨步")
 @export_range(1.20,2.30,.01) var player_height_m:=1.80
 @export_range(.25,1.20,.01) var player_step_ratio:=1.0
-var step_queued:=false
-var step_chosen:=false
-var step_used:=false
-var step_hint:=""
-var step_distance:=0.
 var high_points:Array=[]
 var jump_order:=false
-var jump_queued:=false
+var close_jump:=false
+var waiting_stationary:=false
 var jump_time:=2.0
 var jump_height:=0.0
 var jump_hint:=""
 var last_jump:=false
 var steer_keys:Dictionary={}
-# A held return direction can keep moving, but is not a new read or aim.
-var carrying_return:=false
+# A recovery key is consumed at opponent contact. A fresh press owns the next split.
+var close_ball:=false
+var awaiting_direction:=false
 var queued_wrong_key:=0
 enum FootPhase { RECOVER, WAIT, SPLIT, TRAVEL, PLANTED, FREE }
 var foot_phase:=FootPhase.WAIT
@@ -336,6 +333,13 @@ func run_speed(i:int)->float:
 	return base*Stamina.speed_factor(stamina_ratio(i))
 
 func return_speed(i:int)->float:
+	if i==0 and not assist:
+		# Walk at the pace needed to cover the remaining return before
+		# the opponent hits. Reserve sprint speed for the new direction.
+		var until:float=multi.delay if multi and phase==READY else meet-ball.elapsed-delay
+		var gap:=Athlete.Footwork.flat(BASE_MARK-players[0].position).length()
+		var speed:=run_speed(i)
+		return clampf(gap/maxf(.15,until),.32*speed,.54*speed)
 	if tour: return run_speed(i)*.86
 	return (3.94 if i==0 else 3.27)*Stamina.speed_factor(stamina_ratio(i))
 
@@ -347,7 +351,7 @@ func jump_base(i:int)->float:
 
 func one_step_return(i:int)->bool:
 	var w=players[i].footwork
-	return (w.defense and w.active and not w.struck) or (i==0 and step_chosen and step_distance>0.)
+	return w.defense and w.active and not w.struck
 
 func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO)->float:
 	var base:=F.contact_speed(origin,kind,strength)
@@ -367,6 +371,7 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO)->
 
 func reset(keep_stamina:=false):
 	wrong_step=null
+	awaiting_direction=false
 	if not tour and not split_only and not keep_stamina: energy.fill(1.)
 	route_name=""
 	approach_options.clear()
@@ -381,9 +386,8 @@ func reset(keep_stamina:=false):
 	replay.stop(self)
 	replay.clear()
 	sound_sent=false
-	step_used=false
+	close_ball=false
 	jump_order=false
-	jump_queued=false
 	last_jump=false
 	jump_time=2.0
 	jump_height=0
@@ -429,7 +433,7 @@ func cancel_china_plant():
 
 func clear_choice(keep_route:=false,keep_directions:=false):
 	start_key=0
-	var retain:=keep_route and phase==PLAY and receiver==0 and on_route() and not step_chosen
+	var retain:=keep_route and phase==PLAY and receiver==0 and on_route()
 	if retain and not timing_default.is_empty() and not jump_order:
 		set_contact(timing_default)
 	timing_points.clear()
@@ -439,21 +443,11 @@ func clear_choice(keep_route:=false,keep_directions:=false):
 	if phase==PLAY and receiver==0 and on_route() and not retain:
 		foot_phase=FootPhase.WAIT
 		var w=players[0].footwork
-		if w.defense:
-			if w.age<=w.drive_start: step_used=false
-			w.defense=false
+		w.defense=false
 		players[0].approaching=false
 		players[0].prep=0.
-	# A queued step can be withdrawn. A step already taken counts for
-	# the rally even if the player reselects the stroke.
-	if step_used and step_chosen and players[0].step_time==0.:
-		step_used=false
-		players[0].step_duration=0.
-	step_queued=false
-	step_chosen=false
-	step_hint=""
-	step_distance=0.
-	jump_queued=false
+	close_jump=false
+	waiting_stationary=false
 	jump_hint=""
 	if jump_order:
 		var w=players[0].footwork
@@ -470,7 +464,6 @@ func clear_choice(keep_route:=false,keep_directions:=false):
 				begin_route(0)
 				players[0].footwork.age=minf(w.age,players[0].footwork.split_time)
 	if not keep_directions: steer_keys.clear()
-	carrying_return=false
 	queued_wrong_key=0
 	aim=0
 	depth_aim=0
@@ -483,15 +476,16 @@ func clear_choice(keep_route:=false,keep_directions:=false):
 	drill_charge_key=0
 
 func cancel_shot(resume_movement:bool):
-	# Keep the held directions so the same fingers can go straight from
-	# aiming back to moving, even when the stroke key is still held.
+	# Outgoing shots can return to walking. When receiving, consume the
+	# old aim so that only a new direction can initiate another approach.
 	if phase==PLAY and receiver==0: sound_sent=false
-	clear_choice(assist and not resume_movement,true)
+	clear_choice(assist and not resume_movement,receiver!=0)
 	if not resume_movement or phase!=PLAY: return
 	# Give the direction keys to the player until the next selection or
 	# return, without changing the match's assistance preference.
-	foot_phase=FootPhase.FREE
+	foot_phase=FootPhase.WAIT if receiver==0 else FootPhase.FREE
 	if receiver==0:
+		close_ball=players[0].covers(landing)
 		earliest_hit=0.
 		players[0].approaching=false
 		players[0].prep=0.
@@ -510,7 +504,6 @@ func remember_start(key:int):
 # a simultaneous stroke is consumed until its next press.
 func start_aim():
 	if aiming(): return
-	end_carried_return()
 	if foot_phase==FootPhase.FREE:
 		foot_phase=FootPhase.WAIT if receiver==0 else FootPhase.RECOVER
 	if start_key in STEER_KEYS or ARROW_AIM.has(start_key):
@@ -521,12 +514,24 @@ func start_aim():
 		adjust_angle(key,0.0)
 
 func begin_charge(which:int):
+	# Re-selecting a control stroke before push-off restores the ground
+	# trajectory without replaying the start or moving a planted foot.
+	if jump_order and slot!=which and not close_ball and receiver==0:
+		var a=players[0]
+		var w=a.footwork
+		if not a.jump_active and (w.age<w.lift_at-w.push_time if w.china_jump else a.launch_time<-.2):
+			var steer:=aim
+			var depth:=depth_aim
+			clear_choice(true,true)
+			aim=steer
+			depth_aim=depth
 	start_aim()
 	preview_wait=0
 	slot=which
 	power=0.0
 	charging=true
 	if phase==PLAY and receiver==0:
+		if close_ball and needs_support(0) and not waiting_to_land: wait_for_standing_shot()
 		if locked_hand==0: lock_stance()
 		elif timing_choice<0:
 			if not timing_default.is_empty() and timing_default[2]>=ball.elapsed+delay+FORWARD_SWING:
@@ -534,6 +539,7 @@ func begin_charge(which:int):
 			manual_intercept()
 			plan_timing()
 		selected=F.choose(slot,intercept,expected_velocity)
+		resolve_jump()
 
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
@@ -632,7 +638,7 @@ func needs_support(index:int)->bool:
 	if landing_jump(a): return true
 	var w=a.footwork
 	if index==0 and inspecting_split(): return false
-	return w.struck and a.struck_kind<F.SERVE and a.strike_age<w.restart_at
+	return w.struck and (a.struck_kind<F.SERVE or w.coast_time>0.) and a.strike_age<w.restart_at
 
 # Both players see their own right as +X and their baseline as +Z.
 # Test the descending flight against time to plant, not just the landing.
@@ -686,6 +692,28 @@ func rear_sample(a,jumping:bool)->Array:
 		best=[p,sample[1],sample[2],Athlete.Footwork.flat(p)-offset*a.side,remaining]
 	return best
 
+# Estimate the cost of a candidate before committing the feet. Score the
+# actual run, cadence, last reach and the turn back towards base. Waiting
+# at the mark dissipates momentum. Contact height and deadlines are scored
+# separately so a cheap but late stance cannot win.
+func route_cost(index:int,mark:Vector3,point:Vector3,budget:float)->float:
+	var a=players[index]
+	var travel:=Athlete.Footwork.flat(mark-a.position)
+	var distance:=travel.length()
+	var speed:=run_speed(index)
+	var seconds:=maxf(.001,maxf(approach_time(a,distance,speed),budget))
+	var pace:=distance/seconds
+	var stride:float=maxf(.1,a.crossover_limit())
+	var steps:=ceili(distance/stride)
+	var work:=Stamina.movement_cost(travel,seconds,pace/(speed*.86))-.025*seconds
+	var arm:Vector3=Athlete.Footwork.flat(point-mark)*a.side
+	var reach:=smoothstep(.70,1.,arm.length()/a.reach_radius)
+	var load:=.12*reach+.20*smoothstep(.10,.95,arm.z)
+	var back:=Athlete.Footwork.flat(BASE_MARK*a.side-mark)
+	var reverse:=maxf(0.,-travel.normalized().dot(back.normalized()))
+	load+=.11*reverse*smoothstep(2.5,5.5,pace)
+	return .12*work+.008*steps+.24*load/a.braking_strength+.006*back.length()
+
 # Work in the receiver's court coordinates. At each height compare the
 # time to reach a hitting stance with the actual flight time left.
 func plan_running_contact(index:int)->bool:
@@ -730,11 +758,12 @@ func plan_running_contact(index:int)->bool:
 			if absf(mark.x)>2.76 or mark.z*side>6.93 or mark.z*side<.62: reason="边线空间不足"
 			elif Athlete.Footwork.flat(p-mark).length()>radius+.001: reason="超出接球范围"
 			elif eta<need: reason="时间不足"
-			var score:float=-absf(ideal-p.y)-.065*eta+[.12,.078,0.][mode]
+			var cost:=route_cost(index,mark,p,eta-setup-ready)
+			var score:float=-absf(ideal-p.y)-.065*eta+[.12,.078,0.][mode]-cost
 			var ok:=reason.is_empty()
 			if not best.is_empty() and ((best.ok and not ok) or (best.ok==ok and best.score>=score)): continue
 			best={"mode":mode,"label":label,"hand":h,"point":p,"mark":mark,"velocity":velocity,
-				"when":when,"need":need,"eta":eta,"run":need-ready,"reason":reason,"score":score,"ok":ok}
+				"cost":cost,"when":when,"need":need,"eta":eta,"run":need-ready,"reason":reason,"score":score,"ok":ok}
 		if best.is_empty(): continue
 		options.append(best)
 		if best.ok and (top.is_empty() or best.score>top.score): top=best
@@ -743,7 +772,7 @@ func plan_running_contact(index:int)->bool:
 	for choice in options:
 		choice.chosen=choice.mode==top.mode
 		if choice.ok and not choice.chosen:
-			choice.reason="触球点较低" if choice.point.y<top.point.y-.06 else ("优先侧身" if top.mode==0 else "优先头顶")
+			choice.reason="触球点较低" if choice.point.y<top.point.y-.06 else ("优先侧身" if top.mode==0 else ("优先头顶" if top.mode==1 else "优先就近"))
 	planned_hand=top.hand
 	a.hand=planned_hand
 	round_head=top.mode==1
@@ -760,7 +789,7 @@ func try_defense(index:int)->bool:
 	if defense_samples.is_empty() or waiting_to_land: return false
 	var a=players[index]
 	if landing_jump(a) or a.position.y>.001: return false
-	if index==0 and (step_used or step_queued or jump_order or jump_queued or step_chosen): return false
+	if index==0 and jump_order: return false
 	var center:Vector3=a.reach_center()
 	var radius:float=a.reach_radius
 	var strength:float=a.push_strength*Stamina.speed_factor(stamina_ratio(index))
@@ -799,7 +828,7 @@ func try_defense(index:int)->bool:
 		if absf(mark.x)>3.23 or mark.z*a.side<.36 or mark.z*a.side>7.21: continue
 		var target:=F.drive_height(p) if index==0 and slot==3 else 1.26
 		var cost:=.46*absf(p.y-target)+.36*stride+.65*eta+.28*maxf(0.,delta.z*a.side)
-		cost+=.9*maxf(0.,gap-stride-1.13)
+		cost+=.9*maxf(0.,gap-stride-1.13)+route_cost(index,mark,p,eta-opening)
 		# On a narrow diagonal, take the shuttle ahead of the hip instead
 		# of waiting for it to pass alongside or behind the player.
 		cost+=.50*maxf(0.,.74+delta.z*a.side)*(1.-smoothstep(1.30,1.95,absf(delta.x)))
@@ -813,6 +842,13 @@ func try_defense(index:int)->bool:
 			pick=sample
 			goal=mark
 	if pick.is_empty(): return false
+	# A fast shuttle may also leave enough time for a shorter, planted
+	# interception. Compare on-time options before committing the lunge.
+	var spare:float=meet-now-approach_time(a,a.position.distance_to(destination),run_speed(index))
+	if index==0 and spare>opening+.12 and meet<=pick[2]+.12 and a.inside_radius(intercept-destination):
+		var run_cost:=route_cost(index,destination,intercept,meet-now-opening)
+		var lunge_cost:=route_cost(index,goal,pick[0],pick[2]-now-opening)
+		if run_cost<lunge_cost and intercept.y>=pick[0].y-.12: return false
 	set_contact(pick)
 	destination=goal
 	round_head=false
@@ -829,9 +865,6 @@ func try_defense(index:int)->bool:
 		route_name="一步接球"
 		approach_options.clear()
 		foot_phase=FootPhase.SPLIT
-		step_used=true
-		step_distance=a.footwork.length
-		step_hint=("极限救球 %.2f 米" if attempt else "蹬跨接球 %.2f 米")%step_distance
 	return true
 
 func begin_route(index:int,landing_target:=false):
@@ -847,9 +880,9 @@ func begin_route(index:int,landing_target:=false):
 		route_start=a.position
 		route_name=""
 		approach_options.clear()
-	# Player movement always starts grounded. Only a jump request may
-	# convert the right-rear approach to a China jump. The AI chooses its own.
-	var skip_special:=index==0 and (jump_order or step_queued or jumping)
+	# Start on the ground. The shot selection may convert this same
+	# approach to a China jump without a separate jump command.
+	var skip_special:=index==0 and (jump_order or jumping)
 	if not landing_target and a.position.y<=.001 and a.hand==FOREHAND and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
 		if not skip_special and (jumping or delta.x>=-ROUND_HEAD_LIMIT):
 			candidate=rear_sample(a,jumping)
@@ -858,7 +891,7 @@ func begin_route(index:int,landing_target:=false):
 		intercept=landing
 		destination=reach_mark(a,intercept)
 		expected_velocity=Vector3.ZERO
-	elif candidate.is_empty() and not (index==0 and (step_queued or jump_order)):
+	elif candidate.is_empty() and not (index==0 and jump_order):
 		plan_running_contact(index)
 	elif not candidate.is_empty():
 		round_head=not jumping
@@ -876,11 +909,8 @@ func begin_route(index:int,landing_target:=false):
 			eta=minf(eta,last_contact-.135-.025)
 		eta=maxf(eta,a.position.distance_to(destination)/run_speed(index)+.19)
 	var pad:=not candidate.is_empty() and not jumping
-	a.plan_footwork(landing,intercept,destination,reaction if index==0 else ai_split_delay(),eta,run_speed(index),expected_velocity.length(),pad)
+	a.plan_footwork(landing,intercept,destination,reaction if index==0 else ai_split_delay(),eta,run_speed(index),expected_velocity.length(),pad,index==0 and a.footwork.struck)
 	if index==0:
-		if a.footwork.entry_speed>0.:
-			foot_phase=FootPhase.TRAVEL
-			route_name="跳杀上网"
 		for choice in approach_options:
 			if choice.get("chosen",false):
 				choice.run=a.footwork.drive_start+a.footwork.lead_time
@@ -996,7 +1026,7 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 	if not inspecting_split():
 		if overhead_drill() and receiver==0 and key in [KEY_SPACE,SLOTS[slot]]:
 			charge_drill(key)
-		return key in SLOTS or key in [KEY_F,KEY_BACKSPACE]
+		return key in SLOTS or key==KEY_BACKSPACE
 	var w=players[0].footwork
 	if foot_phase!=FootPhase.WAIT and not w.split_only and ((w.rear_forehand and key in [KEY_SPACE,KEY_J]) or (w.net and key in SLOTS)):
 		drill_choice=key
@@ -1005,7 +1035,7 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 	if key==KEY_SPACE and foot_phase==FootPhase.PLANTED:
 		reset()
 		return true
-	return key in SLOTS or key in [KEY_F,KEY_BACKSPACE]
+	return key in SLOTS or key==KEY_BACKSPACE
 
 # Use the same displacement and support clock in drills and rallies.
 # The frame containing the split landing can include part of the first push.
@@ -1086,7 +1116,7 @@ func multi_input(key:int)->bool:
 	if key in STEER_KEYS or ARROW_AIM.has(key):
 		if multi.mode!=MultiBall.MENU: steer_keys[key]=0.
 		return true
-	return key in SLOTS or key==KEY_F
+	return key in SLOTS
 
 func _input(event):
 	if event is InputEventKey and event.pressed and not event.echo and event.alt_pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
@@ -1163,29 +1193,30 @@ func _input(event):
 		start_key=0
 		choose_timing(key-KEY_1)
 		return
-	if key==KEY_F and phase==PLAY and slot>=0:
-		start_key=0
-		if receiver==0: request_step()
-		elif not jump_queued: step_queued=true
-		return
 	if key in STEER_KEYS or ARROW_AIM.has(key):
 		if phase==PLAY or (phase==READY and server==0):
-			end_carried_return()
-			if start_key in SLOTS and charging and foot_phase==FootPhase.WAIT and matches_landing(key):
-				# Re-evaluate the hand at the moving contact, as for direction first.
-				start_key=0
-				locked_hand=0
-				read_direction(key)
-				lock_stance()
-				selected=F.choose(slot,intercept,expected_velocity)
-				return
+			if phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT:
+				if (wrong_step!=null or queued_wrong_key!=0 or waiting_stationary) and matches_landing(key):
+					steer_keys.clear()
+					read_direction(key)
+					return
+				if start_key in SLOTS:
+					var pending:=start_key
+					var held:=START_CHORD-start_left
+					start_key=0
+					if matches_landing(key):
+						read_direction(key)
+						begin_charge(SLOTS.find(pending))
+						power=held/CHARGE_SECONDS
+						return
 			steer_keys[key]=0.0
 			if aiming():
 				start_key=0
 				adjust_angle(key,0.0)
 			elif phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT:
 				read_direction(key)
-				if on_route() or waiting_to_land: remember_start(key)
+				if on_route() or (waiting_to_land and queued_wrong_key==0) or (close_ball and wrong_step==null):
+					steer_keys.erase(key)
 		return
 	if serve_clock>=0: return
 	# Act only on the modifier's own key-down edge, never on Shift+WASD
@@ -1222,15 +1253,17 @@ func _input(event):
 		return
 	if phase==PLAY and key in SLOTS:
 		if key!=KEY_SPACE:
-			var can_start:=receiver==0 and not assist and slot<0 and foot_phase==FootPhase.WAIT and wrong_step==null and not waiting_to_land
-			begin_charge(SLOTS.find(key))
-			if can_start: remember_start(key)
-			else: start_key=0
-		# Only a new press after a stroke was selected requests a jump.
-		elif slot>0:
+			if unstarted_ball():
+				# Accept a reversed chord without locking a stationary stroke.
+				remember_start(key)
+				return
 			start_key=0
-			if receiver==0: request_jump()
-			elif not step_queued: jump_queued=true
+			begin_charge(SLOTS.find(key))
+		elif receiver==0 and close_ball and wrong_step==null:
+			close_jump=true
+			resolve_jump()
+		elif china_drill() and receiver==0:
+			request_jump()
 
 func adjust_angle(key:int,held_delta:float):
 	if ARROW_AIM.has(key):
@@ -1256,8 +1289,6 @@ func contact_offset(index:int,p:Vector3,preview:bool)->Vector2:
 		return Vector2(gap.x,gap.z)
 	if a.footwork.defense and a.footwork.active and not a.footwork.struck:
 		return Vector2(p.x-destination.x,p.z-destination.z)*a.side
-	if index==0 and step_chosen and step_distance>0.:
-		return Vector2(p.x-a.step_to.x,p.z-a.step_to.z)
 	# Express the future contact and landing in the current stance so the
 	# same weight transfer is used for preview and reach planning.
 	var travel:=Vector3.ZERO
@@ -1268,7 +1299,7 @@ func contact_offset(index:int,p:Vector3,preview:bool)->Vector2:
 		if on_route():
 			travel=Athlete.Footwork.flat(destination-a.position).limit_length(run_speed(0)*maxf(0.,eta-rise))
 		travel+=a.takeoff_velocity(p,a.position+travel,rise)*rise
-	elif index==1 or (on_route() and not step_chosen):
+	elif index==1 or on_route():
 		travel=Athlete.Footwork.flat(destination-a.position).limit_length(run_speed(index)*eta)
 	var local:Vector3=a.contact_offset(p,landing,eta,travel)
 	return Vector2(local.x,local.z)
@@ -1367,10 +1398,8 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 		last=("正手" if h==1 else "反手")+("跳杀" if kind in [F.SMASH,F.KILL] else "腾空"+F.NAMES[kind])
 	arena.tail.clear()
 	trail_time=0.
-	# A selected angle and locked power survive the opponent's contact.
-	# Release the shot lock at our contact. Keys still down can drive
-	# manual recovery as soon as the support foot can push again.
-	if index==0: clear_choice(false,not assist)
+	# Release aim at our contact. Recovery requires its own direction press.
+	if index==0: clear_choice()
 	preview_wait=0
 	plan(kind)
 
@@ -1396,35 +1425,32 @@ func stance_for(a)->int:
 			var setup:float=(Athlete.Footwork.split_duration(available,run_time) if a.side>0 else ai_split_delay())+.085
 			if available<setup+run_time: continue
 		# The player can still run until shot selection freezes manual travel.
-		if a.side>0 and not assist and not on_route() and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
+		if a.side>0 and not on_route() and (not assist or close_ball) and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
 		return FOREHAND
 	return BACKHAND
 
 func wants_round_head(a,h:int)->bool:
 	return h==FOREHAND and (landing.x-a.reach_center().x)*a.side<0.
 
-# Only a new press can start a route. A held wrong key cannot block
-# a correction or trigger a split when the player's centre moves.
+# A diagonal feed accepts either correct component, just like a single press.
 func matches_landing(key:int)->bool:
 	var delta:Vector3=landing-players[0].reach_center()
 	return Athlete.Footwork.start_axes(delta).dot(MOVE_AXIS[ARROW_AIM.get(key,key)])>0.
 
-func end_carried_return():
-	if not carrying_return: return
-	steer_keys.clear()
-	carrying_return=false
-
 func read_direction(key:int,hold:=false):
-	if step_chosen: return
 	var correct:=matches_landing(key)
+	if awaiting_direction and correct and wrong_step==null and not waiting_to_land:
+		start_approach()
+		return
 	if waiting_to_land:
+		if waiting_stationary and correct: waiting_stationary=false
 		if queued_wrong_key==0 or not correct: return
 		queued_wrong_key=0
 		waiting_to_land=false
 	var a=players[0]
 	# During a held return the player may have run past the old centre.
 	# Read braking and direction at the new key press, not at opponent contact.
-	if wrong_step==null and not assist and not inspecting_split() and a.footwork.struck and a.struck_kind<F.SERVE:
+	if not awaiting_direction and wrong_step==null and not assist and not inspecting_split() and a.footwork.struck and a.struck_kind<F.SERVE:
 		var target:Vector3=landing if correct else a.reach_center()+MOVE_AXIS[ARROW_AIM.get(key,key)]
 		a.footwork.plan_restart(a,target)
 	if correct:
@@ -1446,6 +1472,8 @@ func read_direction(key:int,hold:=false):
 	begin_misread(key,hold)
 
 func begin_misread(key:int,hold:bool):
+	awaiting_direction=false
+	close_ball=false
 	var a=players[0]
 	wrong_step=Athlete.Footwork.new()
 	wrong_step.begin_wrong_step(a,MOVE_AXIS[ARROW_AIM.get(key,key)])
@@ -1474,6 +1502,7 @@ func advance_misread(dt:float):
 	if not settled: return
 	wrong_step=null
 	a.approaching=false
+	if not inspecting_split(): close_ball=a.covers(landing)
 	if correction_key!=0:
 		if inspecting_split():
 			var down:=steer_keys.has(correction_key)
@@ -1490,11 +1519,14 @@ func advance_misread(dt:float):
 			next.angles.assign(next.start_angle)
 			next.knee_yaw.assign(next.start_angle)
 	if not inspecting_split() and slot>=0:
+		if locked_hand==0: lock_stance()
+		if unstarted_ball():
+			clear_choice()
+			return
 		if not on_route():
 			manual_intercept()
 			plan_timing()
-		if jump_queued: request_jump()
-		if step_queued: request_step()
+		resolve_jump()
 
 func manual_mark(origin:Vector3,axis:Vector3)->Vector3:
 	var mark:=origin+axis
@@ -1509,20 +1541,35 @@ func movement_keys()->Vector3:
 		keys+=MOVE_AXIS[ARROW_AIM[arrow]]
 	return keys
 
+func wait_for_standing_shot():
+	waiting_to_land=true
+	waiting_stationary=true
+
+func unstarted_ball()->bool:
+	return phase==PLAY and receiver==0 and not close_ball and not on_route() and not waiting_to_land and wrong_step==null and (not split_only or multi!=null)
+
 func on_route()->bool:
 	return foot_phase in [FootPhase.SPLIT,FootPhase.TRAVEL,FootPhase.PLANTED]
 
 # Assistance supplies the start signal only. A manual tap or drill uses
 # the same split, hand selection and stride plan from the current feet.
 func start_approach(hold_split:=false):
-	if receiver!=0 or foot_phase!=FootPhase.WAIT or step_chosen: return
+	if receiver!=0 or foot_phase!=FootPhase.WAIT: return
 	if wrong_step!=null:
 		correction_key=-1
 		return
+	awaiting_direction=false
 	if needs_support(0):
 		waiting_to_land=true
 		return
 	var a=players[0]
+	if not split_only or multi!=null:
+		close_ball=a.covers(landing)
+		if close_ball:
+			if a.footwork.active and not a.footwork.struck:
+				a.footwork=Athlete.Footwork.new()
+			plan_stance(stance_for(a))
+			return
 	foot_phase=FootPhase.SPLIT
 	var landing_target:=inspecting_split() and not single_shot_drill() and not live_net_drill() and drill_number not in [3,4]
 	if hold_split or (landing_target and a.covers(landing)):
@@ -1542,6 +1589,8 @@ func start_approach(hold_split:=false):
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
+	close_ball=false
+	waiting_stationary=false
 	start_key=0
 	wrong_step=null
 	waiting_to_land=false
@@ -1552,11 +1601,10 @@ func plan(incoming_kind:=-1):
 		# Preselected shots and held recovery keys cannot start the split.
 		clear_choice()
 	queued_wrong_key=0
-	carrying_return=false
-	if receiver==0 and slot<0:
-		carrying_return=not assist and players[0].footwork.struck and not steer_keys.is_empty()
-		if not carrying_return: steer_keys.clear()
-	step_used=false
+	awaiting_direction=false
+	if receiver==0:
+		close_jump=false
+		if slot<0: steer_keys.clear()
 	earliest_hit=0.0
 	var ghost=F.new(ball.p,ball.v,ball.cut)
 	reaction=.095 if receiver==0 else random.randf_range(.14,.27)
@@ -1621,18 +1669,22 @@ func plan(incoming_kind:=-1):
 		meet=ghost.elapsed
 		return
 	var receiving=players[receiver]
-	if receiving.footwork.struck and receiving.struck_kind<F.SERVE:
+	close_ball=receiver==0 and (not split_only or multi!=null) and receiving.covers(landing)
+	if receiving.footwork.struck:
 		receiving.footwork.plan_restart(receiving,landing)
+	if unstarted_ball() and not assist and slot>=0:
+		clear_choice()
 	if receiver==1 or not assist or needs_support(0):
 		plan_stance(stance_for(players[receiver]))
 	if receiver==0:
 		approach_options.clear()
 		route_name=""
-		if assist or (carrying_return and movement_keys().z<0. and receiving.footwork.follows_block(receiving,landing)):
-			start_approach()
-		if slot>=0: lock_stance()
-		if jump_queued: request_jump()
-		if step_queued: request_step()
+		if assist: start_approach()
+		elif receiving.footwork.struck: awaiting_direction=receiving.footwork.coast_time>0.
+		if slot>=0:
+			if close_ball and needs_support(0) and not waiting_to_land: wait_for_standing_shot()
+			lock_stance()
+		resolve_jump()
 	selected=F.choose(maxi(0,slot),intercept,expected_velocity)
 	if receiver==1:
 		waiting_to_land=needs_support(1)
@@ -1657,103 +1709,6 @@ func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
 	var space:=lerpf(.92,.51,smoothstep(1.33,2.12,p.y))
 	return Vector3(clampf(body_x,-2.76,2.76),0,team*clampf(absf(p.z)+space,.62,6.93))
 
-# F chooses a single grounded step for this return. Plan against the
-# incoming samples, since the shuttle is still moving before it lands.
-func request_step():
-	if waiting_to_land or wrong_step!=null:
-		if not jump_queued: step_queued=true
-		return
-	var already_chosen:=step_chosen
-	plan_step()
-	if step_chosen and not already_chosen: plan_timing()
-
-func plan_step():
-	step_queued=false
-	if step_chosen or step_used or receiver!=0 or locked_hand==0: return
-	var a=players[0]
-	if jump_order and a.footwork.china_jump and a.footwork.age<=a.footwork.lift_at-a.footwork.push_time:
-		# An explicit ground step can replace the jump before push-off.
-		jump_order=false
-		cancel_china_plant()
-		plan_stance(locked_hand)
-	if a.recovering_backhand():
-		step_hint="反手落地转身中"
-		return
-	if jump_order or a.position.y>.001 or jump_time<.45:
-		step_hint="腾空中无法跨步"
-		return
-	if meet-ball.elapsed<a.SWING_LEAD:
-		step_hint="已挥拍 · 来不及跨步"
-		return
-	step_chosen=true
-	preview_wait=0.
-	var center:Vector3=a.reach_center()
-	var delta:=Vector3(landing.x-center.x,0,landing.z-center.z)
-	var distance:=delta.length()
-	var excess:float=distance-a.reach_radius
-	if excess<=.0001:
-		step_hint="臂展内 · 原地击球"
-		manual_intercept()
-		return
-	var limit:float=a.step_limit()
-	if excess>limit+.0001:
-		step_hint="超出一步范围"
-		manual_intercept()
-		return
-	# Intersect each sample's horizontal reach circle with the line
-	# toward the landing. Keep only lengths that leave a full swing.
-	var direction:=delta/distance
-	var step_speed:=Stamina.speed_factor(stamina_ratio(0))
-	var preferred:=excess+minf(.58,.38+.33*excess)
-	var best:=INF
-	var pick:=[]
-	var length:=0.
-	var too_late:=false
-	for sample in candidates:
-		var when:float=sample[2]
-		if when<ball.elapsed or when<reaction+.05: continue
-		var p:Vector3=sample[0]
-		if round_head and p.y<=1.8: continue
-		var ray:=Vector3(p.x-center.x,0,p.z-center.z)
-		var along:=ray.dot(direction)
-		var chord_sq:float=a.reach_radius*a.reach_radius-(ray-direction*along).length_squared()
-		if chord_sq<0.: continue
-		var half_chord:=sqrt(chord_sq)
-		var shortest:=maxf(excess,along-half_chord)
-		var farthest:=minf(limit,along+half_chord)
-		if shortest>farthest+.00001: continue
-		var budget:float=a.step_budget(when-ball.elapsed,step_speed)
-		if budget<shortest or when<earliest_hit:
-			too_late=true
-			continue
-		var stride:=clampf(preferred,shortest,minf(budget,farthest))
-		var end:=center+direction*stride
-		if absf(end.x)>3.23 or end.z<.36 or end.z>7.21: continue
-		var d:=p-end
-		var gap:=Vector2(d.x,d.z).length()
-		var height:=lerpf(2.29,1.28,smoothstep(.70,1.40,gap))
-		if slot==3: height=F.drive_height(p)
-		if absf(p.z)<2.18 and slot in [2,5]: height=1.25
-		var cost:=absf(p.y-height)+.14*absf(d.z+.4)+.1*when+.45*absf(preferred-stride)
-		if cost<best:
-			best=cost
-			pick=sample
-			length=stride
-	if pick.is_empty():
-		step_hint="来不及落脚" if too_late else "超出一步范围"
-		manual_intercept()
-		return
-	var goal:=center+direction*length
-	intercept=pick[0]
-	expected_velocity=pick[1]
-	meet=pick[2]
-	destination=goal
-	selected=F.choose(slot,intercept,expected_velocity)
-	step_distance=length
-	step_used=true
-	a.start_step(goal,step_speed)
-	step_hint="跨步 %.2f 米"%length
-
 # Select a real earlier point on the incoming shuttle's descending path.
 # The launch must leave enough time to reach the apex and the correct side.
 # All times are simulation seconds. Only the HUD converts to wall time.
@@ -1761,18 +1716,23 @@ func jump_window()->Dictionary:
 	var window:={"sample":[],"remaining":0.,"reason":"来球偏低","china":false}
 	var a=players[0]
 	if high_points.is_empty(): return window
-	if slot<=0 or jump_order or jump_time<.45 or locked_hand==0 or step_used or landing_jump(a) or a.recovering_backhand():
-		window.reason="本拍已跨步" if step_used else "等待准备"
+	if unstarted_ball() or wrong_step!=null or waiting_to_land:
+		window.reason="等待启动"
+		return window
+	var defending:=one_step_return(0)
+	if slot<=0 or jump_order or jump_time<.45 or locked_hand==0 or defending or landing_jump(a) or a.recovering_backhand():
+		window.reason="本拍已跨步" if defending else "等待准备"
 		return window
 	window.reason="起跳过晚"
 	var w=a.footwork
 	var delta:Vector3=landing-a.reach_center()
-	if locked_hand==FOREHAND and not step_chosen and delta.x>0. and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
+	if on_route() and locked_hand==FOREHAND and delta.x>0. and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
 		var china:=rear_sample(a,true)
 		if not china.is_empty():
 			return {"sample":china,"remaining":china[4],"reason":"","china":true}
 	var fixed:bool=on_route() and w.rear_forehand
-	var manual:=not on_route() and not assist
+	var stationary:=not on_route()
+	var best:=INF
 	for sample in high_points:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-ball.elapsed-delay
@@ -1780,8 +1740,9 @@ func jump_window()->Dictionary:
 		var remaining:=eta-rise-.145
 		if remaining<0. or sample[2]>=meet or sample[2]<earliest_hit: continue
 		var mark:Vector3=destination if fixed else stance_mark(p,locked_hand,1)
-		if manual or step_chosen:
-			if not a.can_intercept(p,landing,eta):
+		if stationary:
+			var flight:Vector3=a.takeoff_velocity(p,a.position,rise)*rise
+			if not a.covers(landing) or not a.inside_radius(p-a.position-flight):
 				window.reason="站位偏离"
 				continue
 		else:
@@ -1789,8 +1750,8 @@ func jump_window()->Dictionary:
 			if absf(gap.x)>.63 or gap.length()>a.reach_radius:
 				window.reason="站位偏离"
 				continue
-			var wait:float=maxf(0.,w.drive_start-w.age) if on_route() else maxf(0.,reaction-ball.elapsed)
-			var plant:float=wait+Athlete.Footwork.flat(mark-a.position).length()/run_speed(0)
+			var wait:float=maxf(0.,w.drive_start-w.age)
+			var plant:float=wait+Athlete.Footwork.flat(mark-a.position).length()/minf(run_speed(0),w.travel_limit)
 			if fixed: plant=maxf(plant,w.drive_start+w.lead_time-w.age)
 			if plant>remaining:
 				window.reason="来不及站稳"
@@ -1802,7 +1763,12 @@ func jump_window()->Dictionary:
 			if remaining<0.:
 				window.reason="来不及转身"
 				continue
-		if window.sample.is_empty(): window.sample=sample
+		# Prefer height without forcing a deep backward or wide reach.
+		var offset:=Athlete.Footwork.flat(p-(a.position if stationary else mark))
+		var cost:float=-p.y+.36*maxf(0.,offset.z)+.14*absf(offset.x-.47)
+		if cost<best:
+			window.sample=sample
+			best=cost
 		window.remaining=maxf(window.remaining,remaining)
 	if not window.sample.is_empty(): window.reason=""
 	return window
@@ -1810,16 +1776,22 @@ func jump_window()->Dictionary:
 func jump_sample()->Array:
 	return jump_window().sample
 
+# A reachable landing permits a standing jump. Outside reach the feet must
+# already own a route. Prefer a grounded contact for control shots.
+func resolve_jump():
+	if receiver!=0 or slot<=0 or jump_order or waiting_to_land or wrong_step!=null: return
+	if split_only and multi==null: return
+	if close_ball:
+		if close_jump: request_jump()
+	elif on_route() and not one_step_return(0) and slot!=3:
+		# Control shots favour a grounded plant. An attack benefits from
+		# height; also consider a jump to save a lost overhead contact.
+		var low_contact:=intercept.y<1.95 or meet>=9.
+		if slot==4 or (low_contact and absf(intercept.z)>=2.18): request_jump()
+
 func request_jump():
-	if slot<=0: return
-	if waiting_to_land or wrong_step!=null:
-		if not step_queued: jump_queued=true
-		return
-	jump_queued=false
-	if jump_order: return
-	if step_used:
-		jump_hint="本拍已跨步"
-		return
+	if receiver!=0 or slot<=0 or jump_order or waiting_to_land or wrong_step!=null: return
+	if not on_route() and not close_ball: return
 	var window:=jump_window()
 	var sample:Array=window.sample
 	if sample.is_empty():
@@ -1837,15 +1809,12 @@ func request_jump():
 	if window.china:
 		destination=sample[3]
 		var eta:float=meet-ball.elapsed-delay
-		if not on_route() or not a.footwork.active or a.footwork.struck:
-			a.plan_footwork(landing,intercept,destination,reaction,eta,run_speed(0),expected_velocity.length())
-			foot_phase=FootPhase.SPLIT
 		a.footwork.plan_china(eta,sqrt(2.*jump_height/JUMP_G),Athlete.Footwork.flat(a.to_local(destination)),a.approach_velocity)
 		route_name="中国跳"
 		approach_options.clear()
 		jump_time=2. # advance_china owns both axes through touchdown.
 	else:
-		if not (on_route() and a.footwork.rear_forehand):
+		if on_route() and not a.footwork.rear_forehand:
 			destination=stance_mark(intercept,locked_hand,1)
 		jump_time=ball.elapsed+delay-meet
 	selected=F.choose(slot,intercept,expected_velocity)
@@ -1858,13 +1827,7 @@ func update_jump(dt:float):
 	var a=players[0]
 	jump_time=ball.elapsed+delay+dt-meet if jump_order else jump_time+dt
 	var span:float=a.jump_pose(jump_height,jump_time)
-	var forward:=false
-	if phase==PLAY and a.footwork.follow_speed>0.:
-		if receiver==0:
-			forward=waiting_to_land and queued_wrong_key==0 and a.footwork.follows_block(a,landing)
-		else:
-			forward=return_mark.z<a.position.z-.15 if assist else not aiming() and movement_keys().z<0.
-	a.advance_jump(intercept,span,dt,forward)
+	a.advance_jump(intercept,span)
 	if jump_time>span and jump_order:
 		jump_order=false
 	if jump_time>span+.145 and not a.jump_active:
@@ -1910,7 +1873,6 @@ func plan_stance(hand:int):
 	destination=a.position
 	meet=10
 	var guided:=receiver==1 or on_route()
-	var credit:float=a.footwork.landing_credit(a,landing)
 	for candidate in candidates:
 		var p:Vector3=candidate[0]
 		var when:float=candidate[2]
@@ -1922,13 +1884,16 @@ func plan_stance(hand:int):
 		var run_time:=approach_time(a,a.position.distance_to(mark),run_speed(receiver))
 		var depart:=maxf(reaction,ball.elapsed)
 		if receiver==0 and foot_phase==FootPhase.SPLIT:
-			depart=ball.elapsed+delay+Athlete.Footwork.split_duration(when-ball.elapsed-delay,run_time,credit)
+			var front:=Athlete.Footwork.net_pickup(p,a.to_local(p))
+			var moving:bool=a.footwork.struck and a.approach_velocity.length()>.6 and a.approach_velocity.dot(a.to_local(mark))>0.
+			var split:=0. if moving else Athlete.Footwork.split_duration(when-ball.elapsed-delay,run_time,front)
+			depart=ball.elapsed+delay+split
 		# Reserve the acceleration interval only for a real run. Prefer
 		# earlier, higher contacts unless a small wait saves a stride.
 		var margin:=minf(.04,run_time*.35) if guided else 0.
 		var cost:=maxf(0,run_time+depart+margin-when)*7.5+absf(p.y-2.39)*.24+when*.34
 		if guided:
-			cost+=run_time*.36
+			cost+=run_time*.28+route_cost(receiver,mark,p,when-depart)
 			if run_time<.001: cost-=.06
 		if cost<best_cost:
 			best_cost=cost
@@ -1936,7 +1901,9 @@ func plan_stance(hand:int):
 			expected_velocity=candidate[1]
 			destination=mark
 			meet=when
-	if receiver==0 and not guided: manual_intercept()
+	if receiver==0 and not guided:
+		manual_intercept()
+		if close_ball: destination=a.position
 
 # At the actual hitting instant use the current weight transfer, never
 # a forecast of the feet or a hand-dependent horizontal cutoff.
@@ -1946,7 +1913,7 @@ func in_reach(index:int,p:Vector3,rise:float)->bool:
 	return a.covers(p)
 
 func manual_intercept():
-	if ((assist or on_route()) and not step_chosen) or receiver!=0 or jump_order or step_used: return
+	if on_route() or receiver!=0 or jump_order: return
 	var a=players[0]
 	var best_cost:=INF
 	var first:=maxf(maxf(ball.elapsed+F.DT,earliest_hit),reaction+.05)
@@ -1970,7 +1937,7 @@ func manual_intercept():
 			meet=when
 
 func lock_stance():
-	if locked_hand!=0 or waiting_to_land: return
+	if locked_hand!=0 or waiting_to_land or wrong_step!=null or unstarted_ball(): return
 	locked_hand=planned_hand if on_route() else stance_for(players[0])
 	var old_round:=round_head
 	if not on_route(): round_head=wants_round_head(players[0],locked_hand)
@@ -2007,7 +1974,6 @@ func approach_time(a,gap:float,speed:float)->float:
 func time_to_plant(index:=0)->float:
 	var a=players[index]
 	if index==0:
-		if step_chosen: return maxf(0.,a.step_duration-a.step_time) if step_distance>0. else 0.
 		if not on_route(): return 0.
 	var w=a.footwork
 	var wait:=maxf(0.,w.drive_start-w.age)
@@ -2022,10 +1988,8 @@ func timing_reachable(sample:Array,index:=0)->bool:
 	if round_head and p.y<=1.80: return false
 	var plant:=time_to_plant(index)
 	if eta<plant-.000001: return false
-	if index==0 and step_chosen and step_distance>0.:
-		return eta>=plant+a.SWING_LEAD and a.inside_radius(p-a.step_to)
 	var travel:=Vector3.ZERO
-	if index==1 or (on_route() and not step_chosen):
+	if index==1 or on_route():
 		travel=Athlete.Footwork.flat(destination-a.position)
 	return a.inside_radius(a.contact_offset(p,landing,eta,travel))
 
@@ -2120,10 +2084,17 @@ func movement(dt:float):
 			begin_misread(queued_wrong_key,false)
 			queued_wrong_key=0
 		elif receiver==0:
-			start_approach()
-			if slot>=0: lock_stance()
-			if jump_queued: request_jump()
-			if step_queued: request_step()
+			# Landing can move the player out of the original reach circle.
+			# A queued standing stroke never grants permission to run.
+			if waiting_stationary and not assist and not players[0].covers(landing):
+				clear_choice()
+				close_ball=false
+				plan_stance(stance_for(players[0]))
+			else:
+				waiting_stationary=false
+				start_approach()
+				if slot>=0: lock_stance()
+				resolve_jump()
 		else:
 			reaction=maxf(reaction,ball.elapsed+delay+.075)
 			plan_stance(stance_for(players[1]))
@@ -2131,6 +2102,7 @@ func movement(dt:float):
 	if automation and receiver==0 and not inspecting_split() and slot<0:
 		start_aim()
 		slot=0
+	var braking:=receiver==0 and awaiting_direction and needs_support(0)
 	var manual:=Vector3.ZERO if aiming() else movement_keys()
 	if receiver==0:
 		if slot>=0:
@@ -2142,7 +2114,7 @@ func movement(dt:float):
 		var rate:=run_speed(i)
 		# update_jump owns the root through touchdown and braking. Keep
 		# preparing the stroke, but never run toward a new mark in flight.
-		if a.jump_active and (i!=receiver or waiting_to_land):
+		if a.jump_active and (i!=receiver or waiting_to_land or braking):
 			a.step_balance(dt,false,intercept,landing,0.)
 			continue
 		if multi and i==1 and receiver==1 and (multi.single() or not multi.valid or meet>=9.):
@@ -2154,33 +2126,29 @@ func movement(dt:float):
 			continue
 		# Finish the previous landing and transfer before replacing its
 		# feet. Neither held keys nor an aimed stroke may move the root.
-		if i==receiver and waiting_to_land:
+		if i==receiver and (waiting_to_land or braking):
 			if a.footwork.china_jump and a.footwork.active:
 				advance_china(a,dt)
 			elif a.footwork.coast_time>0.:
 				a.footwork.brake_return(a,dt)
 				if i==0 and not assist: a.position=manual_mark(a.position,Vector3.ZERO)
 			else:
-				a.release_step(dt)
 				a.move_to(a.position,0.,dt)
 			a.step_balance(dt,false,intercept,landing,0.)
 			continue
-		var stepping:=i==0 and i==receiver and step_chosen and step_distance>0.
-		var guided:=i==receiver and (i==1 or (on_route() and not step_chosen))
+		var guided:=i==receiver and (i==1 or on_route())
 		if guided:
 			if i==0 or ball.elapsed>reaction: mark=destination
 		elif i!=receiver and (i==1 or (assist and foot_phase!=FootPhase.FREE)):
 			mark=return_mark
 			rate=return_speed(i)
 			rate*=minf(1.,sqrt(Athlete.Footwork.flat(mark-a.position).length()/.54))
-		elif i==0 and not step_chosen and manual!=Vector3.ZERO:
+		elif i==0 and i!=receiver and manual!=Vector3.ZERO:
+			rate=return_speed(i)
 			mark=manual_mark(mark,manual)
 		# An early reply changes possession, not the return acceleration.
 		if i!=receiver or (i==0 and not guided and a.footwork.struck):
 			rate*=a.footwork.return_gain(a.strike_age)
-			if a.footwork.follow_speed>0. and a.strike_age>=a.footwork.landing_ready and a.strike_age<a.footwork.landing_ready+.083:
-				var toward:Vector3=Athlete.Footwork.flat(mark-a.position).normalized()
-				rate=maxf(rate,-toward.z*a.side*a.footwork.follow_speed)
 		if i==0 and receiver==0: mark=limit_stance(mark,a.position.x)
 		if i==1 and multi and multi.fixed(): mark=multi.station()
 		# Do not start running back to base while still descending.
@@ -2196,13 +2164,7 @@ func movement(dt:float):
 			if landing_jump(a):
 				a.step_balance(dt,false,intercept,landing,0.)
 				continue
-		elif stepping:
-			# Waiting for a lower contact must not freeze a foot in midair.
-			if a.step_time>0. or meet-ball.elapsed<=a.step_duration+a.SWING_LEAD+.01:
-				a.advance_step(dt)
-				if a.step_time>=a.step_duration: step_hint="右脚已落地"
 		else:
-			a.release_step(dt)
 			if guided:
 				move_approach(a,mark,rate,dt)
 			else:
@@ -2211,14 +2173,14 @@ func movement(dt:float):
 			var side:=stance_for(a)
 			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)
 		if i==receiver:
-			if i==0 and not guided and slot<0:
+			if i==0 and not guided and (slot<0 or unstarted_ball()):
 				a.step_balance(dt,false,intercept,landing,0.)
 				continue
 			if i==0 and not guided and not assist and moved:
 				manual_intercept()
 				selected=F.choose(maxi(0,slot),intercept,expected_velocity)
 			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt
-			if not stepping and not defending: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
+			if not defending: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
 			if i==0:
 				var speed:=stroke_speed(0,selected,power,planned_hand,intercept)
 				var outgoing:=shot_direction(0,intercept,selected,aim,depth_aim,true,speed,power)
@@ -2246,7 +2208,7 @@ func return_ball():
 	var a=players[receiver]
 	var p:Vector3=ball.p
 	# Even a reachable smash can pass a player who has not reacted yet.
-	if waiting_to_land or a.recovering_backhand() or wrong_step!=null or ball.elapsed<reaction+.05: return
+	if waiting_to_land or a.recovering_backhand() or wrong_step!=null or unstarted_ball() or ball.elapsed<reaction+.05: return
 	if tour and rally==1 and receiver==1 and Court.service_out(landing,1,scores[0]): return
 	var h:=locked_hand if receiver==0 else planned_hand
 	if not in_reach(receiver,p,a.position.y): return
