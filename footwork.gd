@@ -76,6 +76,13 @@ var push_time:=0.
 var air_speed:=0.
 var air_brake:=.105
 var long_cross:=false
+var front_passes:=0
+var front_stride:=0.
+# Relative to the player's ordinary passing rhythm. An isolated lunge
+# has a plant speed, but no repeated steps to charge as a sprint.
+var cadence:=0.
+var plant_speed:=0.
+var plant_delay:=0.
 var left_cross:=false
 var gather_finish:=false
 var pad_mark:=0.
@@ -161,6 +168,8 @@ func track_plant(ankle:Vector3,dt:float):
 # planned stop. A settled stroke has no remaining horizontal impulse.
 func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	if closing and elapsed_close<duration: close_at_hit=elapsed_close
+	plant_delay=DEFENSE_PLANT if defense else 0.
+	if close_at_hit>=0.: plant_delay=maxf(0.,duration*.77-close_at_hit)
 	brake_extra=0.
 	balance_extra=0.
 	balance_shift=Vector3.ZERO
@@ -212,6 +221,11 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	if speed>=.075:
 		brake_extra=.119*stress
 		drift=velocity.normalized()*(.142*stress)
+	# Braking starts at the heel. A hard approach and a rapid succession
+	# of supports both need recovery, even if the last root sample is zero.
+	var rush:=smoothstep(3.1,5.8,plant_speed)
+	var tempo:=smoothstep(.96,1.18,cadence)*smoothstep(.6,3.4,plant_speed)
+	brake_extra+=(.055*rush+.054*tempo)/a.braking_strength
 	load_axis=(load_axis+drift).normalized()
 	turn_time=minf(.18,.45*balance_extra+.8*brake_extra)
 
@@ -242,7 +256,7 @@ func brake_return(a,dt:float):
 
 func braking_offset(t:float)->Vector3:
 	var duration:=.055+brake_extra
-	var coast:=DEFENSE_PLANT if defense else 0.
+	var coast:=plant_delay
 	# The front leg can brake only after the heel hits the floor.
 	var u:=clampf((t-coast)/duration,0.,1.)
 	var travel:=minf(t,coast)+duration*u*(1.-.5*u)
@@ -251,19 +265,19 @@ func braking_offset(t:float)->Vector3:
 # The centre follows the stroke, then crosses back over the planted feet.
 # Keep the original momentum ramp separate from the slower body transfer.
 func transfer_end()->float:
-	return push_at() if balance_extra>0. else .065+brake_extra+(DEFENSE_PLANT if defense else 0.)
+	return push_at() if balance_extra>0. else .065+brake_extra+plant_delay
 
 func recovery_offset(t:float)->Vector3:
 	var offset:=braking_offset(t)
 	if balance_extra<=0.: return offset
-	var peak:=.06+brake_extra+.24*balance_extra+(DEFENSE_PLANT if defense else 0.)
+	var peak:=.06+brake_extra+.24*balance_extra+plant_delay
 	var transfer:=smoothstep(0.,peak,t)
 	return (offset+balance_shift*transfer)*(1.-smoothstep(peak,push_at(),t))
 
 func push_at()->float:
 	if landing_ready>0.: return landing_ready
 	var plant:=support_at+.055 if exchange else (.145 if defense or lunge>.9 else .22)
-	return plant+brake_extra+balance_extra
+	return plant+brake_extra+balance_extra+(0. if defense else plant_delay)
 
 func return_gain(t:float)->float:
 	var start:=push_at()
@@ -462,7 +476,8 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	if eta>=9.: return
 	begin_split(a,landing)
 	var contact:=flat(a.to_local(point))
-	net=absf(point.z)<NET_DEPTH and point.y<1.99 and contact.z<-.12
+	var low_pickup:=point.y<1.35 and contact.z<-2.73 and absf(point.z)<NET_DEPTH+.50
+	net=low_pickup or (absf(point.z)<NET_DEPTH and point.y<1.99 and contact.z<-.12)
 	rear=point.y>1.80 and not parallel and direction.z>0.
 	rear_forehand=rear and a.hand>0
 	braking=a.braking_strength
@@ -481,9 +496,8 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	planted=path.is_zero_approx()
 	if parallel and not net and length<=DIRECT_RANGE*stride_scale:
 		side_reach=smoothstep(.03,.36,length*route.dot(direction))
-	# Push quickly, then take longer to brake. Integrating the ramps
-	# costs half their combined duration at cruise speed. Do not spread
-	# a short burst over the entire flight of a slow clear.
+	# Budget the fastest route before choosing how much of the available
+	# flight to spend on the same footprints at lower cadence.
 	var run:=length/speed
 	var spare:=maxf(0.,available-run)
 	# A slow clear leaves time for a longer passing stride. Reserve time
@@ -502,14 +516,33 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 		pass_length=(length-pad_mark)/passes
 		gather_finish=passes==1 and length<3.20*cross_scale
 		cross_mark=pad_mark+pass_length*(.62 if gather_finish else .44)
-	if long_cross or turn_step or entry==MALAY or left_cross:
-		var margin:=.68 if left_cross else (.53 if long_cross else .24)
-		var extra:=minf(run*.32,maxf(0.,spare-margin)*.6)
-		run+=extra
-		spare-=extra
 	var base:=.069 if net else .077
 	ramp=base*.68/a.push_strength
 	brake=base*1.32/a.braking_strength
+	var ready:=preparation(point.y,incoming)
+	pattern=choose_pattern(length,available,speed,stride_scale,ready)
+	if left_cross: pattern=CROSSOVER
+	if long_cross: pattern=CHASSE_CROSS
+	if turn_step: pattern=CHASSE
+	if net and length>=2.73*stride_scale:
+		# Cross directly from the split. Finish R, L support, R lunge.
+		# Choose the fewest passing steps compatible with the push foot.
+		pattern=CROSSOVER
+		var span:=length-.96*stride_scale
+		front_passes=1 if push<0 else 2
+		while span>(front_passes*1.08+.30)*cross_scale: front_passes+=2
+		front_stride=span/front_passes
+	if pattern!=DIRECT or entry==MALAY:
+		# Protect a high contact and the option to jump. With less time,
+		# spend the reserve on reaching the shuttle, not on waiting.
+		var reserve:=ready if rear else (.043 if net else .018)
+		if rear_forehand: reserve+=.28
+		if entry==MALAY or turn_step: reserve=maxf(reserve,.16)
+		var slack:=maxf(0.,spare-(ramp+brake)*.5-reserve)
+		var stretch:=lerpf(.23,.34,smoothstep(DIRECT_RANGE,2.65,length/stride_scale))
+		var extra:=minf(run*stretch,slack)
+		run+=extra
+		spare-=extra
 	var budget:=minf(spare*.93,(ramp+brake)*.5)
 	var fit:=2.*budget/(ramp+brake)
 	ramp*=fit
@@ -529,15 +562,14 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 		pivot_delay=clampf(available-lead_time-reserve,0.,.049)
 		pivot_duration=minf(lead_time,pivot_end/cruise+ramp*.5+.034)+pivot_delay
 		lead_time+=pivot_delay
-	pattern=choose_pattern(length,available,speed,stride_scale,preparation(point.y,incoming))
-	if left_cross: pattern=CROSSOVER
+	if pattern!=DIRECT:
+		var step_scale:=chasse_scale if pattern==CHASSE else cross_scale
+		cadence=cruise/(speed*.86)*stride_scale/step_scale
 	if long_cross:
-		pattern=CHASSE_CROSS
 		# Add a pair of passing steps only when one would overextend
 		# the legs. Leave a longer last stride for the split stance.
 		passes=maxi(0,ceili((length/cross_scale-3.68)/2.35))
 		pass_length=length/(passes+1.45)
-	if turn_step: pattern=CHASSE
 	short_run=not net and length<=CROSS_RANGE*stride_scale and not planted
 
 func split_foot(s:int)->Vector3:
@@ -622,6 +654,7 @@ func moving_foot(s:int,d:float)->Vector3:
 	if left_pivot and not left_cross: return overhead_foot(s,first)
 	if long_cross or turn_step: return clear_stride(s,first)
 	if left_cross: return left_stride(s,first)
+	if front_passes>0: return front_stride_foot(s,first,d)
 	var lead:=s!=push
 	var mixed:=pattern==CHASSE_CROSS
 	var cross:=pattern==CROSSOVER or mixed
@@ -660,6 +693,26 @@ func moving_foot(s:int,d:float)->Vector3:
 	if entry==BACK_TURN and s==1 and first_end<=1.:
 		foot.z-=.18*swing[1]
 	return foot
+
+# Plant each passing foot in court coordinates. The left ankle is already
+# coming through as the last right-foot push turns into the net lunge.
+func front_stride_foot(s:int,first:Vector3,d:float)->Vector3:
+	var lane:=across(route)*s
+	var start:=0. if s!=push else .15*stride_scale
+	for i in range(1 if s!=push else 2,front_passes+1,2):
+		var along:=i*front_stride
+		var goal:=route*along+lane*.155+Vector3.UP*FLOOR
+		var release:=along+.23*stride_scale
+		if d<=release:
+			var end:=along-minf(.24*stride_scale,front_stride*.30)
+			var u:=clampf(inverse_lerp(start,end,d),0.,1.)
+			return swing_foot(s,first,goal,u,.148,route)-route*d
+		first=goal
+		start=release
+	if s>0: return first-route*d
+	var support:=route*(length-.51)+lane*.079+Vector3.UP*FLOOR
+	var u:=clampf(inverse_lerp(start,length-.47,d),0.,1.)
+	return swing_foot(s,first,support,u,.112,route)-route*d
 
 # Footprints are relative to the split. A stance interval clamps the
 # swing to its endpoint while the centre of mass continues travelling.
@@ -1031,6 +1084,11 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	last=here
 	travelled+=delta
 	distance+=delta.length()
+	if not struck and not china_jump and dt>0.:
+		# The approach can finish before the swing. Forget the impact of
+		# the run while standing, and never charge the whole court distance.
+		var final_step:=smoothstep(.0,.40,distance)*(1.-smoothstep(1.,1.32,length-distance))
+		plant_speed=maxf(plant_speed*exp(-dt/.135),delta.length()/dt*final_step)
 	var p:=clampf(age/split_time,0.,1.)
 	# A lateral hop lands square before the body pushes sideways.
 	var hop:=minf(1.,p/.86)
@@ -1160,9 +1218,13 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			duration=minf(maxf(.22,travel_left+.018),maxf(.12,eta-.006))
 			# Under pressure the strings lead the right heel. A comfortable
 			# pickup can still use a grounded lunge and wait for the shuttle.
-			var pressure:=(1.-smoothstep(.035,.11,eta-travel_left))*maxf(smoothstep(.7,1.,length),1.-smoothstep(.16,.23,eta))
-			if eta>.10 and eta<.32:
-				duration=lerpf(duration,(eta+.034)/.77,pressure)
+			var slack:=eta-travel_left
+			var pressure:=(1.-smoothstep(.055,.12,slack))*maxf(smoothstep(.7,1.,length),1.-smoothstep(.16,.23,eta))
+			if eta>.10 and pressure>0.:
+				# Match the heel to contact at ordinary pace. Reach ahead
+				# only when the flight barely covers the last stride.
+				var ahead:=.034*(1.-smoothstep(.005,.035,slack))
+				duration=lerpf(duration,(eta+ahead)/.77,pressure)
 		elif not front:
 			# Let the existing forehand load or backhand pivot finish the
 			# approach, including the exact takeoff stance of a jump smash.
@@ -1205,13 +1267,16 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 		anchors[i]-=delta
 		var right:=i==1
 		var left_push:=push<0 and pattern==DIRECT
-		var start:=.035 if left_push else .105
-		var trail_start:=.205 if left_push else .15*carry
+		var start:=0. if front_passes else (.035 if left_push else .105)
+		var trail_start:=0. if front_passes else (.205 if left_push else .15*carry)
 		var u:=inverse_lerp(start*(1.-carry),.77,t) if right else inverse_lerp(trail_start,.60,t)
 		u=clampf(u,0.,1.)
 		var step:=reach*(.675 if right else -.51)+across(reach)*(.063 if right else -.079)
 		var goal:=end_offset+step+Vector3.UP*FLOOR
-		shoes[i]=swing_foot(i*2-1,anchors[i],goal,u,.151 if right else .065,reach)
+		# The left leg is already swinging after the final crossover.
+		# Carry its clearance through instead of lifting the knee twice.
+		var clearance:=.151 if right else (.0 if front_passes else .065)
+		shoes[i]=swing_foot(i*2-1,anchors[i],goal,u,clearance,reach)
 		if right:
 			var f:=smoothstep(.0,1.,u)
 			var lifted:=anchors[i].lerp(goal,f)+entry_velocity*(duration*.77*u*(1.-u)*(1.-u))

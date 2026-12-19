@@ -26,9 +26,10 @@ func click(rect:Rect2):
 	e.pressed=false
 	g._input(e)
 
-func tap(code:int):
+func tap(code:int,shift:=false):
 	var e:=InputEventKey.new()
 	e.keycode=code
+	e.shift_pressed=shift
 	e.pressed=true
 	g._input(e)
 	e.pressed=false
@@ -157,7 +158,7 @@ func run():
 	tap(KEY_U)
 	m.open_home()
 	check(not g.panels_hidden(),"match HUD setting hid main menu controls")
-	tap(KEY_G)
+	tap(KEY_G,true)
 	check(g.panels_hidden(),"entering practice restored panels")
 	tap(KEY_U)
 	check(not g.panels_hidden() and g.inspecting_split(),"U restores drill panels")

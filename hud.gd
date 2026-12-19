@@ -92,7 +92,7 @@ func draw_diagnostics(live:bool):
 	for i in 25:
 		panel(1193+i*8,133,6,6,LIME if i<25*value/maxf(g.launch,1) else Color("304866"),1)
 	txt(1193,161,"回合  %02d"%g.rally,15)
-	txt(1300,161,"最长  %02d"%maxi(g.best,g.rally),15,PALE)
+	txt(1300,161,"最长  %02d"%maxi(g.best,g.rally) if not g.multi else "第 %d 球"%g.multi.feeds,15,PALE)
 	panel(1172,181,238,60)
 	txt(1192,205,"上一拍" if waiting else ("玩家" if g.receiver==1 else "对手"),16,PALE if waiting else (CYAN if g.receiver==1 else RED))
 	txt(1259,205,"等待发球" if waiting else g.last,17)
@@ -110,6 +110,78 @@ func draw_diagnostics(live:bool):
 	txt(1190,566,"击球声提前  %d ms"%g.audio_lead_ms,16,CYAN)
 	txt(1190,587,"+ 更早    − 更晚    0 自动",14,PALE)
 
+func training_rect(i:int)->Rect2:
+	return Rect2(302+(i%2)*426,188+floori(i/2.)*118,410,104)
+
+func training_pick(pos:Vector2)->int:
+	for i in 8:
+		if training_rect(i).has_point(pos): return i+1
+	return 0
+
+func training_menu():
+	var m=game.multi
+	draw_rect(Rect2(0,0,1440,810),Color("020d20a8"))
+	panel(268,74,904,660,Color("071529fc"),20)
+	txt(304,132,"多球练习",35)
+	txt(304,164,"选择项目后连续喂球，失误自动补球",17,PALE)
+	txt(854,133,"按 1 – 8 或点击选择",19,CYAN)
+	var lines:=["左右后场随机来球，连续回高远","两侧后场起球，直线或斜线吊网前","控回固定网前点，跑动接四角","四角加左右腰部，控回同一点","左右后场连续喂高球，跑动下压","左右两侧直线、斜线随机来球","两侧快速对抽，可变换抽挡","后场杀球，跟进处理网前挡球"]
+	var focus:=training_pick(get_local_mouse_position())
+	for i in 8:
+		var cell:=training_rect(i)
+		var p:=cell.position
+		var active:=focus==i+1
+		panel(p.x,p.y,cell.size.x,cell.size.y,Color("1c4460") if active else Color("112b43"),10)
+		key(p.x+19,p.y+21,str(i+1),active,35)
+		txt(p.x+69,p.y+44,m.TITLES[i+1],23,LIME if active else WHITE)
+		txt(p.x+69,p.y+78,lines[i],16,PALE)
+	txt(304,697,"G   自由对打       Shift + G   单球步伐       M   "+("自动跑位" if game.assist else "手动跑位"),17,CYAN)
+
+func training_marker(target:Vector3):
+	var cam:Camera3D=game.arena.cam
+	var pts:=PackedVector2Array()
+	for i in 41:
+		var p:=target+Vector3(.58*cos(TAU*i/40.),.025,.58*sin(TAU*i/40.))
+		if cam.is_position_behind(p): return
+		pts.append(cam.unproject_position(p))
+	draw_polyline(pts,LIME,2.6,true)
+
+func draw_training(live:bool,incoming:bool):
+	var g=game
+	var m=g.multi
+	if m.mode==m.MENU:
+		training_menu()
+		return
+	panel(30,26,274,130)
+	txt(47,56,"多球练习   /   %02d"%m.mode,16,CYAN)
+	txt(47,90,m.TITLES[m.mode],24)
+	txt(47,120,"成功  %d / %d"%[m.hits,m.feeds],17,LIME)
+	txt(47,143,"连续  %d      最长  %d"%[m.streak,m.longest],16,PALE)
+	if g.panels_hidden(): return
+	if m.fixed(): training_marker(m.control_target(Vector3.ZERO,0.))
+	elif m.mode==m.DROPS:
+		for side in [-1,1]: training_marker(m.control_target(Vector3.ZERO,side))
+	if live:
+		draw_footwork(incoming,169)
+		if g.aiming() and incoming and g.aim_path.size()>1 and g.guide:
+			draw_aim_path(LIME if g.aim_result=="预计落点" else RED)
+		draw_diagnostics(live)
+	if live and g.slot>0:
+		charge_meter(F.NAMES[g.selected] if incoming else "预备","距触球 %.2f s"%g.seconds_to_contact() if incoming else "等回球")
+	else:
+		panel(494,26,452,62)
+		var top:String=m.label+"    "+("自动跑位" if g.assist else "方向键启动") if incoming else "回动准备"
+		if not live: top=(m.feedback+"    " if m.feedback!="" else "")+"下球  %.1f s"%m.delay
+		elif not incoming: top=g.last+"    "+(m.feedback if not m.valid else "回动准备")
+		txt(720,65,top,22,LIME if live or m.feedback in ["","回球成功"] else RED,false,true)
+	panel(494,96,452,40)
+	txt(720,123,m.hint(),18,CYAN,false,true)
+	panel(30,680,294,100)
+	txt(47,708,"1–8 切换项目     R 重新开始",16)
+	txt(47,735,("N 左右换点     " if m.fixed() else "V 慢放     ")+"M "+("自动跑位" if g.assist else "手动跑位"),16,PALE)
+	txt(47,762,"G 自由对打     P 暂停",16,PALE)
+	view_button()
+
 func _draw():
 	if game==null or game.ball==null: return
 	var g=game
@@ -124,6 +196,10 @@ func _draw():
 	var incoming:bool=live and g.receiver==0
 	var visible_panels:bool=not g.panels_hidden()
 	draw_trails(live)
+	if g.multi:
+		draw_training(live,incoming)
+		if g.pause: help_screen()
+		return
 	if g.split_only and live:
 		if visible_panels:
 			draw_split()
@@ -248,10 +324,10 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 			txt(660,349,"多视角慢放",21,WHITE)
 		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
 
-# Keep both control panels inside the same side margins as the score
-# and speed displays. Leave the baseline clear even before serving.
-# Read actual ankle and pelvis transforms so a reversed rig or a sliding
-# foot cannot be hidden behind an otherwise correct direction label.
+func cadence_text(w)->String:
+	if w.cadence>=1.08: return "高步频"
+	return "低步频" if w.cadence<=.95 else "中步频"
+
 func overhead_step(w)->String:
 	if w.left_cross and w.distance<w.pivot_release: return "蹬地转髋"
 	if w.distance<w.pad_end: return "左脚小垫"
@@ -323,6 +399,7 @@ func draw_footwork(incoming:bool,y:int):
 			if w.turn_step: pattern="并步转身"
 			if w.left_cross: pattern="交叉接并步" if w.gather_finish else "大步交叉"
 			detail=pattern+"   %.2f m"%w.length
+			if w.cadence>0. and not w.china_jump: detail=pattern+" · "+cadence_text(w)+"  %.2f m"%w.length
 			if g.route_name!="": label+=" · "+g.route_name
 			stage="开合 · "+("右脚蹬地" if w.push>0 else "左脚蹬地")
 			if g.foot_phase==g.FootPhase.TRAVEL: stage="右脚跨步" if w.closing else "移动"
@@ -494,7 +571,8 @@ func draw_split():
 		prompt="已改向 · 等待重心回稳" if g.correction_key!=0 else "按 "+keys+" 调整方向"
 	if g.drill_charge_key!=0 and not returning:
 		prompt+="    蓄力 %d%%"%roundi(g.power*100.)
-	txt(172,330,action+"    %.2f 米"%w.distance,19,WHITE,false,true)
+	if moving and w.cadence>0. and not w.china_jump: action+=" · "+cadence_text(w)
+	txt(172,330,action+"    %.2f 米"%w.distance,18,WHITE,false,true)
 	var range_label:="距击球点" if returning or quick else "距落点"
 	txt(172,361,range_label+" %.2f 米   半径 %.2f 米"%[a.Footwork.flat(delta).length(),a.reach_radius],15,PALE,false,true)
 	panel(412,26,616,60)
@@ -737,7 +815,7 @@ func help_screen():
 	txt(406,137,"单打  /  操作指南",32)
 	txt(840,133,"P / Esc   继续     H   返回主菜单",19,LIME)
 	txt(356,166,"球种确定基本方向，WASD 调角度，蓄力定初速。0.6 秒蓄满，松开锁定力度。",18,PALE)
-	txt(356,193,"选招后按 1 / 2 / 3 从高到低选击球点。准备时间不足时自动抢能打到的最高点。",17,PALE)
+	txt(356,193,"多球练习中 1–8 切换项目，R 重练，N 切换固定点，G 返回自由对打。" if game.multi else "选招后按 1 / 2 / 3 从高到低选击球点。准备时间不足时自动抢能打到的最高点。",17,PALE)
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
 	for i in 5:

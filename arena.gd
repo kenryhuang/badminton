@@ -49,9 +49,9 @@ var replay_height:=10.
 
 func current_view(g)->View:
 	if g.replay.active: return replay_view
-	if (g.showing_drill() and g.split_camera!=0) or (g.phase==g.READY and g.pose_view!=0):
+	if ((g.showing_drill() or g.multi) and g.split_camera!=0) or (g.phase==g.READY and g.pose_view!=0):
 		return close_view
-	if g.drill_number>0 or g.showing_drill(): return drill_view
+	if g.multi or g.drill_number>0 or g.showing_drill(): return drill_view
 	return match_view
 
 func view_label(g)->String:

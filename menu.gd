@@ -165,10 +165,11 @@ func select_option(i:int):
 	if page in [PLAYER,VENUE]: preview()
 	queue_redraw()
 
-func start_split_practice():
+func start_practice(technique:=false):
 	mode=Tour.PRACTICE
 	start_game()
-	game.split_feed(0,game.DrillFeed.LIVE)
+	if technique: game.split_feed(0,game.DrillFeed.LIVE)
+	else: game.start_multi()
 
 func handle(e):
 	if e is InputEventMouseMotion or e is InputEventMouseButton:
@@ -179,14 +180,14 @@ func handle(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
 				if id==-2: back()
 				elif id==-3: cycle_draw()
-				elif id==-4: start_split_practice()
+				elif id==-4: start_practice()
 				else: accept()
 			return
 		return
 	if not e is InputEventKey or e.echo or not e.pressed: return
 	match e.keycode:
 		KEY_G:
-			if page==HOME: start_split_practice()
+			if page==HOME: start_practice(e.shift_pressed)
 		KEY_ESCAPE,KEY_BACKSPACE: back()
 		KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: accept()
 		KEY_TAB,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_W,KEY_S,KEY_A,KEY_D:
@@ -234,7 +235,7 @@ func _draw():
 		DRAW: draw_event()
 	if page not in [DRAW,REPLACE]:
 		draw_rect(Rect2(0,710,1440,100),Color("061327ee"))
-		if page==HOME: action(732,733,286,"八点步伐练习    G",-4)
+		if page==HOME: action(732,733,286,"多球练习    G",-4)
 		if page!=HOME: action(68,733,168,"返回   Esc",-2)
 		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击",17,PALE)
 		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else ("选择赛场     →" if page==PLAYER else "生成签表     →"),-1,true)
@@ -266,7 +267,7 @@ func icon(x:float,y:float,id:int,c:Color):
 func home():
 	txt(68,151,"01    /    COMPETITION",17,CYAN,true)
 	txt(64,219,"选择赛制",52)
-	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","自由对打 · G 切换步伐练习"]
+	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","自由对打 · Shift + G 单球步伐"]
 	var labels=Tour.MODES.duplicate()
 	if saved:
 		labels.append("赛事回顾" if saved.d.done else "继续赛事")

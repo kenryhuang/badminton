@@ -314,6 +314,93 @@ func reverse_run(dt:float):
 	g.tick(dt,dt)
 	check(absf(player.position.x-start.x-2.*old.coast_time)<.001 and g.on_route(),"incorrect stopping distance")
 
+# Keep the same 3.1 m route and vary only the deadline. Check the actual
+# movement integral, support sequence and heel time, not just the label.
+func tempo_trial(eta:float,dt:float)->Dictionary:
+	g.reset()
+	var origin:=Vector3(0.,0.,5.4)
+	var axis:=Vector3(.36,0.,-.933).normalized()
+	var mark:=origin+axis*3.1
+	var point:=mark+axis*1.1+Vector3.UP*.85
+	player.position=origin
+	player.pose(0.)
+	var w:=W.new()
+	w.begin(player,point,point,mark,0.,eta,5.58,8.)
+	var energy:=0.
+	var heel:=INF
+	var first:=INF
+	var up:=false
+	for i in ceili((eta+.12)/dt):
+		var before:Vector3=player.position
+		var remaining:=before.distance_to(mark)
+		var step:=w.travel_dt(dt,eta-w.age,remaining,5.58)*5.58
+		player.position=before.move_toward(mark,step)
+		var delta:Vector3=player.position-before
+		if delta.length()>.000001: energy+=g.Stamina.movement_cost(delta,dt,w.cadence)
+		w.update(player,dt,point,mark,eta-w.age-dt,5.58)
+		if not w.closing and w.age>w.drive_start:
+			if w.shoes[1].y>.15: up=true
+			if up and w.shoes[1].y<.115: first=minf(first,w.age)
+		if w.closing and w.elapsed_close>=w.duration*.77:
+			heel=w.age
+			break
+	check(w.pattern==W.CROSSOVER and w.front_passes==3 and first<heel,"unnecessary gather or missing pass")
+	print("Net ETA %.3f cadence %.3f first %.3f heel offset %.3f energy %.3f"%[eta,w.cadence,first,heel-eta,energy])
+	return {"cadence":w.cadence,"heel":heel-eta,"first":first,"cost":energy}
+
+func tempo_checks():
+	for dt in [DT,DT*2.]:
+		var sprint:=tempo_trial(.70,dt)
+		var timed:=tempo_trial(.83,dt)
+		var easy:=tempo_trial(1.28,dt)
+		check(sprint.cadence>timed.cadence and timed.cadence>easy.cadence,"unchanged tempo")
+		check(sprint.first<easy.first and sprint.cost>easy.cost*1.25,"slow approach did not save energy")
+		check(sprint.heel>.015 and absf(timed.heel)<.018 and easy.heel<-.18,"contact and heel order")
+	var delta:=Vector3.FORWARD*.04
+	check(g.Stamina.movement_cost(delta,.01,1.16)>g.Stamina.movement_cost(delta,.01,.90),"turnover cost at equal speed")
+	var w:=W.new()
+	w.plant_speed=3.4
+	w.cadence=.87
+	w.absorb(player,Vector3.FORWARD*2.)
+	var easy:=w.push_at()
+	w.cadence=1.16
+	w.absorb(player,Vector3.FORWARD*2.)
+	var quick:=w.push_at()
+	w.plant_speed=5.5
+	w.absorb(player,Vector3.FORWARD*2.)
+	check(quick>easy+.03 and w.push_at()>quick+.03,"cadence and plant velocity must both delay recovery")
+
+func deep_to_net(side:int,dt:float):
+	g.reset()
+	g.assist=false
+	g.receiver=0
+	g.phase=g.PLAY
+	player.serving=false
+	player.position=Vector3(0.,0.,5.9)
+	player.pose(0.)
+	g.ball=F.shot(Vector3(side*1.42,1.13,-1.26),F.NET,-1,side*.18,0.,.34)
+	g.plan(F.NET)
+	key(KEY_UP)
+	key(KEY_UP,false)
+	var w=player.footwork
+	key(KEY_J)
+	key(KEY_J,false)
+	var ready:=false
+	var feet:=[Vector3.ZERO,Vector3.ZERO]
+	for i in ceili(1./dt):
+		g.tick(dt,dt)
+		if w.closing and player.prep>.75 and not g.rally: ready=true
+		for j in 2:
+			var ankle:Vector3=player.rig.get_bone_global_pose(player.bones["ShoeR" if j else "ShoeL"]).origin
+			if i: check(ankle.distance_to(feet[j])<dt*19.,"broken crossover to lunge")
+			feet[j]=ankle
+		if g.rally or g.phase!=g.PLAY: break
+	check(w==player.footwork and w.front_passes>0 and w.cadence>1.08,"long net rescue did not cross")
+	check(ready and g.rally==1 and w.plant_delay>.015 and w.push_at()>.40,"early racket and late plant")
+	check(player.to_global(player.sweet_spot).distance_to(g.start)<.005,"net rescue missed the strings")
+	for i in ceili(.12/dt): g.tick(dt,dt)
+	check(absf(w.shoes[1].y-W.FLOOR)<.002,"right foot never landed")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -362,5 +449,8 @@ func run():
 			for i in 2:
 				check(auto_run.feet[i].is_equal_approx(manual_run.feet[i]),"assist and manual steps differ")
 		live_start(0,157,dt,true)
+	tempo_checks()
+	for dt in [DT,DT*2.]:
+		for side in [-1,1]: deep_to_net(side,dt)
 	print("Rhythm tests failed: ",errors)
 	quit(int(errors>0))

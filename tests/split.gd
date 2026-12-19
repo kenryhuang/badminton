@@ -615,7 +615,7 @@ func run():
 	a=game.players[0]
 	game.players[1].height_m=1.94
 	game.apply_stride(a,{"push_strength":.8})
-	key(KEY_G)
+	key(KEY_G,true,true)
 	key(KEY_G,false)
 	check(game.inspecting_split() and not game.menu.visible,"home shortcut")
 	check(is_equal_approx(game.players[1].height_m,1.8) and a.push_strength==game.push_strength,"profile leaked into practice")
@@ -674,8 +674,8 @@ func run():
 	key(KEY_G)
 	check(not game.split_only and game.phase==game.READY,"return to play")
 	key(KEY_G,false)
-	key(KEY_G)
-	check(game.split_only and game.phase==game.READY,"toggle back to split")
+	key(KEY_G,true,true)
+	check(game.split_only and game.inspecting_split() and not game.multi,"toggle back to split")
 	for number in [7,8]:
 		for team in [-1,0,1]:
 			overhead(number,team,DT,true)

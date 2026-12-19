@@ -319,6 +319,10 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 	if committed: prep=maxf(prep,.42+.25*effort)
 
 func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
+	# A stationary manual reply may follow the previous recovery without
+	# a new split. Do not reuse the old stride, landing or sprint effort.
+	if footwork.struck:
+		footwork=Footwork.new()
 	struck_direction=global_basis.inverse()*outgoing.normalized()
 	strike_age=0
 	hand=h

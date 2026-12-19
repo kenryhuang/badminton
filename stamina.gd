@@ -8,11 +8,14 @@ const GAME_REST:=.42
 
 # Ground distance comes from the root, not the moving reach circle or the
 # target. Only pay for gaining height once, even if the jump misses the ball.
-static func movement_cost(delta:Vector3,dt:float)->float:
+static func movement_cost(delta:Vector3,dt:float,cadence:=0.)->float:
 	if dt<=0.: return 0.
 	var distance:=Vector2(delta.x,delta.z).length()
 	var sprint:=smoothstep(2.5,5.5,distance/dt)
-	return .025*dt+distance*(.085+.070*sprint)+maxf(0.,delta.y)*2.4
+	# Rapid changes of support cost extra per metre. Use actual distance
+	# so a planted wait adds no steps, including during slow motion.
+	var turnover:=smoothstep(.94,1.18,cadence)
+	return .025*dt+distance*(.085+.070*sprint+.058*turnover)+maxf(0.,delta.y)*2.4
 
 static func shot_cost(kind:int,charge:float)->float:
 	var exertion:=pow(clampf(charge,0.,1.),2.)
