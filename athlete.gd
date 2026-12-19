@@ -112,8 +112,57 @@ const JUMP_G:=9.81
 const LOAD_START:=-.240
 const PUSH_START:=-.100
 const LOAD_DEPTH:=.083
+const BACKHAND_TURN:=.32
+const BACKHAND_PLANT:=.095
 var launch_time:=-1.
 var launch_weight:=0.
+var jump_active:=false
+var jump_origin:=Vector3.ZERO
+var jump_velocity:=Vector3.ZERO
+var jump_duration:=0.
+var jump_brake:=0.
+var jump_follow:=0.
+
+# In the player's frame -Z is toward the net. A comfortable overhead
+# contact leaves room for the racket in front of a vertical jump.
+func takeoff_velocity(point:Vector3,base:Vector3,rise:float)->Vector3:
+	var reach:=(point.z-base.z)*side
+	var push:=reach-clampf(reach,-.62,-.18)
+	var carry:=approach_velocity.move_toward(Vector3.ZERO,.22)*.32
+	var velocity:=(carry+Vector3.BACK*(1.55*push)).limit_length(1.55)*side
+	# Limit the push on the floor, never clamp a trajectory in midair.
+	var duration:=2.*rise+Footwork.landing_brake(velocity.length(),braking_strength)*(1. if velocity.z*side<0. else .5)
+	var end:=base+velocity*duration
+	end.x=clampf(end.x,-3.23,3.23)
+	end.z=side*clampf(end.z*side,.36,7.21)
+	return Footwork.flat(end-base)/duration
+
+# The horizontal clock starts at toe-off and survives contact, a change of
+# possession and the end of the rally. Only ground contact can slow it down.
+func advance_jump(point:Vector3,rise:float,dt:float,forward:bool):
+	if launch_time<0.: return
+	if not jump_active:
+		if launch_time>=2.*rise: return
+		jump_active=true
+		jump_duration=2.*rise
+		jump_follow=0.
+		jump_origin=Footwork.flat(position)
+		jump_velocity=takeoff_velocity(point,jump_origin,rise)
+		jump_brake=Footwork.landing_brake(jump_velocity.length(),braking_strength)
+		approach_velocity=Vector3.ZERO
+		stride=Vector3.ZERO
+		run=0.
+	var land:=launch_time-jump_duration
+	var brake:=clampf(land,0.,jump_brake)
+	var elapsed:=minf(launch_time,jump_duration)+brake*(1.-.5*brake/jump_brake)
+	# Keep the forward component that would otherwise be lost to braking.
+	# Integrate only this tick so changing input never shifts a planted foot.
+	if forward and brake>0. and footwork.follow_speed>0.:
+		var previous:=clampf(land-dt,0.,brake)
+		jump_follow+=footwork.follow_speed*(brake*brake-previous*previous)/(2.*jump_brake)
+	position=jump_origin+jump_velocity*elapsed+Vector3.UP*position.y
+	position.z-=jump_follow*side
+	if land>=jump_brake: jump_active=false
 
 func jump_pose(height:float,time_from_apex:float)->float:
 	var span:=sqrt(2.*height/JUMP_G)
@@ -187,7 +236,11 @@ func release_step(dt:float):
 
 func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.,pad:=false):
 	var credit:=footwork.landing_credit(self,landing)
+	var carry:=0.
+	if credit>0. and footwork.follows_block(self,landing):
+		carry=maxf(footwork.follow_speed,-approach_velocity.z)
 	footwork=Footwork.new()
+	footwork.entry_speed=carry
 	footwork.landing_split=credit
 	footwork.malay_pad=pad
 	footwork.begin(self,landing,point,mark,reaction,eta,speed,incoming)
@@ -204,6 +257,10 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	jump_active=false
+	jump_velocity=Vector3.ZERO
+	jump_duration=0.
+	jump_brake=0.
 	prepared_drive=false
 	struck_drive=false
 	approach_velocity=Vector3.ZERO
@@ -345,9 +402,11 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	struck_drive=shot==F.DRIVE and h>0 and (prepared_drive if approaching and kind==shot else lateral_drive(hit))
 	forehand_contact=null
 	landing_span=0.
-	if h>0 and position.y>.12 and (shot==F.SMASH or launch_time>=0.):
-		landing_span=sqrt(2.*position.y/JUMP_G)
-		split_stance=0. if footwork.china_jump else 1.
+	var back_jump:=h<0 and Stroke.family(hit,shot)==Stroke.OVERHEAD
+	if (h>0 or back_jump) and position.y>.12 and (shot==F.SMASH or launch_time>=0.):
+		# Contact can fall between physics ticks or just after the apex.
+		landing_span=jump_duration-launch_time if jump_active else sqrt(2.*position.y/JUMP_G)
+		split_stance=0. if back_jump or footwork.china_jump else 1.
 	if h>0 and shot in [F.CLEAR,F.SMASH,F.DROP,F.SLICE]: footwork.begin_exchange(self)
 	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO,hit if shot<F.SERVE else Vector3.ZERO)
 	approach_velocity=Vector3.ZERO
@@ -414,7 +473,7 @@ func skin_arm(suffix:String,upper:Basis,lower:Basis):
 	orient("Deltoid"+suffix,Basis(Quaternion.IDENTITY.slerp(swing,.50-.16*lift))*seam)
 	orient("UpperTwist"+suffix,Basis(swing)*seam*Basis(Vector3.BACK,side*PI*.25))
 
-func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:Vector3,jump_legs:float,side_plant:float):
+func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:Vector3,jump_legs:float,side_plant:float,back_jump:bool):
 	var key:="R" if s>0 else "L"
 	var step_weight:=run*(1-.75*stance)*(1.0-smoothstep(0,.15,position.y))
 	var foot:=Vector3(s*(.222+.069*stance),.11+jump,.13*s)
@@ -434,7 +493,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		if s<0: foot.y+=.060*(lead-1.)
 	foot.y+=rise*lerpf(.155,.102,lateral)*step_weight
 	foot.y+=(jump+position.y)*(.36 if s>0 else .08)
-	foot.x+=.105*twist*s
+	if not back_jump: foot.x+=.105*twist*s
 	var airborne:=smoothstep(.0,.21,position.y)
 	if current_style==Stroke.OVERHEAD and stroke_hand>0 and jump_legs<1.:
 		# Unweight the racket foot before exchanging the stance.
@@ -493,14 +552,26 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		var knee_weight:=side_plant*(1.-jump_legs*smoothstep(.01,.14,launch_time))
 		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,pole),knee_weight)
 	if pivot>0.:
-		var arc:=sin(PI*pivot)
 		var plant:=Vector3(-.44,.11+jump,.26) if s>0 else Vector3(.10,.11+jump,-.155)
 		plant+=lunge*(1.06 if s>0 else .47)
-		foot=foot.lerp(plant,pivot)
+		var sweep:=clampf((pivot-.2)/.8,0.,1.) if back_jump else pivot
+		var place:=minf(1.,pivot/.2) if back_jump and s<0 else sweep
+		shoe_yaw=lerpf(-s*.21,2.62 if s>0 else 2.18,sweep)
+		if back_jump:
+			# Plant the left forefoot before sweeping R around it. Reverse
+			# the step after landing, keeping one support throughout the turn.
+			if s<0:
+				var toe:=Footwork.flat(Footwork.BALL_OF_FOOT)
+				plant+=toe.rotated(Vector3.UP,2.18)-toe.rotated(Vector3.UP,shoe_yaw)
+			plant+=Vector3(0.,.09 if s>0 else .13,-.07)*airborne
+			if recovering_backhand() and strike_age>=landing_span:
+				plant-=Footwork.flat(position-footwork.back_plant)*side
+		foot=foot.lerp(plant,place)
+		var arc:=sin(PI*place)
 		if s>0: foot+=Vector3(-.10,.18,-.64)*arc
+		elif back_jump: foot.y+=.04*arc
 		else: foot+=Vector3(-.045,.046,.24)*arc
-		var turning:=pivot*(2.62 if s>0 else 2.18)
-		shoe_yaw=lerpf(-s*.21,2.62 if s>0 else 2.18,pivot)
+		var turning:=sweep*(2.62 if s>0 else 2.18)
 		bend=Basis(Vector3.UP,turning)*Vector3(.26*s,0,-1)
 	if foot_mix>0.:
 		var i:=1 if s>0 else 0
@@ -624,10 +695,14 @@ func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float,ribs:Basis,su
 		wrist_frame=Basis(Vector3.UP,angle*support)
 	skin_arm("L",down_axis(arm),wrist_frame*down_axis(wrist_frame.transposed()*fore))
 
+func recovering_backhand()->bool:
+	return footwork.back_turn_at>0. and strike_age<footwork.landing_ready
+
 func pose(dt:float,jump_planned:=false):
 	clock+=dt
 	# Preserve the exact contact pose for the physics step which hit the ball.
-	var follow:=strike_age<.515 and not (approaching and time_to<.22)
+	var back_landing:=recovering_backhand()
+	var follow:=back_landing or (strike_age<.515 and not (approaching and time_to<.22))
 	var t:float=strike_age if follow else (-time_to if approaching else -1.0)
 	var h:=struck_hand if follow else hand
 	stroke_time=t
@@ -639,6 +714,7 @@ func pose(dt:float,jump_planned:=false):
 	current_style=style
 	var overhead:=style==Stroke.OVERHEAD
 	var high_back:=overhead and h<0
+	var back_takeoff:=high_back and approaching and not follow and (jump_planned or launch_time>-.5)
 	around_head=overhead and h>0 and point.x<-.001 and (approaching or follow)
 	var under:=style==Stroke.UNDER or style==Stroke.TOUCH
 	var service:=style==Stroke.SERVICE
@@ -668,7 +744,7 @@ func pose(dt:float,jump_planned:=false):
 	if not jump_step: footwork.jump_plant_height=0.
 	launch_weight=move_toward(launch_weight,goal,dt*10.)
 	var jump_legs:=launch_weight
-	if follow: jump_legs=1.-smoothstep(.42,.51,strike_age) if landing_span>0. else 0.
+	if follow: jump_legs=1.-smoothstep(.42,.51,strike_age) if landing_span>0. and h>0 else 0.
 	var smash_air:=jump_legs if smash else 0.
 	if split_stance>0. and (strike_age>.43 or landing_span==0.) and (run>.02 or approaching):
 		split_stance=move_toward(split_stance,0.,dt*5.)
@@ -754,6 +830,13 @@ func pose(dt:float,jump_planned:=false):
 	if high_back and footwork.turn_step and (approaching or follow):
 		turn_in=footwork.rear_pivot
 	var turn_out:=smoothstep(.038,.375,t)
+	if back_takeoff:
+		# Complete the turn on the ground, before the final push. A
+		# retreat that already turned the hips need not turn them twice.
+		turn_in=maxf(turn_in,smoothstep(-BACKHAND_TURN-BACKHAND_PLANT,-BACKHAND_PLANT,launch_time))
+	elif back_landing:
+		turn_in=1.
+		turn_out=smoothstep(footwork.back_turn_at,footwork.landing_ready,strike_age)
 	var desired:=turn_in*(1.-turn_out)
 	pivot=move_toward(pivot,desired,dt*7.5)
 	if high_back and t>=-.052: pivot=desired
@@ -857,7 +940,17 @@ func pose(dt:float,jump_planned:=false):
 	if footwork.exchange and footwork.active:
 		if landing_span>0.: foot_mix=footwork.amount*smoothstep(-.102,0.,land)
 		hip.x=lerpf(hip.x,-.094,foot_mix*smoothstep(.0,footwork.support_at,strike_age))
-	if high_back and not footwork.net and not footwork.turn_step and not (approaching and follow): foot_mix*=1.-smoothstep(.05,.83,pivot)
+		if footwork.rear_load>0.:
+			# Stay over the rear (left) leg through the catch. Bring the
+			# ribs upright as the centre moves back between both feet.
+			var catch:=footwork.rear_load*foot_mix*(1.-smoothstep(.045,footwork.push_at()-landing_span,land))
+			hip+=Vector3(-.024,-.035,.085)*catch
+			lean+=.35*catch
+	if back_landing:
+		foot_mix=0.
+	elif back_takeoff and footwork.turn_step:
+		foot_mix*=1.-smoothstep(-.23,-.065,launch_time)
+	elif high_back and not footwork.net and not footwork.turn_step and not (approaching and follow): foot_mix*=1.-smoothstep(.05,.83,pivot)
 	if not (footwork.active and approaching):
 		hip.y+=run*(.007+.027*cos(2.*gait-.39))*(1.-foot_mix)
 	if foot_mix>0.:
@@ -999,7 +1092,7 @@ func pose(dt:float,jump_planned:=false):
 			hip.y+=smash_air*(.105*load+.061*tall+.087*finish)
 			if landing_span>0. and follow and not lateral_jump:
 				var brake:=smoothstep(-.155,.0,land)*(1.-smoothstep(.006,.105,land))
-				var transfer:=smoothstep(.014,.095,land)*(1.-smoothstep(.097,.172,land))
+				var transfer:=smoothstep(.014,.095,land)*(1.-smoothstep(.097,.172,land))*(1.-footwork.rear_load)
 				hip+=Vector3(-.125,.028,.082)*brake+Vector3(.086,0,-.089)*transfer
 		else:
 			bow=strength*smoothstep(-.39,-.16,t)*(1.-smoothstep(-.145,-.052,t))*(.62+.56*air)
@@ -1135,7 +1228,7 @@ func pose(dt:float,jump_planned:=false):
 	var release_feet:=lerpf(smoothstep(-.18,.065,t),smoothstep(.034,.270,launch_time),jump_legs)
 	var side_plant:=smoothstep(0.,1.,overhead_plant)*(1.-release_feet)
 	var leg_air:=0. if lateral_jump else jump_legs
-	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,waist.get_euler().y,lunge,leg_air,side_plant)
+	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,waist.get_euler().y,lunge,leg_air,side_plant,back_takeoff or back_landing)
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-free_collar.x*.145-free_scapula.x*.086
 	var balance:=Vector3(-.39,.99,-.43+cos(gait)*run*.18)

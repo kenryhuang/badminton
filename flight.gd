@@ -94,6 +94,21 @@ static func launch_speed(kind:int,power:float,contact_z:=4.5)->float:
 	if kind==SLICE: kmh*=exp(K*(clampf(absf(contact_z),2.18,7.)-4.5))
 	return kmh/3.6
 
+# A net shot from farther back or below the tape needs a longer stroke
+# even on a light tap. Keep the same full-power limit and leave the
+# angle, hand, fatigue and actual net crossing to the normal shot model.
+static func contact_speed(origin:Vector3,kind:int,power:float)->float:
+	if origin==Vector3.ZERO: return launch_speed(kind,power)
+	var speed:=launch_speed(kind,power,origin.z)
+	if kind!=NET: return speed
+	var z:=absf(origin.z)
+	# Fade the extra tap speed out by one-third charge so a controlled
+	# short stroke near the tape keeps its usual landing point.
+	speed+=.9*smoothstep(.5,1.25,z)*clampf(1.-3.*power,0.,1.)
+	var distance:=clampf(z-1.30,0.,.88)
+	var low:=smoothstep(0.,.75,1.10-origin.y)
+	return lerpf(speed,launch_speed(NET,1.),.50*distance+.17*low)
+
 # Signed world-space bearing, measured from the forward direction of each side.
 static func bearing(origin:Vector3,kind:int,steer:float)->float:
 	var center:=0.
@@ -242,7 +257,7 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
 static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,offset:=Vector2.ZERO):
-	var speed:=launch_speed(kind,power,origin.z)
+	var speed:=contact_speed(origin,kind,power)
 	var axis:=direction(origin,kind,side,steer,depth,jump,offset,speed,false,power)
 	return new(origin,axis*speed,clampf(power,0.,1.) if kind==SLICE else 0.)
 

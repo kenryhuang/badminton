@@ -114,7 +114,7 @@ func check_rear_contact():
 	g.reset()
 
 func check_swing_time():
-	# Use the same feed and Space's fixed effort to isolate swing timing.
+	# Use the same clear at half power to isolate swing timing.
 	var early:=Vector3.ZERO
 	var pitch:=0.
 	for wait in [0.,2.1,2.4]:
@@ -128,7 +128,8 @@ func check_swing_time():
 		g.ball=feed
 		g.plan()
 		for i in roundi(wait/F.DT): g.tick(F.DT,F.DT)
-		tap(KEY_SPACE)
+		tap(KEY_J)
+		g.power=.5
 		var ready:float=feed.elapsed+g.FORWARD_SWING
 		g.update_aim_preview(1.)
 		var preview:Vector3=g.aim_velocity
@@ -165,7 +166,7 @@ func run():
 		g.tick(DT,DT)
 	check(g.players[0].position.x<x and g.aim==0,"before selection")
 	x=g.players[0].position.x
-	tap(KEY_SPACE)
+	tap(KEY_J)
 	var hand:int=g.locked_hand
 	tap(KEY_D)
 	tap(KEY_W)

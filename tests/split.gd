@@ -426,9 +426,18 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		if not auto or team<0:
 			key(direction)
 			key(direction,false)
-		if team==0:
+		if china:
+			check(not game.jump_order and not b.footwork.china_jump,"route automatically jumped")
+			key(KEY_SPACE)
+			key(KEY_SPACE,false)
+			check(game.slot<0 and not game.jump_order,"Space before selection started China jump")
+		if team==0 or china:
 			key(KEY_I if china else KEY_J)
 			key(KEY_I if china else KEY_J,false)
+		if china:
+			check(not game.jump_order and not b.footwork.china_jump,"shot alone started China jump")
+			key(KEY_SPACE)
+			key(KEY_SPACE,false)
 	var w=b.footwork
 	var tag:=" feed %d team %d dt %.4f auto %s"%[number,team,dt,auto]
 	check(w.china_jump==china and w.malay_pad!=china,"wrong route"+tag)
@@ -568,6 +577,70 @@ func pivot_check(number:int,nearby:bool,dt:float):
 	check(swing_arc>deg_to_rad(52.),"right foot did not sweep around the left"+label)
 	check(rebound>.065,"no rebound off the left leg"+label)
 
+func attacking_clear(auto_move:bool,position:Vector3):
+	game.split_only=false
+	game.assist=auto_move
+	game.reset()
+	game.phase=game.PLAY
+	game.receiver=0
+	a.serving=false
+	a.position=position
+	game.ball=game.F.shot(Vector3(1.14,2.42,-4.85),game.F.CLEAR,-1,.11,1.,.20)
+	game.plan(game.F.CLEAR)
+
+func check_jump_choice():
+	for auto_move in [false,true]:
+		attacking_clear(auto_move,game.BASE_MARK)
+		if not auto_move:
+			key(KEY_D)
+			key(KEY_D,false)
+		key(KEY_I)
+		key(KEY_I,false)
+		check(game.jump_window().china and not game.jump_order,"preview committed a jump")
+		var high:=0.
+		for frame in 400:
+			advance(1)
+			high=maxf(high,a.position.y)
+			if game.rally: break
+		check(game.rally==1 and not game.last_jump and high==0. and a.position.z>4.,"ground retreat missed attacking clear")
+	# Same position and shuttle. Only the approach direction changes.
+	for velocity in [Vector3(1,0,1),Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
+		attacking_clear(false,Vector3(.45,0.,3.85))
+		key(KEY_I)
+		advance(6)
+		a.approach_velocity=velocity
+		var power:float=game.power
+		key(KEY_SPACE)
+		key(KEY_SPACE,false)
+		check(game.jump_order and a.footwork.china_jump==(velocity.x>0.),"jump direction "+str(velocity))
+		check(game.charging and game.power==power and game.slot==4,"Space changed charge")
+		key(KEY_I,false)
+		for frame in 360:
+			advance(1)
+			if game.rally: break
+		check(game.last_jump and a.to_global(a.sweet_spot).distance_to(game.start)<.003,"missed moving contact")
+	attacking_clear(true,game.BASE_MARK)
+	key(KEY_I)
+	key(KEY_I,false)
+	advance(60)
+	var w=a.footwork
+	var start:Vector3=a.position
+	var age:float=w.age
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(a.footwork==w and w.china_jump and w.age==age and a.position==start,"restarted split")
+	advance(1)
+	check(a.position.x>start.x and a.position.z>start.z,"lost retreat momentum")
+	key(KEY_BACKSPACE)
+	key(KEY_BACKSPACE,false)
+	check(not game.jump_order and not a.footwork.china_jump and game.on_route(),"cancel kept China jump")
+	key(KEY_I)
+	key(KEY_I,false)
+	for frame in 360:
+		advance(1)
+		if game.rally: break
+	check(game.rally==1 and not game.last_jump,"failed to resume ground retreat")
+
 func rally_clear(team:int):
 	game.split_only=false
 	game.assist=true
@@ -582,11 +655,14 @@ func rally_clear(team:int):
 	game.ball=game.F.shot(source,game.F.CLEAR,-side,.11*side,1.,.20)
 	game.plan()
 	if team==0: key(KEY_RIGHT)
-	check(b.footwork.china_jump,"standard attacking clear must allow China jump")
 	if team==0:
 		key(KEY_RIGHT,false)
 		key(KEY_I)
 		key(KEY_I,false)
+		check(not b.footwork.china_jump and not game.jump_order,"unrequested China jump in rally")
+		key(KEY_SPACE)
+		key(KEY_SPACE,false)
+	check(b.footwork.china_jump,"standard attacking clear must allow China jump")
 	for tick_no in 520:
 		advance(1)
 		if game.rally>0: break
@@ -684,6 +760,7 @@ func run():
 		pivot_check(3,false,dt)
 		pivot_check(7,false,dt)
 		pivot_check(7,true,dt)
+	check_jump_choice()
 	for team in 2: rally_clear(team)
 	print("Split tests failed: ",errors)
 	quit(int(errors>0))

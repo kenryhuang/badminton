@@ -306,6 +306,42 @@ func late_attempt(tag:String):
 		if g.rally or g.phase!=g.PLAY: break
 	check(g.rally==0 and g.phase==g.OVER and not w.struck,"guaranteed late hit "+tag)
 
+func simultaneous_start():
+	for drill in [false,true]:
+		for first_shot in [false,true]:
+			for direction in [KEY_D,KEY_RIGHT]:
+				if drill:
+					g.split_feed(5,g.DrillFeed.LIVE)
+				else:
+					feed(F.DRIVE,2.3,3.5)
+				var first:int=KEY_K if first_shot else direction
+				var second:int=direction if first_shot else KEY_K
+				press(first)
+				for i in 3: g.tick(DT,DT)
+				press(second)
+				var w=a.footwork
+				check(g.on_route() and w.defense and g.step_used,"simultaneous press missed the step")
+				check(g.slot==2 and g.charging and g.aim==0.,"start direction changed shot")
+				for i in 4: g.tick(DT,DT)
+				press(first,false)
+				press(second,false)
+				check(not g.charging and g.power>0. and g.aim==0.,"lost simultaneous charge")
+				for i in 100:
+					g.tick(DT,DT)
+					if g.rally or g.phase==g.OVER: break
+				check(w.struck and g.rally==1,"missed simultaneous return")
+	g.split_only=false
+	feed(F.DRIVE,2.3,3.5)
+	press(KEY_K)
+	for i in 10: g.tick(DT*.25,DT)
+	tap(KEY_D)
+	check(g.aim>0. and not g.on_route(),"late aim started the feet in slow motion")
+	press(KEY_K,false)
+	feed(F.DRIVE,2.3,3.5)
+	tap(KEY_K)
+	tap(KEY_D)
+	check(g.aim>0. and not g.on_route(),"non-overlapping aim started the feet")
+
 func compare_speed():
 	var previous:float=a.push_strength
 	for tired in [false,true]:
@@ -364,7 +400,7 @@ func run():
 		take(F.DRIVE,x,3.5)
 		take(F.SMASH,x,3.5,KEY_K,0,false,F.DT)
 		take(F.DRIVE,signf(x)*1.8,.8,KEY_L)
-		take(F.SMASH,x,5.8,KEY_SPACE)
+		take(F.SMASH,x,5.8,KEY_K)
 	take(F.DRIVE,-2.,3.6,KEY_J,1)
 	take(F.DRIVE,2.2,3.5,KEY_J,0,true)
 	feed(F.DRIVE,-2.,3.5,0,false,true)
@@ -376,6 +412,7 @@ func run():
 			tap(code)
 			for i in 20: g.tick(DT,DT)
 			check(not g.on_route() and not a.footwork.defense and a.position==start,"stroke alone started feet")
+			if code==KEY_SPACE: check(g.slot<0 and g.locked_hand==0,"Space selected a defensive stroke")
 	feed(F.DRIVE,-2.,3.5)
 	tap(KEY_A)
 	tap(KEY_K)
@@ -415,6 +452,7 @@ func run():
 		feed(kind,-2.2,3.5)
 		tap(KEY_J)
 		check(not g.on_route(),"ordinary feed")
+	simultaneous_start()
 	compare_speed()
 	for practice in [false,true]:
 		for side in 2:

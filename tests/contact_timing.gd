@@ -146,7 +146,7 @@ func switch_drive():
 	check(g.timing_choice==0 and g.intercept.y>2.,"explicit height lost to automatic drive")
 	press(KEY_BACKSPACE)
 	check(g.intercept==original,"cancel did not restore original high point")
-	# A predicted lateral jump can be declined before the foot pushes.
+	# Even a textbook China-jump feed starts as an ordinary retreat.
 	g.reset()
 	g.phase=g.PLAY
 	g.receiver=0
@@ -154,10 +154,11 @@ func switch_drive():
 	g.players[0].position=g.BASE_MARK
 	g.ball=F.shot(Vector3(1.14,2.42,-4.85),F.CLEAR,-1,.11,1.,.20)
 	g.plan()
-	check(g.jump_order,"expected a short rear jump")
+	var retreat=g.players[0].footwork
+	check(retreat.active and not retreat.china_jump and not g.jump_order,"automatic jump before selection")
 	for i in 6: g.tick(DT,DT)
 	press(KEY_L)
-	check(not g.jump_order and g.players[0].footwork.age>.04 and g.intercept.y<1.72,"drive restarted split or kept automatic jump")
+	check(not g.jump_order and g.players[0].footwork==retreat and retreat.age>.04 and g.intercept.y<1.72,"drive restarted split or jumped")
 	play_to_contact()
 	check(g.rally==1 and g.players[0].struck_kind==F.DRIVE and not g.last_jump,"missed grounded drive")
 

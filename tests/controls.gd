@@ -39,6 +39,44 @@ func shift(down:bool,right:=false):
 	event.shift_pressed=down
 	game._input(event)
 
+func check_space_before_selection():
+	for assist in [false,true]:
+		game.reset()
+		game.phase=game.PLAY
+		game.receiver=0
+		game.assist=assist
+		var player=game.players[0]
+		player.position=Vector3(0.,0.,3.65)
+		game.ball=game.F.shot(Vector3(.15,2.42,-4.5),game.F.CLEAR,-1,.11,0.,.81)
+		game.plan()
+		hold_space(true)
+		hold_space(false)
+		check(game.slot<0 and not game.aiming() and game.locked_hand==0,"early Space locked stance")
+		check(game.on_route()==assist and not game.jump_queued and not game.jump_order,"early Space changed footwork")
+		hold_space(true)
+		if not assist:
+			for i in 10: game.tick(1./120.)
+			check(not game.on_route() and game.slot<0,"held Space started approach")
+			press(KEY_D)
+			press(KEY_D,false)
+		var route=player.footwork
+		var start:Vector3=player.position
+		for i in 36: game.tick(1./120.)
+		check(game.on_route() and player.position.distance_to(start)>.05 and game.slot<0 and game.aim==0.,"Space blocked movement")
+		press(KEY_I)
+		game.tick(1./120.)
+		check(game.charging and game.slot==4 and not game.jump_order and not game.jump_queued,"held Space became a jump on selection")
+		hold_space(false)
+		check(not game.jump_order,"Space release triggered a jump")
+		hold_space(true)
+		check(game.jump_order and game.slot==4 and player.footwork==route,"new Space press failed to jump on existing route")
+		shift(true)
+		shift(false)
+		game.tick(1./120.)
+		check(game.slot<0 and not game.jump_order and game.locked_hand==0,"held Space reselected cancelled shot")
+		hold_space(false)
+		press(KEY_I,false)
+
 func check_cancel():
 	game.server=0
 	game.reset()
@@ -91,18 +129,11 @@ func check_cancel():
 		shift(true)
 		shift(false)
 		check(not game.jump_order and not game.step_chosen and not game.step_queued,"Shift kept jump or step")
-		hold_space(true)
-		check(game.slot==0,"smart return did not start")
-		shift(true)
-		shift(false)
-		game.tick(1./120.)
-		check(game.slot<0,"held space reselected cancelled shot")
-		hold_space(false)
-		hold_space(true)
-		check(game.slot==0,"fresh space ignored")
-		hold_space(false)
 	game.reset()
 	game.serve(false)
+	hold_space(true)
+	hold_space(false)
+	check(game.slot<0 and not game.jump_queued,"Space preselected the next return")
 	press(KEY_J)
 	press(KEY_SPACE)
 	press(KEY_A)
@@ -177,7 +208,7 @@ func exercise():
 	press(KEY_TAB)
 	check(not game.guide,"guide")
 	check(game.speed==1,"default speed")
-	press(KEY_SPACE)
+	hold_space(true)
 	wait_for_serve()
 	check(game.phase==1 and game.last=="高发球","serve")
 	check_views()
@@ -185,6 +216,8 @@ func exercise():
 		game.tick(1.0/120)
 		if game.receiver==0: break
 	check(game.receiver==0 and game.rally==2,"AI return")
+	check(game.slot<0 and game.locked_hand==0 and not game.aiming(),"holding serve key selected a return")
+	hold_space(false)
 	press(KEY_J)
 	check(game.slot==1 and game.charging,"clear")
 	for j in 36: game._physics_process(1.0/120)
@@ -261,6 +294,7 @@ func exercise():
 	wait_for_serve()
 	check(roundi(game.last_power*100)==10 and roundi(game.launch)==100,"short hold launch speed")
 	check(is_equal_approx(predicted,game.launch),"short hold preview")
+	check_space_before_selection()
 	check_cancel()
 	print("Input tests failed: ",errors)
 	quit(errors)

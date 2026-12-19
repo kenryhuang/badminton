@@ -140,11 +140,110 @@ func check_smash_clocks():
 		check(f.elapsed<landing if z<4. else f.elapsed>landing,"smash flight vs landing")
 		print("Smash depth ",z," floor ",f.elapsed," support ",landing)
 
+func bone_world(a,name:String)->Vector3:
+	return a.to_global(a.rig.get_bone_global_pose(a.bones[name]).origin)
+
+# One feed, three starting depths. Let the normal movement, input and
+# racket solver run through the change of possession at the apex.
+func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:=false)->float:
+	g.assist=false
+	feed(4.4)
+	var a=g.players[0]
+	a.position.z=depth
+	g.plan()
+	key(KEY_I)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_order,"manual jump rejected")
+	var rise:=sqrt(2.*g.jump_height/g.JUMP_G)
+	var velocity:=Vector3.ZERO
+	var samples:=0
+	for i in 430:
+		g.tick(DT,DT)
+		if a.jump_active:
+			if samples==0: velocity=a.jump_velocity
+			samples+=1
+			check(absf(a.position.z-depth-velocity.z*a.launch_time)<.001,"changed speed during ascent")
+		if g.rally or g.phase!=g.PLAY: break
+	key(KEY_I,false)
+	check(g.last_jump and g.rally==1 and samples>25,"missed moving jump")
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"moving contact missed racket")
+	check(signf(velocity.z)==direction and absf(velocity.x)<.001,"wrong takeoff direction")
+	var w=a.footwork
+	var ready:float=w.push_at()
+	var touchdown:=depth+2.*rise*velocity.z
+	var stop:float=touchdown+.5*a.jump_brake*velocity.z
+	if early_reply:
+		if held_forward: key(KEY_W)
+		g.assist=not held_forward
+		g.receiver=0
+		g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
+		g.plan()
+		check(g.waiting_to_land,"early block skipped landing")
+		if direction<0:
+			key(KEY_K)
+			key(KEY_K,false)
+	else:
+		key(KEY_W)
+	var anchor:=Vector3.ZERO
+	var right_landed:=false
+	for i in 100:
+		var t:float=a.strike_age
+		g.tick(DT,DT)
+		if t>=ready: break
+		var land:=t-rise
+		check(a.footwork==w,"replaced support before recovery")
+		if land<0.:
+			check(absf(a.position.z-touchdown-velocity.z*land)<.001,"steered in midair")
+			check(absf(a.position.y-.5*g.JUMP_G*(rise*rise-t*t))<.001,"wrong vertical acceleration")
+		elif direction<0 and early_reply:
+			check(absf(a.position.z-touchdown-velocity.z*land)<.002,"lost forward momentum at touchdown")
+		elif direction>0:
+			var left:=bone_world(a,"ShoeL")
+			var right:=bone_world(a,"ShoeR")
+			if anchor==Vector3.ZERO:
+				anchor=left
+				check(absf(left.y-.11)<.004 and right.y>left.y+.02,"left foot did not land first")
+				check(left.z-right.z>.40 and right.x-left.x>.38,"feet did not split")
+				check(bone_world(a,"Hip").z>a.position.z+.10,"missing rear weight transfer")
+				check(bone_world(a,"Thorax").z>bone_world(a,"Hip").z,"missing backward lean")
+			if land<.15: check(left.distance_to(anchor)<.005,"left shoe slid while braking")
+			if land>.105 and absf(right.y-.11)<.003: right_landed=true
+		if land>=a.jump_brake: check(absf(a.position.z-stop)<.001,"ran before the support was ready")
+	if direction>0: check(right_landed,"right foot did not settle")
+	if early_reply:
+		if direction<0:
+			var route=a.footwork
+			check(route.entry_speed>.3 and route.drive_start==0. and route.landing_split==1.,"extra split after a forward smash")
+			check(route.distance>0. and route.load==0. and route.age<=DT*1.01,"delayed first step")
+			check(is_equal_approx(route.travel_at(route.lead_time),route.length),"carried speed changed route length")
+			if held_forward: key(KEY_W,false)
+		for i in 20: g.tick(DT,DT)
+		check(not g.waiting_to_land and a.footwork!=w,"no restart after landing")
+		if direction<0:
+			check(a.position.z<touchdown-.3 and g.depth_aim==0.,"failed to run forward or carried W into aim")
+			for i in 200:
+				if g.rally>=2 or g.phase!=g.PLAY: break
+				g.tick(DT,DT)
+			check(g.rally>=2 and a.footwork.struck,"missed net follow-up")
+	else:
+		key(KEY_W,false)
+	print("Jump delta %.3f m, recovery %.3f s"%[touchdown-depth,ready-rise])
+	return ready-rise
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
+	var vertical:=directional_jump(4.25,0)
+	directional_jump(5.03,-1)
+	directional_jump(5.03,-1,true)
+	directional_jump(5.03,-1,true,true)
+	var backward:=directional_jump(3.11,1)
+	check(backward>vertical+.12,"backward landing needs a longer transfer")
+	directional_jump(3.11,1,true)
+	g.assist=true
 	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)
 	check_late_load()

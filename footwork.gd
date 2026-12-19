@@ -68,6 +68,9 @@ var strike_origin:=Vector3.ZERO
 var malay_pad:=false
 var heel_lift:Array[float]=[0.,0.]
 var china_jump:=false
+var china_entry:=-1.
+var china_speed:=0.
+var china_brake:=0.
 var defense:=false
 var impact_at:=0.
 var start_weight:=Vector3.ZERO
@@ -142,7 +145,12 @@ var braking:=1.
 var brake_extra:=0.
 var balance_extra:=0.
 var landing_ready:=0.
+var back_turn_at:=0.
+var back_plant:=Vector3.ZERO
+var rear_load:=0.
 var smash_drive:=0.
+var follow_speed:=0.
+var entry_speed:=0.
 var landing_split:=0.
 var load_axis:=Vector3.ZERO
 var turn_time:=0.
@@ -184,7 +192,10 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	drift=Vector3.ZERO
 	contact_offset=a.weight_offset
 	landing_ready=0.
+	back_turn_at=0.
+	rear_load=0.
 	smash_drive=0.
+	follow_speed=0.
 	load_axis=Vector3.ZERO
 	turn_time=0.
 	restart_at=0.
@@ -197,8 +208,20 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		turn_time=air_brake
 		return
 	if a.landing_span>0.:
+		# A retreating jump has to arrest the centre of mass even if the
+		# racket has caught up to the shuttle by the time of impact.
+		rear_load=smoothstep(0.,1.25,a.jump_velocity.z*a.side)
+		if a.struck_hand<0:
+			# The racket foot lands facing the baseline. Absorb the
+			# landing before stepping back around the support foot.
+			back_plant=flat(a.position+a.jump_velocity*a.landing_span)
+			var settle:=maxf(a.jump_brake,(.085+.055*rear_load)/a.braking_strength)
+			back_turn_at=a.landing_span+settle
+			landing_ready=back_turn_at+.30
+			return
 		if a.struck_kind!=a.F.SMASH:
-			landing_ready=a.landing_span+clampf((.055+.23*a.landing_span)/a.braking_strength,.075,.16)
+			balance_extra=.14*rear_load/a.braking_strength
+			landing_ready=a.landing_span+maxf(a.jump_brake,clampf((.055+.23*a.landing_span)/a.braking_strength,.075,.16))+balance_extra
 			return
 		# The left support takes the landing and the right shoe finishes
 		# the scissor. Use the contact relative to the loaded centre, not
@@ -208,14 +231,15 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		var behind:=smoothstep(.04,.92,arm.z)
 		var back_load:=smoothstep(.07,.34,contact_offset.z*scale)
 		var wide:=smoothstep(.82,1.35,absf(arm.x))
-		var stress:=clampf(behind+.38*back_load+.60*wide,0.,1.)
-		var cushion:=clampf((.036+.075*a.landing_span)/a.braking_strength,.05,.09)
+		var stress:=clampf(behind+.38*back_load+.60*wide+.82*rear_load,0.,1.)
+		var cushion:=maxf(a.jump_brake,clampf((.036+.075*a.landing_span)/a.braking_strength,.05,.09))
 		balance_extra=.176*stress/a.braking_strength
-		load_axis=Vector3(signf(arm.x)*wide,0.,behind+back_load).normalized()
+		load_axis=Vector3(signf(arm.x)*wide,0.,behind+back_load+rear_load).normalized()
 		balance_shift=load_axis*(.085*stress)
 		turn_time=.062*stress/a.braking_strength
 		landing_ready=a.landing_span+cushion+balance_extra
 		smash_drive=1.-stress
+		follow_speed=maxf(0.,-a.jump_velocity.z*a.side)*smash_drive
 		return
 	if a.position.y>.01: return
 	# Either player can be wrong-footed even at zero running speed.
@@ -299,6 +323,7 @@ func recovery_offset(t:float)->Vector3:
 	var offset:=braking_offset(t)
 	if balance_extra<=0.: return offset
 	var peak:=.06+brake_extra+.24*balance_extra+plant_delay
+	if rear_load>0.: peak=minf(push_at()-.01,support_at+.025)
 	var transfer:=smoothstep(0.,peak,t)
 	return (offset+balance_shift*transfer)*(1.-smoothstep(peak,push_at(),t))
 
@@ -329,10 +354,18 @@ static func start_axes(delta:Vector3)->Vector3:
 	var side:=signf(delta.x) if absf(delta.x)>CENTRAL_HALF_WIDTH or depth==0. else 0.
 	return Vector3(side,0.,depth)
 
+# Keep the first forward stride through a short block, even when the
+# opponent contacts the shuttle just after both shoes have landed.
+func follows_block(a,landing:Vector3)->bool:
+	if follow_speed<.08 or a.approach_velocity.z>.2 or a.strike_age>landing_ready+.28: return false
+	var next:Vector3=flat(landing-a.reach_center())*a.side
+	return landing.z*a.side<NET_DEPTH and next.z<-.4 and next.normalized().z<-.45
+
 # If the block is already visible, use the landing as the split.
 # A later reply, a change of direction, or a passive hit needs a new hop.
 func landing_credit(a,landing:Vector3)->float:
 	if not struck or smash_drive<=0. or a.strike_age<landing_ready: return 0.
+	if follows_block(a,landing): return 1.
 	var next:Vector3=flat(landing-a.reach_center())*a.side
 	var forward:=smoothstep(.5,1.6,-next.z)*smoothstep(.3,.68,-next.normalized().z)
 	return smash_drive*forward*(1.-smoothstep(.015,.115,a.strike_age-landing_ready))
@@ -389,12 +422,12 @@ func travel_at(t:float)->float:
 	if pivot_delay>0.: t-=pivot_delay*smoothstep(0.,pivot_duration,t)
 	if t<ramp:
 		var u:=t/ramp
-		return cruise*ramp*u*u*u*(1.-.5*u)
+		return entry_speed*t+(cruise-entry_speed)*ramp*u*u*u*(1.-.5*u)
 	var end:=lead_time-pivot_delay
 	if t>end-brake:
 		var u:=(end-t)/brake
 		return length-cruise*brake*u*u*u*(1.-.5*u)
-	return cruise*(t-.5*ramp)
+	return cruise*(t-.5*ramp)+.5*ramp*entry_speed
 
 # The landing alone chooses the split, in the player's court frame.
 # No path to the interception, racket hand or movement key is needed.
@@ -529,6 +562,11 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	lane_sign=-1. if route.z>0. else 1.
 	split_time=split_duration(eta,path.length()/speed,landing_split) if a.side>0 else clampf(delay,.075,.155)
 	drive_start=split_time if a.side>0 else delay
+	# Keep the brief pose blend from the landing ankles, but begin
+	# travelling immediately. Only carry speed along the new route.
+	if entry_speed>0.:
+		drive_start=0.
+		entry_speed*=maxf(0.,-route.z)
 	var available:=maxf(0.,eta-drive_start)
 	length=minf(path.length(),speed*available)
 	planted=path.is_zero_approx()
@@ -585,7 +623,8 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	var scale:=minf(1.,lead_time/maxf(.0001,ramp+brake))
 	ramp*=scale
 	brake*=scale
-	cruise=length/maxf(.00001,lead_time-(ramp+brake)*.5)
+	entry_speed=minf(entry_speed,length/maxf(.00001,lead_time))
+	cruise=(length-.5*ramp*entry_speed)/maxf(.00001,lead_time-(ramp+brake)*.5)
 	if left_pivot and not left_cross:
 		# Spend spare flight time on loading the pivot. Ease back up to
 		# normal stride speed before the next plant, preserving the brake.
@@ -1122,35 +1161,59 @@ func defense_feet(t:float):
 		angles[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.90,swing_phase))
 		knee_yaw[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.76,swing_phase))
 
-func plan_china(eta:float,rise:float):
+func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO):
 	china_jump=true
+	# Retarget from the current feet without replaying a completed split.
+	if age>=split_time:
+		china_entry=age
+		anchors.assign(shoes)
+		base_angle.assign(angles)
 	origin=last
-	lift_at=eta-rise
-	land_at=eta+rise
-	push_time=clampf(lift_at-split_time,.04,.174)
-	air_speed=length/(rise+push_time*.5)
+	distance=0.
+	travelled=Vector3.ZERO
+	route=path.normalized()
+	length=path.length()
+	planted=false
+	lift_at=age+eta-rise
+	land_at=age+eta+rise
+	push_time=clampf(lift_at-maxf(age,split_time),.04,.174)
+	# Finish braking the approach over the support leg. Subtract that
+	# travel from the jump so the racket still meets the chosen sample.
+	if china_entry>=0.:
+		china_brake=minf(.09/braking,(lift_at-age)*.6)
+		china_speed=clampf(velocity.dot(route),0.,length/china_brake)
+	air_speed=(length-.5*china_speed*china_brake)/(rise+push_time*.5)
 	air_brake=landing_brake(air_speed,braking)
 	lead_time=land_at+air_brake-split_time
 
 func china_distance(time:float)->float:
 	var t:=time-lift_at
+	var carry:=0.
+	if china_brake>0.:
+		var elapsed:=clampf(time-china_entry,0.,china_brake)
+		carry=china_speed*elapsed*(1.-.5*elapsed/china_brake)
 	if t<0.:
 		var u:=maxf(0.,1.+t/push_time)
-		return air_speed*push_time*.5*u*u
+		return carry+air_speed*push_time*.5*u*u
 	var braking:=clampf(time-land_at,0.,air_brake)
-	return air_speed*(push_time*.5+minf(t,land_at-lift_at)+braking*(1.-.5*braking/air_brake))
+	return carry+air_speed*(push_time*.5+minf(t,land_at-lift_at)+braking*(1.-.5*braking/air_brake))
 
 func china_feet():
 	var through:=age-lift_at
 	var land:=age-land_at
 	var press:=smoothstep(-push_time,.0,through)
 	var drift:=china_distance(land_at)-distance
-	turn=-.91*smoothstep(split_time,lift_at+.065,age)*(1.-smoothstep(.04,.235,through))
+	var start_time:=maxf(split_time,china_entry)
+	turn=-.91*smoothstep(start_time,lift_at+.065,age)*(1.-smoothstep(.04,.235,through))
 	bounce-=.052*sin(PI*press)
 	for i in 2:
 		var right:=i==1
 		var side:=1 if right else -1
 		var start:=split_foot(side)-route*distance
+		if china_entry>=0.:
+			start=anchors[i]-route*distance
+			start.y=lerpf(start.y,FLOOR,smoothstep(china_entry,china_entry+.085,age))
+			angles[i]=base_angle[i]
 		# The left shoe unloads first. The right stays on its split mark
 		# until takeoff, then leads the jump and takes the landing.
 		var air:=Vector3(.25,.235,.18) if right else Vector3(-.29,.305,-.072)
@@ -1160,7 +1223,7 @@ func china_feet():
 		var settle:=smoothstep(-.195,0.,land) if right else smoothstep(-.085,.105,land)
 		shoes[i]=foot.lerp(plant,settle)
 		var heading:=-1.31 if right else -.46
-		angles[i]=lerp_angle(angles[i],heading,smoothstep(split_time,lift_at+.04,age))
+		angles[i]=lerp_angle(angles[i],heading,smoothstep(start_time,lift_at+.04,age))
 		angles[i]=lerp_angle(angles[i],-.91 if right else -.12,settle)
 		knee_yaw[i]=angles[i]+(.22 if right else .12)
 
@@ -1385,10 +1448,14 @@ func roll_right_heel(forward:Vector3):
 	shoes[1]-=forward*(HEEL_BACK*(1.-cos(pitch))+FLOOR*sin(pitch))
 
 func begin_exchange(a):
-	exchange=active and rear_forehand and not china_jump
+	exchange=not china_jump and ((active and rear_forehand) or a.jump_active)
 	if not exchange: return
+	active=true
 	support_at=a.landing_span if a.landing_span>0. else .135
 	strike_origin=flat(a.position)
+	if a.jump_active:
+		# Plant relative to touchdown, not where the racket hit the shuttle.
+		strike_origin+=a.jump_velocity*support_at
 	for i in 2:
 		var bone:String="ShoeR" if i==1 else "ShoeL"
 		var shoe:Transform3D=a.rig.get_bone_global_pose(a.bones[bone])
@@ -1400,9 +1467,10 @@ func exchange_feet(a,t:float):
 	var shift:Vector3=flat(a.position-strike_origin)*a.side
 	var land:=t-support_at
 	for i in 2:
-		var u:=smoothstep(.016*i,support_at+.048*i,t)
+		var u:=smoothstep(.016*i,support_at+(.048+.052*rear_load)*i,t)
 		var target:=Vector3(-.181,FLOOR,.187) if i==0 else Vector3(.182,FLOOR,-.198)
-		shoes[i]=anchors[i].lerp(target,u)-shift
+		target+=Vector3(-.058,0.,.115)*rear_load if i==0 else Vector3(.058,0.,-.045)*rear_load
+		shoes[i]=anchors[i].lerp(target-shift,u)
 		shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)
 		knee_yaw[i]=lerp_angle(entry_knee[i],.27 if i==0 else -.12,u)

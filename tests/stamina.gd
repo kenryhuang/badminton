@@ -98,6 +98,25 @@ func backhand():
 				if i==0: check(g.aim_velocity.is_equal_approx(g.ball.v),"backhand preview differs")
 				if ratio==1.: print("Player ",i," ",F.NAMES[kind]," forehand %.1f backhand %.1f"%[fore*3.6,g.launch])
 
+func backhand_net():
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.intercept=Vector3(-.5,1.05,1.5)
+	g.players[0].position=Vector3(0.,0.,2.)
+	g.ball=F.new(g.intercept,Vector3.DOWN)
+	g.meet=0.
+	g.expected_velocity=Vector3.DOWN
+	g.locked_hand=g.BACKHAND
+	g.slot=2
+	g.power=.5
+	g.update_aim_preview(1.)
+	g.fire(0,F.NET,g.BACKHAND,.5)
+	check(g.aim_kind==F.NET and g.aim_velocity.is_equal_approx(g.ball.v),"K backhand preview differs")
+	check(is_equal_approx(g.ball.v.length(),F.contact_speed(g.start,F.NET,.5)*.85),"net backhand speed")
+	while not (g.ball.landed or g.ball.hit_net) and g.ball.elapsed<3.: g.ball.step()
+	check(g.ball.landed and g.ball.p.z<0.,"half-power backhand net shot failed to cross")
+
 func practice():
 	g.reset()
 	g.spend(0,10.)
@@ -160,6 +179,7 @@ func run():
 	movement()
 	strokes()
 	backhand()
+	backhand_net()
 	practice()
 	tournament()
 	print("Stamina tests failed: ",errors)

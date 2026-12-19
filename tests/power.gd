@@ -11,6 +11,26 @@ func finish(f):
 	while not (f.landed or f.hit_net) and f.elapsed<5.: f.step()
 	return f
 
+func check_net_touch():
+	var p:=Vector3(.5,1.05,1.5)
+	check(F.choose(2,p,Vector3.DOWN)==F.NET,"front K should play a net shot")
+	var touch=finish(F.shot(p,F.NET,1,0.,0.,.25))
+	var gap:float=touch.net_height-F.tape(p.x)-.014
+	check(touch.landed and gap>.02 and gap<.15,"light net shot clearance")
+	check(-touch.p.z>.5 and -touch.p.z<2.1,"light net shot landed too short or deep")
+	check(finish(F.shot(p,F.NET,1,0.,0.,0.)).hit_net,"underhit net shot should still fail")
+	var near:=Vector3(.5,1.3,.5)
+	check(is_equal_approx(F.contact_speed(near,F.NET,.1),F.launch_speed(F.NET,.1)),"close touch changed")
+	for z in [.5,1.25,1.5,2.15]:
+		for y in [.35,1.05,1.5]:
+			var origin:=Vector3(.5,y,z)
+			var previous:=0.
+			for q in [0.,.1,.25,.33,.34,.5,.75,1.]:
+				var speed:=F.contact_speed(origin,F.NET,q)
+				check(speed>previous,"stronger net shot lost speed")
+				previous=speed
+			check(is_equal_approx(previous,10.),"net shot exceeded or lost full power")
+
 func check_slice():
 	var high:=Vector3(.3,2.4,4.5)
 	check(F.choose(2,high,Vector3.DOWN)==F.DROP,"K changed")
@@ -42,6 +62,7 @@ func check_slice():
 						print("Slice %.0f%% depth %.2f m, after tape %.3f s, down %.2f m/s"%[q*100,last_depth,last_time,last_speed])
 
 func _init():
+	check_net_touch()
 	check_slice()
 	for kind in [F.SMASH,F.DRIVE,F.KILL,F.CLEAR,F.SERVE]:
 		check(is_equal_approx(F.launch_speed(kind,.1)*3.6,100.),"10% launch "+F.NAMES[kind])
@@ -61,7 +82,7 @@ func _init():
 					var v:Vector3=F.shot(p,k,1,x,d,level).v
 					var other:Vector3=F.shot(Vector3(p.x,p.y,-p.z),k,-1,x,d,level).v
 					check(v.z<0 and other.is_equal_approx(Vector3(v.x,v.y,-v.z)),"wrong court side")
-					check(is_equal_approx(v.length(),F.launch_speed(k,level)),"aim changed speed")
+					check(is_equal_approx(v.length(),F.contact_speed(p,k,level)),"aim changed speed")
 					check(v.length()*3.6<=350.001,"launch cap "+F.NAMES[k])
 					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
 					if k in [F.DRIVE,F.SLICE]:

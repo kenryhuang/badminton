@@ -114,6 +114,21 @@ func smash_balance():
 	check(late>balanced+.05 and w.push_at()>late+.05,"backward reach did not delay recovery")
 	check(w.restart_at>w.push_at() and w.smash_drive==0.,"passive smash skipped rebalancing")
 	print("Smash support deadlines ",balanced," / ",late," / ",w.push_at()," reversal ",w.restart_at)
+	# An opponent can still block after the player has started running in.
+	a.jump_velocity=Vector3.FORWARD*.9
+	w.absorb(a,Vector3.ZERO,Vector3(.47,2.37,-.75))
+	a.strike_age=w.push_at()+.15
+	a.approach_velocity=Vector3.FORWARD*2.
+	check(w.landing_credit(a,front)==1.,"lost a running follow-up")
+	check(w.landing_credit(a,a.position+Vector3.BACK*2.)==0.,"carried forward into a clear")
+	a.approach_velocity=Vector3.BACK
+	check(w.landing_credit(a,front)==0.,"used momentum after reversing")
+	a.approach_velocity=Vector3.FORWARD*2.
+	a.footwork=w
+	a.plan_footwork(front,front+Vector3.UP,front+Vector3.BACK*.6,.095,.49,5.58)
+	var run=a.footwork
+	check(run.drive_start==0. and run.entry_speed>1.9,"stopped during a forward run")
+	check(run.travel_at(.005)>.009 and absf(run.travel_at(run.lead_time-.0001)-run.length)<.001,"discontinuous run")
 	g.reset()
 
 func run():
