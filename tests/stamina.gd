@@ -72,6 +72,32 @@ func strokes():
 				check(g.aim_velocity.is_equal_approx(g.ball.v),"preview differs from actual shot")
 				print("Stamina %.0f%% | %.2f m/s | %.1f km/h"%[ratio*100,speed,g.launch])
 
+func backhand():
+	for i in 2:
+		for ratio in [1.,.5]:
+			for kind in F.DATA.size():
+				g.reset()
+				g.energy[i]=ratio
+				var fore:float=g.stroke_speed(i,kind,1.,1)
+				var back:float=g.stroke_speed(i,kind,1.,-1)
+				check(is_equal_approx(back/fore,.85 if kind<F.SERVE else 1.),"hand factor "+F.NAMES[kind])
+				if kind not in [F.SMASH,F.DRIVE]: continue
+				g.phase=g.PLAY
+				g.receiver=i
+				g.intercept=Vector3(-.3,2.37 if kind==F.SMASH else 1.65,3.6)*g.players[i].side
+				g.ball=F.new(g.intercept,Vector3.ZERO)
+				g.meet=g.ball.elapsed
+				g.expected_velocity=Vector3.DOWN
+				if i==0:
+					g.locked_hand=-1
+					g.slot=4 if kind==F.SMASH else 3
+					g.power=1.
+					g.update_aim_preview(1.)
+				g.fire(i,kind,-1,1.)
+				check(is_equal_approx(g.launch,back*3.6),"actual backhand speed")
+				if i==0: check(g.aim_velocity.is_equal_approx(g.ball.v),"backhand preview differs")
+				if ratio==1.: print("Player ",i," ",F.NAMES[kind]," forehand %.1f backhand %.1f"%[fore*3.6,g.launch])
+
 func practice():
 	g.reset()
 	g.spend(0,10.)
@@ -133,6 +159,7 @@ func run():
 	g.random.seed=343
 	movement()
 	strokes()
+	backhand()
 	practice()
 	tournament()
 	print("Stamina tests failed: ",errors)

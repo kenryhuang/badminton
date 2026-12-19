@@ -149,7 +149,19 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 	check(game.rally==1,"failed to receive"+tag)
 	if game.rally:
 		check(player.to_global(player.sweet_spot).distance_to(game.start)<.003,"contact"+tag)
+	var at:Vector3=player.position
+	var center:Vector3=player.reach_center()
+	var hip:Vector3=player.to_global(bone("Hip"))
 	if k<3:
+		if w.close_at_hit>=0.:
+			# Test the stance after the heel rolls onto the sole.
+			for i in ceili((w.duration-w.close_at_hit)/dt):
+				game.tick(dt,dt)
+				check(player.position.distance_to(at)<.001,"root moved before landing"+tag)
+				if w.elapsed_close>=.60*w.duration:
+					if not locked: support=player.to_global(bone("ShoeL"))
+					locked=true
+					check(player.to_global(bone("ShoeL")).distance_to(support)<.03,"unloaded support"+tag)
 		check(passed and locked,"no final stride"+tag)
 		var r:=bone("ShoeR")
 		var l:=bone("ShoeL")
@@ -181,21 +193,19 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 				check(contacts==[1,0,1],"backhand footfalls "+str(contacts)+tag)
 		check(rear_turn and player.struck_hand==(1 if team==1 else s),"rear approach"+tag)
 		check((player.pivot>.9)==(player.struck_hand<0),"backhand pivot"+tag)
-	var at:Vector3=player.position
-	var center:Vector3=player.reach_center()
-	var hip:Vector3=player.to_global(bone("Hip"))
 	var toe:Vector3=player.to_global(bone("ShoeR"))
 	var moved:=false
 	var travel:=0.
 	var hip_shift:=0.
-	for j in ceili((.30+w.brake_extra)/dt):
+	check(w.push_at()<.68,"excessive recovery"+tag)
+	for j in ceili(maxf(.30+w.brake_extra,w.push_at()+.14)/dt):
 		var t:float=player.strike_age
 		game.tick(dt,dt)
 		if t<w.push_at():
 			check(W.flat(player.position-at).length()<.001,"premature return"+tag)
 		elif W.flat(player.position-at).length()>.001:
 			moved=true
-		if k<3 and t<.055+w.brake_extra:
+		if k<3 and t<w.release_at():
 			var axis:Vector3=w.drift.normalized()*player.side
 			travel=maxf(travel,(player.reach_center()-center).dot(axis))
 			hip_shift=maxf(hip_shift,(player.to_global(bone("Hip"))-hip).dot(axis))

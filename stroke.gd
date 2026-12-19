@@ -172,11 +172,12 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 	var time:=t/strength
 	var through:=.052
 	var forward:=Vector3(0,.10,-.995).normalized()
-	var high:=Vector3(.60,.62,-.50).normalized()
+	# Keep the elbow at its impact direction during the turnover.
 	if time<through:
 		var u:=time/through
-		var upper:=hit.upper.slerp(high,smoothstep(0.,1.,u))
-		var f:=hit.fore.slerp(forward,u*(.36+u*(1.34-.70*u)))
+		var upper:=hit.upper
+		var f:=hit.fore.slerp(forward,u*(.42+u*(1.22-.64*u)))
+		f=(f-Vector3.RIGHT*.084*sin(PI*u)*smoothstep(.0,.38,u)).normalized()
 		var start:=Quaternion(hit.fore,f)*edge
 		var end:=Quaternion(forward,f)*Vector3.LEFT
 		var spin:=start.signed_angle_to(end,f)
@@ -189,9 +190,9 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 	var sweep:=turn
 	if time<.098:
 		var u:=(time-through)/(.098-through)
-		var outside:=held(high,forward,Vector3.LEFT,tilt,0.)
+		var outside:=held(hit.upper,forward,Vector3.LEFT,tilt,0.)
 		sweep=blend(outside,turn,u*(1.70-.70*u),true)
-		sweep.upper=high.slerp(turn.upper,smoothstep(0.,1.,u))
+		sweep.upper=hit.upper.slerp(turn.upper,smoothstep(0.,1.,u))
 	if time<.18: return blend(sweep,finish,smoothstep(.076,.17,time),true)
 	var gather:=Chain.new(Vector3(.11,-.62,-.78),Vector3(-.38,.35,-.86),
 		Vector3(-.84,.12,-.53),-.44)
@@ -223,7 +224,7 @@ static func blend(a:Chain,b:Chain,t:float,keep_grip:=false)->Chain:
 # Solve the contact triangle in an arm-local frame. Bend the elbow and wrist
 # together as available reach changes. At a 1.138 m overhead reach the
 # interior angles are about 160 and 147 degrees respectively.
-static func impact(line:Vector3,h:int,style:int)->Chain:
+static func impact(line:Vector3,h:int,style:int,flare:=0.)->Chain:
 	var d:=line.length()
 	var axis:=line.normalized() if d>.0001 else Vector3.UP
 	var overhead:=style==OVERHEAD
@@ -237,9 +238,12 @@ static func impact(line:Vector3,h:int,style:int)->Chain:
 	if not overhead or d<.78:
 		# For compact strokes place the elbow first. Intersect its reach
 		# sphere with the desired forearm-to-racket triangle at the ball.
-		var span:=clampf(.79+.16*(d-.77),absf(d-UPPER)+.0001,minf(d+UPPER,FOREARM+LENGTH)-.0001)
+		var span:=lerpf(.79+.16*(d-.77),.710+.44*(d-.90),flare)
+		span=clampf(span,absf(d-UPPER)+.0001,minf(d+UPPER,FOREARM+LENGTH)-.0001)
 		var c:=clampf((d*d+UPPER*UPPER-span*span)/maxf(.00001,2*d*UPPER),-1.,1.)
-		var pole:=Vector3(.40*h,-1.,-.26).slide(axis)
+		# For a side drive let the elbow lead out from the shoulder.
+		# Keep the normal low elbow for body blocks and low pickups.
+		var pole:=Vector3(.40*h,-1.,-.26).lerp(Vector3(0.,-.55,.83),flare).slide(axis)
 		if pole.length_squared()<.0001: pole=tangent
 		var upper:=axis*c+pole.normalized()*sqrt(maxf(0.,1.-c*c))
 		var ray:=line-upper*UPPER
@@ -272,6 +276,41 @@ static func impact(line:Vector3,h:int,style:int)->Chain:
 	var rotate:=target*Basis(x,y,x.cross(y)).transposed()
 	var shaft:=rotate*r
 	return Chain.new(rotate*u,rotate.y,shaft,0.)
+
+# Forehand drive. The racket is carried by the thumb web through the
+# entire roll. The shoulder opens before the hand turns over.
+static func forehand_drive(t:float,ready:Chain,hit:Chain,power:float)->Chain:
+	var upper:=Vector3(.98,-.065,.17).normalized()
+	var lift:=Vector3(0.,.52,-.85).slide(upper).normalized()
+	var bend:=deg_to_rad(50.) # 130 degrees inside the elbow
+	var fore:=upper*cos(bend)+lift*sin(bend)
+	var cock:=deg_to_rad(53.)
+	var upright:=held(upper,fore,fore.cross(Vector3.UP),cock,0.)
+	if t<-.112:
+		return lift_guard(ready,upright,smoothstep(-.19,-.112,t))
+	# The grip rotates with the forearm around a planted elbow.
+	var lag:=lerpf(1.50,1.69,power)
+	var spin:=-lerpf(.86,1.,power)
+	var release:=.050
+	var through:=.056
+	if t < -release:
+		var loaded:=axial(hit,lag)
+		return lift_guard(upright,loaded,smoothstep(-.112,-release,t))
+	if t<0.:
+		var u:=1.+t/release
+		return axial(hit,lag*(1.-u*u))
+	var post:=clampf(t/through,0.,1.)
+	var turn:float=spin*(1.-pow(1.-post,3.8))
+	var outside:=axial(hit,turn)
+	if t<=through: return outside
+	# The shoulder sweeps left only after pronation stops.
+	var finish:=Chain.new(Vector3(.13,-.38,-.92),Vector3(-.64,.11,-.76),
+		Vector3(-.97,.18,-.10),1.)
+	if t<.167: return blend(outside,finish,smoothstep(through,.167,t),true)
+	return blend(finish,ready,smoothstep(.167,.43,t),true)
+
+static func axial(hit:Chain,angle:float)->Chain:
+	return Chain.new(hit.upper,hit.fore,hit.shaft.rotated(hit.fore,angle),-angle)
 
 # The elbow arrives first. For the short acceleration window its upper-arm
 # direction is held. The forearm extends, then the racket sweeps about the
@@ -328,30 +367,27 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 	amount*=lerpf(.86,1.04,effort)
 	var pre:=clampf(-t/before,0,1)
 	var post:=clampf(t/after,0,1)
-	# Angular speed peaks at impact. A backhand punch arrests the hand
-	# while the head carries through briefly and recoils.
-	# The forearm starts opening ahead of the shaft. Axial rotation is
-	# latest, so the broad face only appears at the end of the swing.
-	var arm:=-amount*.90*pre*(1.+pre-pre*pre)
-	if high and back: arm=-amount*1.69*pre*(1.+pre-pre*pre)
-	var lag:float=-amount*1.82*(1.-pow(1.-pre,1.88))
-	var spin:float=-h*amount*roll*1.21*(1.-pow(1.-pre,2.25))
+	if style==SERVICE:
+		var arm:=-amount*.90*pre*(1.+pre-pre*pre)+amount*.48*sin(post*PI*.5)
+		var lag:float=-amount*1.82*(1.-pow(1.-pre,1.88))+amount*1.23*(1.-pow(1.-post,2.42))
+		var spin:float=-amount*roll*1.21*(1.-pow(1.-pre,2.25))+amount*roll*.86*(1.-pow(1.-post,2.25))
+		return Chain.new(hit.upper,hit.fore.rotated(axis,arm),hit.shaft.rotated(axis,lag),spin)
+	var wind:=amount*roll*(1.63 if back else 1.45)
+	if t<0.:
+		# Extend about a stationary elbow while rotating the forearm.
+		var hinge:=-amount*(1.69 if high and back else .90)
+		var arm:=hinge*pre*(1.+pre-pre*pre)
+		var f:=hit.fore.rotated(axis,arm)
+		var edge:=Quaternion(hit.fore,f)*hit.hand_back()
+		var angle:=hit.fore.angle_to(hit.shaft)
+		var roll_in:=pre*(2.-pre)
+		return held(hit.upper,f,edge,angle,h*wind*roll_in)
 	if back:
-		arm+=amount*.19*sin(minf(post*4.,1.)*PI*.5)
-		spin-=amount*roll*.43*sin(minf(post*2.,1.)*PI*.5)
-	else:
-		arm+=amount*.48*sin(post*PI*.5)
-		lag+=amount*1.23*(1.-pow(1.-post,2.42))
-		spin+=amount*roll*.86*(1.-pow(1.-post,2.25))
-	if high and back: lag=lerpf(lag,arm,.27)
-	var f:=hit.fore.rotated(axis,arm)
-	var shaft:=hit.shaft.rotated(axis,lag)
-	if high and back and t<0.: shaft=shaft.rotated(f,-.74*pre*(.72+.28*pre))
-	if back and t>0.:
-		# Brake the backhand by rolling the forearm, keeping the
-		# handle on the thumb side as the arm recoils.
-		shaft=hit.shaft.rotated(axis,arm*1.96).rotated(f,spin)
-	return Chain.new(hit.upper,f,shaft,spin)
+		# A short, damped stop, followed by a small elastic return.
+		var u:=minf(t/.023,1.)
+		var brake:float=(1.-pow(1.-u,3.))-.10*smoothstep(.023,.042,t)
+		return axial(hit,minf(.49,amount*roll*.55)*brake)
+	return axial(hit,-amount*roll*.94*(1.-pow(1.-post,2.6)))
 
 # The elbow starts close to the waist. The shoulder lifts first,
 # then the forearm opens and the racket head trails behind the hand.
@@ -366,7 +402,12 @@ static func takeoff(ready:Chain,weight:float,elapsed:float,t:float)->Chain:
 	rising.upper=low.upper.slerp(high.upper,smoothstep(-.118,.57,phase))
 	return blend(ready,rising,weight,true)
 
-static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,kind:int)->Chain:
+static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,kind:int,reach_early:=false)->Chain:
+	if reach_early and t<-.047:
+		# Extend toward the incoming shuttle before the final forearm turn.
+		# Keep the same elbow and racket frame at the start of the whip.
+		var loaded:=whip(hit,h,style,kind,-.047,effort)
+		return blend(ready,loaded,smoothstep(-.31,-.047,t),true)
 	if t<=-.19 or t>=.50: return ready
 	var high:=style==OVERHEAD
 	var back:=h<0
@@ -395,6 +436,9 @@ static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,ki
 		if t<-.108: return blend(ready,drop,smoothstep(-.19,-.108,t),true)
 		return blend(drop,lag,smoothstep(-.108,start,t),true)
 	var through:=whip(hit,h,style,kind,end,effort)
+	if back:
+		# Fold towards guard after braking without a second sweep.
+		return blend(through,ready,smoothstep(.063,.325,t),true)
 	var finish:Chain
 	if kind==F.CROSS:
 		var sweep:=Basis(Vector3.UP,.51*h)

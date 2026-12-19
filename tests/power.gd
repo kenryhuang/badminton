@@ -33,10 +33,12 @@ func _init():
 					check(is_equal_approx(v.length(),F.launch_speed(k,level)),"aim changed speed")
 					check(v.length()*3.6<=350.001,"launch cap "+F.NAMES[k])
 					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
-					check(v.normalized().distance_to(unit)<.00001,"power changed direction")
+					if k==F.DRIVE:
+						check(is_equal_approx(atan2(v.x,-v.z),atan2(unit.x,-unit.z)),"drive changed yaw")
+						if d==0: check(v.y<0.,"high drive should angle down")
+					else: check(v.normalized().distance_to(unit)<.00001,"power changed direction")
 					if k in [F.CLEAR,F.LIFT]: check(v.y>0,"upward stroke")
 					if k in [F.DROP,F.SMASH,F.KILL]: check(v.y<0,"downward stroke")
-					if k==F.DRIVE and d==0: check(is_zero_approx(v.y),"drive not flat")
 					previous=v.length()
 					samples+=1
 	var low:=Vector3(0,1.15,4)
@@ -47,8 +49,18 @@ func _init():
 	var heavy=finish(F.shot(origin,F.CLEAR,1,0,0,1.))
 	check(light.landed and heavy.landed and heavy.p.z<light.p.z-1.,"clear range")
 	check(heavy.p.z< -6.7,"power should be able to overshoot")
-	origin.y=1.34
-	check(finish(F.shot(origin,F.DRIVE,1,0,0,.5)).hit_net,"low drive should hit net")
+	for height in [1.34,1.65,1.96]:
+		for z in [2.7,4.,5.8]:
+			for x in [-.9,0.,.9]:
+				origin=Vector3(-.5,height,z)
+				var net_x:float=origin.x+z*tan(deg_to_rad(F.bearing(origin,F.DRIVE,x)))
+				for charge in [.1,.5,1.]:
+					var drive=F.shot(origin,F.DRIVE,1,x,0.,charge)
+					if height==1.65 and charge>=.5: check(absf(drive.v.normalized().y)<.04,"steep neutral drive")
+					var gap:float=finish(drive).net_height-F.tape(net_x)
+					check(gap>.04 and gap<.115,"drive tape clearance %.3f"%gap)
+	origin=Vector3(0,1.34,3.8)
+	check(finish(F.shot(origin,F.DRIVE,1,0,-1,.5)).hit_net,"player can still aim into net")
 	check(finish(F.shot(origin,F.DRIVE,1,0,1,.5)).landed,"raised drive did not pass")
 	print(samples," launch combinations per side")
 	print("Power tests failed: ",errors)

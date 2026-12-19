@@ -10,6 +10,9 @@ enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SERVE, SHORT }
 # Speeds at 0%, 10%, 50%, 100% charge (km/h), then steering limit (degrees).
 # Keep touch shots slow enough to play just over the net.
 const MAX_KMH:=350.
+const DRIVE_CONTACT:=.12
+const DRIVE_CLEARANCE:=.08
+const BLOCK_CLEARANCE:=.15
 const DATA := [
 	[90.,100.,158.4,240.,16.],     # clear
 	[50.4,60.48,100.8,129.6,23.],  # drop
@@ -74,10 +77,61 @@ static func bearing(origin:Vector3,kind:int,steer:float)->float:
 	if kind==SHORT: center=across*24.
 	return lerpf(center,signf(steer)*float(DATA[kind][4]),minf(absf(steer),1.))
 
+static func drive_height(p:Vector3)->float:
+	return tape(p.x)+DRIVE_CONTACT
+
+# For a nearly flat shot, horizontal speed decays as v0 * exp(-K*s).
+# Integrating gravity gives a drop of drop_factor(s) / v0².
+static func drop_factor(distance:float,rate:=2.*K)->float:
+	var drag:=rate*distance
+	return -GRAV.y*(exp(drag)-1.-drag)/(rate*rate)
+
+# A low drive must leave the strings going up. Solve for the speed
+# that clears the tape and lands short of the baseline on a straight
+# shot. Aiming still changes the angle and can send the shuttle out.
+static func defense_speed_limit(origin:Vector3,kind:int,strength:float)->float:
+	var net:=maxf(.15,absf(origin.z))
+	var end:=net+Court.HALF_LENGTH-(.35 if kind==DRIVE else 1.35)
+	var rise:=tape(origin.x)+(DRIVE_CLEARANCE if kind==DRIVE else BLOCK_CLEARANCE)-origin.y
+	var fall:=origin.y-.02+rise*end/net
+	if fall<=0.: return MAX_KMH/3.6
+	var near_drop:=drop_factor(net)
+	var horizontal_sq:=(drop_factor(end)-near_drop*end/net)/fall
+	var slope:=(rise+near_drop/horizontal_sq)/net
+	var limit:=sqrt(horizontal_sq*(1.+slope*slope))
+	return limit*lerpf(.56,1.,sqrt(clampf(strength,0.,1.)))
+
+# With a launch slope m, gravity costs drop * (1 + m²). Use the
+# lower-angle root, allowing a soft block to lift more than a drive.
+static func defense_pitch(origin:Vector3,kind:int,yaw:float,speed:float,depth:float)->float:
+	var distance:=maxf(.15,absf(origin.z)/cos(yaw))
+	var net_x:=origin.x+distance*sin(yaw)
+	var clearance:=DRIVE_CLEARANCE if kind==DRIVE else BLOCK_CLEARANCE
+	var rise:=tape(net_x)+clearance-origin.y
+	var slope:=rise/distance
+	for i in 3:
+		# Estimate the mean slope again after accounting for gravity.
+		var mean:=lerpf(rise/distance,slope,.5)
+		var rate:=2.*K*sqrt(1.+mean*mean)
+		var drop:=drop_factor(distance,rate)/(speed*speed)
+		var disc:=distance*distance-4.*drop*(rise+drop)
+		if disc<=0.:
+			slope=distance/(2.*drop)
+			break
+		slope=2.*(rise+drop)/(distance+sqrt(disc))
+	return clampf(rad_to_deg(atan(slope)),-20.,65.)+clampf(depth,-1.,1.)*(3. if kind==DRIVE else 7.)
+
+static func drive_pitch(origin:Vector3,yaw:float,speed:float)->float:
+	var distance:=maxf(.15,absf(origin.z)/cos(yaw))
+	var net_x:=origin.x+sin(yaw)*distance
+	var drop:=drop_factor(distance)/(speed*speed)
+	var rise:=tape(net_x)+DRIVE_CLEARANCE-origin.y
+	# Correct for the horizontal component of speed on a low, soft drive.
+	var slope:=(rise+drop)/distance
+	return clampf(rad_to_deg(atan2(rise+drop*(1.+slope*slope),distance)),-12.,10.)
+
 # W flattens a high arc or eases a downward stroke. S does the opposite.
-# A higher contact opens a steeper attack cone. Neither power nor the
-# eventual landing point is available here. No automatic net correction.
-static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
+static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,speed:=0.)->float:
 	var d:=clampf(steer,-1.,1.)
 	var z:=maxf(.15,absf(origin.z))
 	var attack:=rad_to_deg(atan2(maxf(.08,origin.y-1.54),z))
@@ -88,7 +142,7 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 		LIFT: return clampf(maxf(59.,scoop+7.)-d*12.,28.,83.)
 		SERVE: return 51.-d*14.
 		SHORT: return 19.+d*6.
-		DRIVE: return d*(7. if d>0 else 6.)
+		DRIVE: return drive_pitch(origin,yaw,speed if speed>0. else launch_speed(DRIVE,.5))+d*3.
 		DROP:
 			# A rear-court slice needs a shallower launch than a midcourt one.
 			var cut:=clampf(.74-.24*(z-3.5),.14,.8)
@@ -135,19 +189,24 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 	match kind:
 		DROP,KILL: return angle*(1.-.55*open_face+.10*forward)
 		LIFT: return minf(84.,angle+11.*open_face)
-		DRIVE: return angle+1.5*open_face
+		DRIVE: return angle+.4*open_face
 		_: return minf(84.,angle+8.*open_face)
 
-static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO)->Vector3:
+static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer))
-	var angle:=contact_pitch(elevation(origin,kind,depth,jump),kind,offset)
+	var angle:float
+	if one_step and kind in [DRIVE,BLOCK] and speed>0.:
+		angle=defense_pitch(origin,kind,yaw,speed,depth)
+	else:
+		angle=contact_pitch(elevation(origin,kind,depth,jump,yaw,speed),kind,offset)
 	var pitch:=deg_to_rad(angle)
 	# Project the down-court slope onto the longer diagonal to the net.
 	if kind in [SMASH,KILL]: pitch=atan(tan(pitch)*cos(yaw))
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
 static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,offset:=Vector2.ZERO):
-	return new(origin,direction(origin,kind,side,steer,depth,jump,offset)*launch_speed(kind,power))
+	var speed:=launch_speed(kind,power)
+	return new(origin,direction(origin,kind,side,steer,depth,jump,offset,speed)*speed)
 
 static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 	var front:=absf(contact.z)<2.18

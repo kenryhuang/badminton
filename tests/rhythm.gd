@@ -33,10 +33,11 @@ func feed(auto_move:bool,s:int,front:bool):
 	g.ball=F.shot(Vector3(s*1.42,1.13,-1.26),F.NET,-1,s*.18,0,.34) if front else F.shot(Vector3(s*1.14,2.42,-4.85),F.CLEAR,-1,s*.32,0,.66)
 	g.plan()
 
-func route(auto_move:bool,s:int,front:bool,hold:bool)->Vector3:
+func route(auto_move:bool,s:int,front:bool,hold:bool,depth_key:=false)->Vector3:
 	feed(auto_move,s,front)
 	var start:Vector3=player.position
 	var code:=KEY_LEFT if s<0 else KEY_RIGHT
+	if depth_key: code=KEY_UP if front else KEY_DOWN
 	key(code)
 	if not hold: key(code,false)
 	var w=player.footwork
@@ -59,7 +60,10 @@ func route(auto_move:bool,s:int,front:bool,hold:bool)->Vector3:
 	check(g.rally==1 and g.foot_phase==g.FootPhase.RECOVER,"miss or no recovery")
 	check(player.position.distance_to(target)<.12,"did not finish run")
 	check(player.struck_hand==(s if front else 1),"changed hands on the way")
-	if front: check(w.lunge>.9,"missing final right-foot lunge")
+	if front:
+		check(w.closing and w.lunge>.48 and w.elapsed_close<.77*w.duration,"expected contact during right lunge")
+		advance(32)
+		check(w.lunge>.9,"missing final right-foot plant")
 	return before
 
 # A direct plan() fixture skips the pose at the end of the previous hit.
@@ -78,8 +82,8 @@ func live_start(server:int,seed_value:int,dt:float,auto_move:bool)->Dictionary:
 	check(g.phase==g.PLAY and g.receiver==0,"no live feed"+tag)
 	if not auto_move:
 		check(g.foot_phase==g.FootPhase.WAIT,"manual launch without a key"+tag)
-		var lane:=W.start_direction(g.landing-player.reach_center())
-		var code:int=g.MOVE_AXIS.find_key(lane)
+		var delta:Vector3=g.landing-player.reach_center()
+		var code:=KEY_W if delta.z<0. else KEY_S
 		key(code)
 		key(code,false)
 	var w=player.footwork
@@ -153,8 +157,10 @@ func pressured_reply(fast:bool,dt:float,wide:=false):
 	player.position=Vector3(0,0,3.75)
 	player.serving=false
 	player.pose(0.)
-	# Keep the drive just within reach behind the stationary opponent.
-	g.ball=F.shot(Vector3(.4,1.95,3.),F.DRIVE,1,.32,.0,.54)
+	# Fixed horizontal feed, just within reach behind the opponent.
+	# A normal drive now aims down towards the tape from this height.
+	var incoming:=Vector3.FORWARD.rotated(Vector3.UP,-deg_to_rad(5.76))*52.
+	g.ball=F.new(Vector3(.4,1.95,3.),incoming)
 	g.plan()
 	for i in 350:
 		g.tick(dt,dt)
@@ -164,34 +170,36 @@ func pressured_reply(fast:bool,dt:float,wide:=false):
 	var base:Vector3=a.position
 	g.begin_charge(3 if fast else 1)
 	g.charging=false
-	g.power=.47 if fast else .25
-	g.aim=-.70 if wide else (-.65 if fast else -.62)
+	g.power=.32 if fast else .25
+	g.aim=-1. if wide else (-.80 if fast else -.62)
 	g.depth_aim=.01
 	for i in 480:
 		g.tick(dt,dt)
 		if g.rally>1 or g.phase!=g.PLAY: break
 	check(g.rally==2 and g.waiting_to_land and a.footwork==old,"reply replaced the loaded feet")
-	var wait:float=old.push_at()-a.strike_age
+	var wait:float=old.restart_at-a.strike_age
 	var read:float=g.reaction
 	var center:Vector3=a.reach_center()
 	var restarted:=false
 	for i in 560:
 		var t:float=a.strike_age
+		# Sample before the new approach can start transferring weight.
+		var support:Vector3=a.reach_center()
 		g.tick(dt,dt)
 		if g.rally>2 or g.phase!=g.PLAY: break
-		if t<old.push_at():
+		if t<old.restart_at:
 			check(a.footwork==old and base.is_equal_approx(a.position) and not a.approaching,"started before regaining support")
 		elif not restarted:
 			restarted=true
 			check(not g.waiting_to_land and a.footwork!=old,"lost the incoming shot")
-			check(a.reach_center().distance_to(base)<.01 and center.distance_to(base)>.02,"weight failed to settle")
+			check(support.distance_to(base)<.01 and center.distance_to(base)>.02,"weight failed to settle")
 			check(absf(g.reaction-maxf(wait+.075,read))<=dt+.001,"charged reaction twice")
 			check(absf(g.ball.elapsed-dt+a.footwork.drive_start-g.reaction)<.002,"split deadline counted twice")
 	check(restarted,"did not restart after recovery")
 	if wide: check(g.rally==2 and g.phase==g.OVER and g.winner==1 and g.result=="出界","wide drive was steered back in")
 	elif fast: check(g.rally==2 and g.phase==g.OVER and g.winner==0 and g.result=="落地","reached a passing drive too soon")
 	else: check(g.rally==3,"failed to use time on the high clear")
-	print("AI support %.3f s, remaining %.3f s, fast "%[old.push_at(),wait],fast," contacts ",g.rally)
+	print("AI support %.3f s, remaining %.3f s, fast "%[old.restart_at,wait],fast," contacts ",g.rally)
 
 func balance_load():
 	g.reset()
@@ -216,7 +224,95 @@ func balance_load():
 	w.absorb(a,Vector3.ZERO,Vector3(1.35,1.,0.))
 	check(w.balance_extra>.1,"unsupported side reach")
 	g.reset()
-	check(not g.ai_needs_support() and not g.waiting_to_land,"balance carried across points")
+	check(not g.needs_support(1) and not g.waiting_to_land,"balance carried across points")
+
+# Take a real drive with the right heel still airborne, then send the
+# next ball back before the lunge has finished. No new route or plant
+# is allowed to take over while charging or steering.
+func auto_lunge(dt:float):
+	g.reset()
+	g.assist=true
+	g.phase=g.PLAY
+	g.receiver=0
+	player.serving=false
+	player.position=Vector3(-2.3,0.,3.5)
+	player.pose(0.)
+	g.ball=F.shot(Vector3(0.,1.68,-4.5),F.DRIVE,-1,0.,0.,.60)
+	g.plan(F.DRIVE)
+	key(KEY_K)
+	key(KEY_K,false)
+	for frame in 160:
+		g.tick(dt,dt)
+		if g.rally: break
+	var old=player.footwork
+	var at:Vector3=player.position
+	check(g.rally==1 and old.defense and old.struck,"missing defensive lunge")
+	check(old.push_at()>.30 and old.push_at()<.62,"wide lunge needs braking")
+	for frame in floori(.20/dt): g.tick(dt,dt)
+	check(at.is_equal_approx(player.position),"started back during heel plant")
+	var center:Vector3=player.reach_center()
+	old.plan_restart(player,center+old.load_axis*2.)
+	var along:float=old.restart_at
+	old.plan_restart(player,center-old.load_axis*2.)
+	var reverse:float=old.restart_at
+	check(reverse>along+.08,"turning off a loaded leg is as fast as following through")
+	g.receiver=0
+	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
+	g.plan(F.CLEAR)
+	var deadline:float=old.restart_at
+	check(g.waiting_to_land and deadline>player.strike_age,"overwrote previous lunge")
+	key(KEY_LEFT)
+	g.tick(dt,dt)
+	key(KEY_LEFT,false)
+	key(KEY_J)
+	key(KEY_F)
+	key(KEY_F,false)
+	check(g.step_queued and not g.step_chosen,"early F bypassed braking")
+	key(KEY_BACKSPACE)
+	key(KEY_BACKSPACE,false)
+	key(KEY_J,false)
+	check(g.waiting_to_land and not g.step_queued,"cancel removed support")
+	key(KEY_J)
+	var begin:float=player.strike_age
+	for frame in 180:
+		if player.strike_age>=deadline: break
+		g.tick(dt,dt)
+		check(old==player.footwork and at.is_equal_approx(player.position),"moved before regaining balance")
+		check(old.restart_at==deadline and not player.approaching,"held key refreshed deadline")
+	key(KEY_J,false)
+	check(absf(g.power-minf(1.,(player.strike_age-begin)/g.CHARGE_SECONDS))<.001,"charge interrupted by balance")
+	g.tick(dt,dt)
+	check(not g.waiting_to_land and g.on_route() and player.footwork!=old and g.locked_hand!=0,"queued stroke lost on restart")
+	check(at.is_equal_approx(player.position),"teleported at restart")
+	print("Auto lunge: along %.3f reverse %.3f actual %.3f s"%[along,reverse,deadline])
+
+func reverse_run(dt:float):
+	g.reset()
+	g.assist=true
+	g.phase=g.PLAY
+	g.receiver=0
+	player.serving=false
+	player.position=g.BASE_MARK
+	player.strike(player.position+Vector3(.5,1.5,-.4),1,F.DRIVE,.45)
+	player.strike_age=.9
+	player.approach_velocity=Vector3.RIGHT*4.
+	var old=player.footwork
+	old.plan_restart(player,player.position+Vector3.RIGHT*2.)
+	check(not g.needs_support(0),"charged expired recovery on a slow reply")
+	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
+	g.plan(F.CLEAR)
+	var start:Vector3=player.position
+	var speed:=4.
+	check(g.waiting_to_land and old.coast_time>.05,"instant reversal during return run")
+	for frame in 40:
+		if player.strike_age>=old.restart_at: break
+		var before:float=player.position.x
+		g.tick(dt,dt)
+		var v:float=(player.position.x-before)/dt
+		check(v>=0. and v<=speed+.001 and player.footwork==old,"return did not slow progressively")
+		speed=v
+	g.tick(dt,dt)
+	check(absf(player.position.x-start.x-2.*old.coast_time)<.001 and g.on_route(),"incorrect stopping distance")
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -230,6 +326,8 @@ func run():
 			for front in [false,true]:
 				var tap:=route(auto_move,s,front,false)
 				check(tap.is_equal_approx(route(auto_move,s,front,true)),"tap and hold differ")
+				if not auto_move:
+					check(tap.is_equal_approx(route(false,s,front,false,true)),"vertical and lateral routes differ")
 		if auto_move:
 			recover(true)
 			continue
@@ -238,13 +336,20 @@ func run():
 		advance(14)
 		key(KEY_D,false)
 		advance(25)
-		check(not player.footwork.active and g.foot_phase==g.FootPhase.WAIT,"wrong way started approach")
+		check(player.footwork.active and not g.on_route() and player.position.x>0.,"missing wrong-way push")
 		key(KEY_LEFT)
-		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork.push==1,"correction ignored")
+		check(g.wrong_step!=null and not g.on_route(),"instantaneous reversal")
 		key(KEY_LEFT,false)
+		var when:float=g.ball.elapsed
+		for i in 120:
+			advance(1)
+			if g.on_route(): break
+		check(g.ball.elapsed>when+.07 and g.on_route() and player.footwork.push==1,"correction ignored or clock frozen")
 		recover(auto_move)
 	balance_load()
 	for dt in [DT,DT*2.]:
+		auto_lunge(dt)
+		reverse_run(dt)
 		pressured_reply(true,dt)
 		pressured_reply(true,dt,true)
 		pressured_reply(false,dt)

@@ -17,6 +17,7 @@ func key(code:int,down:=true,hold:=false):
 	e.keycode=code
 	e.pressed=down
 	e.shift_pressed=hold
+	e.ctrl_pressed=code>=KEY_1 and code<=KEY_8 # technique feeds
 	game._input(e)
 
 func bone(n:String)->Vector3:
@@ -60,6 +61,70 @@ func check_front(l:Vector3,r:Vector3,delta:Vector3,sign_x:int):
 	else:
 		check(left>140. and left<165. and right>109. and right<125.,"left extension and right knee cushioning")
 
+func direction_keys():
+	var valid:=[[KEY_A,KEY_W],[KEY_D,KEY_W],[KEY_A,KEY_S],[KEY_D,KEY_S],[KEY_A],[KEY_D],[KEY_A,KEY_S],[KEY_D,KEY_S]]
+	for i in 8:
+		for code in [KEY_A,KEY_D,KEY_W,KEY_S,KEY_LEFT,KEY_RIGHT,KEY_UP,KEY_DOWN]:
+			game.split_feed(i)
+			var k:int=game.ARROW_AIM.get(code,code)
+			var tag:=" drill %d key %s"%[i+1,OS.get_keycode_string(code)]
+			key(code)
+			check(game.on_route()==(k in valid[i]),"direction mismatch"+tag)
+			if k not in valid[i]:
+				check(game.wrong_step!=null and a.footwork.direction==game.MOVE_AXIS[k],"wrong split axis"+tag)
+			key(code,false)
+	# A wrong read commits the hop. Even a tap during flight must wait
+	# for the outside plant and weight transfer before starting back.
+	for code in [KEY_D,KEY_S,KEY_RIGHT,KEY_DOWN]:
+		game.split_feed(0)
+		advance(60)
+		var start:Vector3=a.position
+		var clock:float=game.ball.elapsed
+		key(code)
+		advance(12)
+		var axis:=Vector3.RIGHT if code in [KEY_D,KEY_RIGHT] else Vector3.BACK
+		check(a.position==start and a.footwork.direction==axis and minf(bone("ShoeL").y,bone("ShoeR").y)>.14,"wrong key must hop")
+		check(game.ball.elapsed==clock and game.wrong_step==a.footwork,"wrong key resumed feed")
+		key(KEY_W)
+		key(KEY_W,false)
+		advance(36)
+		check(not game.on_route() and (a.position-start).normalized().is_equal_approx(axis),"instant correction")
+		for j in 100:
+			advance(1)
+			if game.on_route(): break
+		check(game.foot_phase==game.FootPhase.SPLIT and a.footwork.replant and a.position.distance_to(start)>.08,"corrected split origin")
+		key(code,false)
+
+func brake_trial(frames:int,dt:float)->Vector2:
+	game.split_feed(0)
+	advance(60)
+	key(KEY_D)
+	for i in frames: game.tick(dt,dt)
+	var w=a.footwork
+	var at:float=a.position.x
+	var shoe:Vector3=a.to_global(bone("ShoeR"))
+	key(KEY_A)
+	key(KEY_A,false)
+	key(KEY_D,false)
+	var elapsed:=0.
+	var stopped:=0.
+	var peak:=0.
+	var prev:=at
+	while game.wrong_step!=null and elapsed<.6:
+		game.tick(dt,dt)
+		elapsed+=dt
+		check(a.position.x>=prev-.0001,"premature reversal")
+		prev=a.position.x
+		if frames==72 and dt==DT:
+			check(shoe.distance_to(a.to_global(bone("ShoeR")))<.005,"outside shoe slipped while braking")
+		peak=maxf(peak,w.side_load)
+		if w.stop_span>0. and w.stop_age>=w.stop_span: stopped+=dt
+	check(stopped>.035 and peak>.45 and game.on_route(),"missing brake or transfer")
+	var end:float=a.position.x
+	for i in 55: game.tick(dt,dt)
+	check(a.position.x<end-.03,"failed to push back toward the shuttle")
+	return Vector2(elapsed,end-at)
+
 func inspect(i:int,auto:bool):
 	game.assist=auto
 	key(KEY_1+i)
@@ -71,10 +136,17 @@ func inspect(i:int,auto:bool):
 	key(KEY_J,false)
 	advance(160)
 	check(game.foot_phase==game.FootPhase.WAIT and game.slot<0 and not a.footwork.active,"premature split")
-	var code:=KEY_LEFT if sign_x>0 else KEY_D
+	var wrong:=KEY_LEFT if sign_x>0 else KEY_D
+	key(wrong,true,true)
+	key(wrong,false)
+	advance(50)
+	check(not game.on_route() and a.footwork.active and a.footwork.push==sign_x and a.position==start,"wrong Shift must hold the keyed split")
+	game.split_feed(i)
+	advance(60)
+	var code:=KEY_RIGHT if sign_x>0 else KEY_A
 	key(code,true,true)
 	var w=a.footwork
-	check(game.foot_phase==game.FootPhase.SPLIT and w.split_only and w.age==0.,"wrong key did not start")
+	check(game.foot_phase==game.FootPhase.SPLIT and w.split_only and w.age==0.,"correct key did not start")
 	if auto: key(code,false)
 	advance(9)
 	check(minf(bone("ShoeR").y,bone("ShoeL").y)>.14,"no hop")
@@ -271,8 +343,9 @@ func finish_drill(i:int,jump:bool,queued:bool):
 	game.assist=true
 	game.split_feed(i)
 	advance(48)
-	key(KEY_RIGHT)
-	key(KEY_RIGHT,false)
+	var direction:=KEY_LEFT if i%2==0 else KEY_RIGHT
+	key(direction)
+	key(direction,false)
 	var w=a.footwork
 	if not queued: advance(250)
 	var code:=KEY_SPACE if i<2 or jump else KEY_J
@@ -306,10 +379,14 @@ func finish_drill(i:int,jump:bool,queued:bool):
 	if i<2:
 		var foot:Vector3=a.to_global(bone("ShoeR"))
 		var hip:=bone("Hip")
-		advance(24)
+		# Check the heel and hip at push-off, after the loaded leg has
+		# absorbed the lunge. Even a long step must release promptly.
+		check(w.push_at()>.18 and w.push_at()<.55,"lunge recovery deadline")
+		advance(ceili((w.release_at()+.045)/DT))
+		check(a.position.distance_to(set_at)<.001,"ran before front leg push")
 		check(a.to_global(bone("ShoeR")).distance_to(foot)<.004,"racket foot lifted too early")
 		check((bone("Hip")-hip).dot(w.reach)<-.02,"no push from front leg")
-		advance(64)
+		advance(ceili((w.push_at()+.16-a.strike_age)/DT))
 		check(a.position.distance_to(game.BASE_MARK)<set_at.distance_to(game.BASE_MARK)-.1,"no recovery")
 
 # Feed exactly the same shuttle in each player's local coordinate system.
@@ -543,6 +620,12 @@ func run():
 	check(game.inspecting_split() and not game.menu.visible,"home shortcut")
 	check(is_equal_approx(game.players[1].height_m,1.8) and a.push_strength==game.push_strength,"profile leaked into practice")
 	var radius:float=a.reach_radius
+	direction_keys()
+	var slow:=brake_trial(45,DT)
+	var fast:=brake_trial(72,DT)
+	check(fast.x>slow.x+.05 and fast.y>slow.y+.13,"speed must increase stopping time and distance")
+	check(fast.distance_to(brake_trial(36,DT*2.))<.025,"frame rate changed the reversal")
+	print("Correction (seconds, metres) slow ",slow," fast ",fast)
 	for dt in [DT,DT*2.]:
 		for size in [.5,1.15,1.50,2.0]:
 			for i in 6: approach(i,size,dt)
@@ -583,10 +666,11 @@ func run():
 		if game.inspecting_split(): break
 	check(game.inspecting_split() and game.slot<0,"incoming after real serve")
 	advance(200)
-	key(KEY_DOWN,true,true)
+	var depth:=KEY_DOWN if game.landing.z>a.reach_center().z else KEY_UP
+	key(depth,true,true)
 	advance(120)
 	check(game.foot_phase==game.FootPhase.PLANTED and a.footwork.distance==0.,"serve split did not hold")
-	key(KEY_DOWN,false)
+	key(depth,false)
 	key(KEY_G)
 	check(not game.split_only and game.phase==game.READY,"return to play")
 	key(KEY_G,false)

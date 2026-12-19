@@ -168,7 +168,7 @@ func select_option(i:int):
 func start_split_practice():
 	mode=Tour.PRACTICE
 	start_game()
-	game.split_feed(0)
+	game.split_feed(0,game.DrillFeed.LIVE)
 
 func handle(e):
 	if e is InputEventMouseMotion or e is InputEventMouseButton:

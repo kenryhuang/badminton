@@ -113,6 +113,54 @@ func change_during_step():
 	play_to_contact()
 	check(g.rally==1 and g.start==target,"step missed retimed point")
 
+func drive_return(guided:bool,late:=false):
+	feed(guided)
+	var high:Vector3=g.intercept
+	if late:
+		for i in 252: g.tick(DT,DT)
+	press(KEY_L)
+	press(KEY_L,false)
+	g.power=.5
+	var point:Vector3=g.intercept
+	check(absf(point.y-F.drive_height(point))<.025 and point.y<high.y-.45,"did not wait for drive height")
+	check(g.meet>=g.earliest_hit,"late drive ignored swing time")
+	g.update_aim_preview(1.)
+	var forecast:Vector3=g.aim_velocity
+	play_to_contact()
+	check(g.rally==1 and g.start==point and g.players[0].struck_kind==F.DRIVE,"drive missed scheduled contact")
+	check(forecast.distance_to(g.ball.v)<.05,"drive preview changed")
+	var path=F.new(g.start,g.ball.v)
+	while not (path.landed or path.hit_net) and path.net_height<0.: path.step()
+	var gap:float=path.net_height-F.tape(path.p.x)
+	check(gap>.05 and gap<.12 and absf(g.pitch)<2.,"drive passed too high or hit tape")
+	print("Drive guided ",guided," late ",late," height %.3f pitch %.2f clearance %.3f"%[g.start.y,g.pitch,gap])
+
+func switch_drive():
+	feed(true)
+	var original:Vector3=g.intercept
+	press(KEY_L)
+	press(KEY_I)
+	check(g.intercept==original,"drive height leaked into smash")
+	press(KEY_L)
+	press(KEY_1)
+	check(g.timing_choice==0 and g.intercept.y>2.,"explicit height lost to automatic drive")
+	press(KEY_BACKSPACE)
+	check(g.intercept==original,"cancel did not restore original high point")
+	# A predicted lateral jump can be declined before the foot pushes.
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=true
+	g.players[0].position=g.BASE_MARK
+	g.ball=F.shot(Vector3(1.14,2.42,-4.85),F.CLEAR,-1,.11,1.,.20)
+	g.plan()
+	check(g.jump_order,"expected a short rear jump")
+	for i in 6: g.tick(DT,DT)
+	press(KEY_L)
+	check(not g.jump_order and g.players[0].footwork.age>.04 and g.intercept.y<1.72,"drive restarted split or kept automatic jump")
+	play_to_contact()
+	check(g.rally==1 and g.players[0].struck_kind==F.DRIVE and not g.last_jump,"missed grounded drive")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -121,12 +169,15 @@ func run():
 	g.server=1
 	for guided in [false,true]:
 		for i in 3: exercise(i,guided)
+		drive_return(guided)
+		drive_return(guided,true)
+	switch_drive()
 	net_approach(1.1)
 	net_approach(3.92)
 	change_during_step()
 	feed()
 	for i in 252: g.tick(DT,DT)
-	press(KEY_L)
+	press(KEY_J)
 	var first:=[]
 	for sample in g.candidates:
 		if sample[2]>=g.earliest_hit and sample[1].y<0. and g.players[0].can_intercept(sample[0],g.landing,sample[2]-g.ball.elapsed):

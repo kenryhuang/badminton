@@ -119,45 +119,72 @@ func rear(left:float,entry:int,mixed:bool):
 		check(front_arc and a.struck_hand==-1 and a.pivot>.9,"turn from front to backhand")
 	if mixed: check(together and passed,"feet must close before passing")
 
+func await_correction():
+	check(game.wrong_step!=null and not game.on_route(),"correction skipped braking")
+	for i in 140:
+		advance(1)
+		if game.wrong_step==null: break
+	check(game.foot_phase==game.FootPhase.SPLIT and a.footwork.replant,"missing corrected plant")
+
 func manual_keys():
-	# Same lateral offset, even on a steep diagonal. The depth key
-	# moves the player normally. A lateral tap takes over immediately.
+	# Either component of a diagonal starts the same full approach.
 	for side in [-1,1]:
 		var lateral:=KEY_LEFT if side<0 else KEY_RIGHT
 		var wrong:=KEY_D if side<0 else KEY_A
 		for dz in [-.85,2.7]:
 			var depth:=KEY_UP if dz<0. else KEY_DOWN
+			var reverse:=KEY_DOWN if dz<0. else KEY_UP
+			for width in [.42,2.1]:
+				feed(side,width,dz)
+				key(lateral)
+				key(lateral,false)
+				check(game.foot_phase==game.FootPhase.SPLIT,"lateral tap missed diagonal")
+				var target:Vector3=game.destination
+				var push:int=a.footwork.push
+				for code in [depth,KEY_W if dz<0. else KEY_S]:
+					feed(side,width,dz)
+					key(code)
+					key(code,false)
+					advance(3)
+					check(game.foot_phase==game.FootPhase.SPLIT and a.footwork.age>0.,"depth tap missed diagonal")
+					check(a.footwork.push==push and game.destination.is_equal_approx(target),"key changed the route")
 			feed(side,.42,dz)
 			var start:Vector3=a.position
-			key(depth)
+			key(reverse)
 			advance(6)
-			check(game.foot_phase==game.FootPhase.WAIT and (a.position.z-start.z)*dz>0.,"depth key stole a diagonal")
+			check(game.wrong_step!=null and a.footwork.direction.z*dz<0. and a.position==start,"wrong depth split")
+			key(depth)
 			key(depth,false)
+			key(reverse,false)
+			await_correction()
+			check((a.position.z-start.z)*dz<0.,"did not commit to opposite depth")
+			feed(side,.42,dz)
+			start=a.position
 			key(wrong)
 			advance(6)
-			check(not a.footwork.active and (a.position.x-start.x)*side<0.,"wrong key must walk away")
-			var from:Vector3=a.position
+			check(a.footwork.active and a.footwork.direction.x*side<0. and a.position==start,"wrong side split")
 			key(lateral)
 			key(lateral,false)
 			key(wrong,false)
-			check(game.foot_phase==game.FootPhase.SPLIT and a.footwork.push==-side,"correction while wrong key held")
+			await_correction()
+			var from:Vector3=a.position
+			check((from.x-start.x)*side<0. and a.footwork.push==-side,"correction while wrong key held")
 			advance(3)
 			check(a.position.is_equal_approx(from) and a.footwork.age>0.,"tap did not keep split")
 			feed(side,.14,dz)
 			start=a.position
-			var reverse:=KEY_DOWN if dz<0. else KEY_UP
 			key(reverse)
 			advance(4)
 			key(reverse,false)
-			check(not a.footwork.active and (a.position.z-start.z)*dz<0.,"opposite depth must walk")
+			check(not game.on_route() and a.footwork.direction.z*dz<0.,"opposite depth near centre")
+			feed(side,.14,dz)
 			key(lateral)
 			advance(4)
 			key(lateral,false)
-			check(not a.footwork.active and (a.position.x-start.x)*side>0.,"near-centre lateral must walk")
+			check(not game.on_route() and a.footwork.direction.x*side>0.,"near-centre lateral split")
 			key(depth)
 			key(depth,false)
-			advance(1)
-			check(a.footwork.active and game.foot_phase==game.FootPhase.SPLIT,"near-centre depth tap")
+			await_correction()
 	# Moving the centre alone must change the input lane. A key held
 	# across the boundary must not start the approach without a press.
 	feed(1,.22,1.7)
@@ -169,17 +196,17 @@ func manual_keys():
 	key(KEY_UP)
 	a.weight_offset=Vector3(.18,0,0)
 	advance(1)
-	check(not a.footwork.active,"held key started a route")
+	check(not game.on_route(),"held key started a route")
 	key(KEY_UP,false)
 	key(KEY_S)
 	advance(1)
 	key(KEY_S,false)
-	check(a.footwork.active,"correct WASD press after lane change")
-	check(W.start_direction(Vector3(0,0,-.4))==Vector3.FORWARD,"straight front")
-	check(W.start_direction(Vector3(.35,0,1.))==Vector3.BACK,"inside central lane")
-	check(W.start_direction(Vector3(.36,0,-4.))==Vector3.RIGHT,"outside central lane")
-	check(W.start_direction(Vector3(-.1,0,0))==Vector3.LEFT,"level ball")
-	check(W.start_direction(Vector3.ZERO)==Vector3.ZERO,"ball on centre")
+	await_correction()
+	check(W.start_axes(Vector3(0,0,-.4))==Vector3.FORWARD,"straight front")
+	check(W.start_axes(Vector3(.35,0,1.))==Vector3.BACK,"inside central lane")
+	check(W.start_axes(Vector3(.36,0,-4.))==Vector3(1,0,-1),"outside central lane")
+	check(W.start_axes(Vector3(-.1,0,0))==Vector3.LEFT,"level ball")
+	check(W.start_axes(Vector3.ZERO)==Vector3.ZERO,"ball on centre")
 
 func clear_pressure():
 	# Hold the same bearing while changing time and distance.

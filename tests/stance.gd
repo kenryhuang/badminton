@@ -88,7 +88,11 @@ func exercise():
 	# Crossing the one-metre threshold before pressing must change the preview.
 	incoming(.1,.1)
 	key(KEY_D)
-	for i in 35: game.tick(DT)
+	# The wrong-way hop starts stationary. Wait for the actual crossing.
+	for i in 80:
+		game.tick(DT)
+		if player.reach_center().x>game.landing.x+1.05: break
+	check(player.reach_center().x>game.landing.x+1.,"never crossed the hand boundary")
 	key(KEY_D,false)
 	check(game.planned_hand==-1 and game.locked_hand==0,"stale preview after moving")
 	key(KEY_I)

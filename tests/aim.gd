@@ -159,6 +159,10 @@ func run():
 	key(KEY_A)
 	g.tick(DT,DT)
 	key(KEY_A,false)
+	check(g.wrong_step!=null and g.players[0].position.x==x,"wrong read must split before moving")
+	for i in 65:
+		if g.wrong_step==null: break
+		g.tick(DT,DT)
 	check(g.players[0].position.x<x and g.aim==0,"before selection")
 	x=g.players[0].position.x
 	tap(KEY_SPACE)
@@ -173,6 +177,10 @@ func run():
 	check(g.aim>first and g.locked_hand==hand and g.players[0].position.x==x,"steering moved player")
 	tap(KEY_BACKSPACE)
 	check(not g.aiming() and g.depth_aim==0 and g.aim==0,"cancel")
+	# Switch to free travel to isolate steering from a committed split.
+	tap(KEY_J)
+	tap(KEY_SHIFT)
+	check(g.foot_phase==g.FootPhase.FREE,"free movement before steering")
 	# No second key-down is required when switching from feet to aim.
 	key(KEY_D)
 	key(KEY_W)

@@ -72,6 +72,9 @@ func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 	check(a.to_global(a.sweet_spot).distance_to(g.start)<.004,"off strings")
 	if mode==2: return
 	check(lead and w.exchange and ankle("R").z>ankle("L").z,"hip lead or right support")
+	if jump:
+		check(w.push_at()>=w.support_at+.075 and w.push_at()<=w.support_at+.16,"missing landing cushion")
+		check(w.return_gain(w.support_at+.055)==0.,"ran on touchdown")
 	var at:Vector3=a.position.slide(Vector3.UP)
 	var anchor:=Vector3.ZERO
 	for i in 125:
@@ -120,7 +123,17 @@ func run():
 	var right:=ankle("R")
 	g.receiver=0
 	g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
+	var previous=a.footwork
 	g.plan()
+	check(g.waiting_to_land and previous==a.footwork,"early reply cut off the support leg")
+	for frame in 140:
+		if a.strike_age>=previous.restart_at: break
+		g.tick(DT,DT)
+		check(a.footwork==previous and before.distance_to(a.position)<.001,"moved during landing")
+	left=ankle("L")
+	right=ankle("R")
+	g.tick(DT,DT)
+	check(not g.waiting_to_land and a.footwork!=previous,"missing split after transfer")
 	check(a.to_global(a.footwork.initial[0]).distance_to(left)<.001 and a.to_global(a.footwork.initial[1]).distance_to(right)<.001,"lost landing pose")
 	g.tick(DT,DT)
 	check(before.distance_to(a.position)<.001 and ankle("L").distance_to(left)<.06 and ankle("R").distance_to(right)<.06,"interrupted landing snapped")
