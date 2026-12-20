@@ -66,6 +66,72 @@ func sample(x:int,z:int,kind:int)->float:
 		print(F.NAMES[kind]," first ",first," peak ",peak," right swings ",plants)
 	return peak
 
+# Releasing the direction before the first tick must still produce the
+# automatic return, including its support delay and individual footfalls.
+func compare_return(from:Vector3,kind:int,code:int):
+	var frames:Array[Vector3]=[]
+	var error:=0.
+	for auto_move in [true,false]:
+		send(from,kind,auto_move)
+		if not auto_move:
+			key(code)
+			key(code,false)
+		for i in 600:
+			g.movement(DT)
+			a.pose(DT)
+			var frame:=[a.position,shoe("ShoeL"),shoe("ShoeR")]
+			if auto_move:
+				frames.append_array(frame)
+			else:
+				for j in 3: error=maxf(error,frames[3*i+j].distance_to(frame[j]))
+		check(a.position.distance_to(g.return_mark)<.005,"missed ideal return "+str(from))
+	check(error<.0001,"manual return diverged by "+str(error)+" m from "+str(from))
+
+func interrupted_return(kind:int,phase:float,early:bool,dt:float):
+	send(Vector3(-2.,0.,5.6),kind,false)
+	key(KEY_D)
+	var r=a.recovery
+	for i in 360:
+		g.movement(dt)
+		a.pose(dt)
+		if r.progress>=phase: break
+	var old=a.footwork
+	var origin:Vector3=a.position
+	var feet:=[shoe("ShoeL"),shoe("ShoeR")]
+	var last:=feet.duplicate()
+	g.receiver=0
+	g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
+	g.plan()
+	check(not g.on_route() and not g.return_requested,"held return launched next shot")
+	key(KEY_D,false)
+	if early:
+		key(KEY_W)
+		key(KEY_W,false)
+	var peak:=0.
+	var slip:=0.
+	var age:=0.
+	while age<.32:
+		g.tick(dt,dt)
+		if g.on_route(): break
+		age+=dt
+		for j in 2:
+			var foot:=shoe("ShoeL" if j==0 else "ShoeR")
+			peak=maxf(peak,foot.distance_to(last[j])/dt)
+			if feet[j].y<=.111: slip=maxf(slip,feet[j].distance_to(foot))
+			last[j]=foot
+	var travel:float=origin.distance_to(a.position)
+	check(age>=.03 and travel>.003 and travel<.55,"missing or excessive step completion")
+	check(peak<14. and slip<.005,"interrupted foot popped or support slipped")
+	check(maxf(last[0].y,last[1].y)<.117,"split before both shoes landed")
+	check(last[0].distance_to(last[1])>.20,"gathered onto support shoe")
+	if not early:
+		var stop:Vector3=a.position
+		for i in 24: g.tick(dt,dt)
+		check(a.position.is_equal_approx(stop) and not g.on_route(),"kept returning without a new press")
+		key(KEY_W)
+		key(KEY_W,false)
+	check(g.on_route() and old!=a.footwork,"new direction lost after landing")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -73,9 +139,26 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	for dt in [DT,2.*DT]:
+		for kind in [F.CLEAR,F.SMASH]:
+			interrupted_return(kind,.18,false,dt)
+			interrupted_return(kind,.54,true,dt)
+			interrupted_return(kind,.73,false,dt)
+			interrupted_return(kind,1.25,true,dt)
+	send(Vector3(-2.,0.,5.6),F.CLEAR,false)
+	key(KEY_A)
+	key(KEY_A,false)
+	for i in 90: g.tick(DT,DT)
+	check(a.position.is_equal_approx(Vector3(-2.,0.,5.6)),"wrong tap started a return")
 	for x in [-1,0,1]:
 		for z in [-1,0,1]:
-			if x or z: sample(x,z,F.SMASH)
+			if not (x or z): continue
+			sample(x,z,F.SMASH)
+			var from:Vector3=g.BASE_MARK+Vector3(2.*x,0.,2.*z)
+			var across:=KEY_D if x<0 else KEY_A
+			var depth:=KEY_DOWN if z<0 else KEY_UP
+			compare_return(from,F.CLEAR,across if x else depth)
+			compare_return(from,F.SMASH,depth if z else across)
 	var slow:=sample(-1,0,F.CLEAR)
 	var regular:=sample(-1,0,F.DROP)
 	check(regular>slow,"ordinary chasse did not speed up from clear")
@@ -102,11 +185,15 @@ func run():
 	g.start_multi(g.MultiBall.ATTACK)
 	send(Vector3(-2.,0.,5.6),F.SMASH,false)
 	key(KEY_D)
-	key(KEY_W)
+	key(KEY_D,false)
 	g.multi.queue_feed(g)
 	for i in 120: g.tick(DT,DT)
 	check(a.position.x>-1.5 and a.position.z<5.1,"lost return across feed")
-	key(KEY_D,false)
+	send(Vector3(-2.,0.,5.6),F.SMASH,false)
+	g.multi.queue_feed(g)
+	key(KEY_W)
 	key(KEY_W,false)
+	for i in 120: g.tick(DT,DT)
+	check(a.position.x>-1.5 and a.position.z<5.1,"ignored tap between feeds")
 	print("Recovery tests failed: ",failures)
 	quit(int(failures>0))

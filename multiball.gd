@@ -248,7 +248,7 @@ func queue_feed(g,first:=false):
 		coach.position=mark
 		for a in g.players: a.pose(0.)
 	delay=maxf(1.12 if first else 1.00,coach.position.distance_to(mark)/4.6+.48)
-	if not first and g.assist: delay=maxf(delay,g.players[0].position.distance_to(g.BASE_MARK)/3.6+.66)
+	if not first: delay=maxf(delay,g.players[0].position.distance_to(g.BASE_MARK)/3.6+.66)
 	g.ball=F.new(coach.position+Vector3(-.3,1.18,.4),Vector3.ZERO)
 	g.arena.update_view(g,0.)
 

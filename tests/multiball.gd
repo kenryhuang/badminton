@@ -146,6 +146,16 @@ func smash_follow(side:int,manual:bool):
 	check(move>=left+.06 and move<left+.26 and g.rally>=4,"slow or missed net follow-up")
 	g.assist=true
 
+func check_feed_delay():
+	var delays:=[]
+	for assisted in [true,false]:
+		g.assist=assisted
+		g.start_multi(M.FOUR)
+		g.players[0].position=Vector3(-2.,0.,5.6)
+		g.multi.queue_feed(g)
+		delays.append(g.multi.delay)
+	check(delays[0]>1.4 and is_equal_approx(delays[0],delays[1]),"manual feed shortened recovery")
+
 func run():
 	g=load("res://tour.tscn").instantiate()
 	g.settings.file_path=""
@@ -154,6 +164,7 @@ func run():
 	g.set_physics_process(false)
 	tap(KEY_G)
 	check(g.multi!=null and g.multi.mode==0 and not g.menu.visible,"G menu")
+	check_feed_delay()
 	slice_targets()
 	var click:=InputEventMouseButton.new()
 	click.position=g.hud.training_rect(5).get_center()
