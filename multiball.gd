@@ -223,9 +223,11 @@ func coach_base()->Vector3:
 	return Vector3(0.,0.,-3.45)
 
 func queue_feed(g,first:=false):
-	g.players[0].adjustment=null
 	# A missed feed has no strike to release the wrong-way plant.
-	if g.players[0].footwork.hold_brake(): g.players[0].footwork.stop_span=0.
+	var w=g.players[0].footwork
+	if not w.finishing_step:
+		g.players[0].adjustment=null
+		if w.hold_brake(): w.stop_span=0.
 	var returning:bool=not first and g.receiver==1 and not g.aiming()
 	choose_feed()
 	g.phase=g.READY
@@ -267,6 +269,7 @@ func prepare_feed(g,dt:float):
 	for b in g.players:
 		if b.footwork.china_jump and b.footwork.active: g.advance_china(b,dt)
 		elif b==coach: b.move_to(feed_mark(),4.8,dt)
+		elif b.footwork.finishing_step: g.finish_missed_step(dt)
 		else: g.move_return(0,g.movement_keys(),dt)
 		b.step_balance(dt,false,source,source,0.)
 	g.ball.p=coach.position+Vector3(-.30,1.18,.4)

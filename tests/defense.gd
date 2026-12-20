@@ -342,6 +342,59 @@ func simultaneous_start():
 	tap(KEY_D)
 	check(g.aim==0. and g.on_route() and g.slot<0,"expired selection blocked start")
 
+func manual_smash_keys():
+	for gap in [.85,2.3]:
+		for lag in [-6,0,6]:
+			for direction in [KEY_LEFT,KEY_D]:
+				feed(F.SMASH,gap,5.8)
+				var origin:Vector3=a.position
+				for i in 12: g.tick(DT,DT)
+				press(KEY_K if lag<0 else direction)
+				for i in absi(lag): g.tick(DT,DT)
+				press(direction if lag<0 else KEY_K)
+				var wrong:bool=direction==KEY_LEFT
+				check(g.slot==2 and g.charging and g.aim==0.,"defensive chord lost stroke or steered")
+				check((g.wrong_step!=null)==wrong,"defensive chord ignored direction")
+				if lag<0: check(is_equal_approx(g.power,absf(lag)*DT/g.CHARGE_SECONDS),"lost early charge")
+				for i in 3: g.tick(DT,DT)
+				press(direction,false)
+				press(KEY_K,false)
+				var lift:=0.
+				for i in 80:
+					g.tick(DT,DT)
+					lift=maxf(lift,maxf(bone("ShoeL").y,bone("ShoeR").y))
+					if g.phase!=g.PLAY or g.rally: break
+				var dx:float=a.position.x-origin.x
+				check(lift>.13 and (dx<-.15 if wrong else dx>.05),"smash direction did not move the feet")
+				if wrong: check(g.rally==0,"wrong direction rescued the smash")
+	# A separate direction after the overlap window still aims a body block.
+	feed(F.SMASH,.85,5.8)
+	press(KEY_K)
+	for i in 10: g.tick(DT*.25,DT)
+	tap(KEY_A)
+	check(g.wrong_step==null and g.aim<0. and a.adjustment==null,"late steering became a step")
+	press(KEY_K,false)
+	# The shuttle can hit the floor during the split. Scoring is final,
+	# but either direction must still carry the player onto the next foot.
+	for direction in [KEY_A,KEY_D]:
+		feed(F.SMASH,2.3,5.8)
+		var origin:Vector3=a.position
+		for i in 48: g.tick(DT,DT)
+		press(KEY_K)
+		for i in 4: g.tick(DT,DT)
+		tap(direction)
+		press(KEY_K,false)
+		var w=a.footwork
+		for i in 20:
+			g.tick(DT,DT)
+			if g.phase==g.OVER: break
+		check(g.phase==g.OVER and w.finishing_step and g.rally==0,"miss truncated split")
+		var score=g.scores.duplicate()
+		for i in 80: g.tick(DT,DT)
+		var dx:float=a.position.x-origin.x
+		check(not w.finishing_step and (dx<-.15 if direction==KEY_A else dx>.15),"late step did not land")
+		check(g.scores==score and not w.struck,"late footwork changed the point")
+
 func compare_speed():
 	var previous:float=a.push_strength
 	for tired in [false,true]:
@@ -453,6 +506,7 @@ func run():
 		tap(KEY_J)
 		check(not g.on_route(),"ordinary feed")
 	simultaneous_start()
+	manual_smash_keys()
 	compare_speed()
 	for practice in [false,true]:
 		for side in 2:

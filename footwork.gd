@@ -25,16 +25,18 @@ class Adjustment:
 	var lead:=0
 	var age:=0.
 	var duration:=0.
+	var quick:=false
 	var shoes:Array[Vector3]=[]
 
-	func _init(a,direction:Vector3,step:Vector3,budget:float):
+	func _init(a,direction:Vector3,step:Vector3,budget:float,defending:=false):
 		origin=a.position
 		for bone in ["ShoeL","ShoeR"]:
 			shoes.append(a.rig.get_bone_global_pose(a.bones[bone]).origin)
-		if step.length()<.06 or budget<.15:
+		if step.length()<.06 or (budget<.15 and not defending):
 			lean=direction*.085
 			return
-		offset=step.limit_length(minf(.36,1.45*budget))
+		quick=defending
+		offset=step.limit_length(minf(.36,(1. if quick else 1.45)*budget))
 		lead=1 if offset.dot(shoes[1]-shoes[0])>=0. else -1
 		duration=minf(budget,.15+.30*offset.length())
 
@@ -51,7 +53,7 @@ class Adjustment:
 		if s==lead:
 			var u:=clampf(age/(duration*.9),0.,1.)
 			foot+=offset*1.25*smoothstep(0.,1.,u)
-			foot.y+=.065*sin(PI*u)
+			foot.y+=(.038 if quick else .065)*sin(PI*u)
 		return foot
 
 var active:=false
@@ -110,6 +112,7 @@ var china_entry:=-1.
 var china_speed:=0.
 var china_brake:=0.
 var defense:=false
+var finishing_step:=false
 var impact_at:=0.
 var start_weight:=Vector3.ZERO
 const DEFENSE_PLANT:=.048
@@ -1558,7 +1561,7 @@ func release_at()->float:
 
 func release(dt:float):
 	if not active: return
-	if hold_brake(): return
+	if finishing_step or hold_brake(): return
 	if china_jump and age<land_at+air_brake: return
 	recovery=minf(1.,recovery+dt*5.4)
 	# Keep the racket foot loaded until the player has pushed away.

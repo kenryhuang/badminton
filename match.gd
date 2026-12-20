@@ -535,6 +535,8 @@ func remember_start(key:int):
 # a simultaneous stroke is consumed until its next press.
 func start_aim():
 	if aiming(): return
+	# An incorrect start still owns its movement keys until braking.
+	if wrong_step!=null or queued_wrong_key!=0: return
 	if foot_phase==FootPhase.FREE:
 		foot_phase=FootPhase.WAIT if receiver==0 else FootPhase.RECOVER
 	if start_key in STEER_KEYS or ARROW_AIM.has(start_key):
@@ -814,6 +816,10 @@ func plan_running_contact(index:int)->bool:
 	if index==0: route_name=top.label if planned_hand>0 else "反手转身"
 	return true
 
+func defense_opening(index:int)->float:
+	var strength:float=players[index].push_strength*Stamina.speed_factor(stamina_ratio(index))
+	return clampf(.078/sqrt(strength),.068,.115)
+
 # Scan the incoming path, not the eventual floor mark. The arm may
 # prepare during the push, so their time requirements overlap.
 func try_defense(index:int)->bool:
@@ -823,8 +829,7 @@ func try_defense(index:int)->bool:
 	if index==0 and jump_order: return false
 	var center:Vector3=a.reach_center()
 	var radius:float=a.reach_radius
-	var strength:float=a.push_strength*Stamina.speed_factor(stamina_ratio(index))
-	var opening:=clampf(.078/sqrt(strength),.068,.115)
+	var opening:=defense_opening(index)
 	if index==1: opening=maxf(opening,ai_split_delay())
 	var speed:float=Athlete.STEP_SPEED*run_speed(index)/5.58*a.push_strength
 	var now:float=ball.elapsed+delay
@@ -834,10 +839,13 @@ func try_defense(index:int)->bool:
 	var limit:float=a.step_limit()
 	var attempt:=false
 	var central:bool=absf(landing.x-center.x)<Athlete.Footwork.CENTRAL_HALF_WIDTH and a.covers(landing)
+	# Once below playable height, the last sample can still orient a
+	# manual rescue. Its minimum travel time runs beyond the point.
+	var late_start:bool=index==0 and not assist and not inspecting_split() and not a.footwork.hold_brake()
 	for sample in defense_samples:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-now
-		if eta<=0.: continue
+		if eta<=0. and not (late_start and sample[2]==defense_samples[-1][2]): continue
 		var delta:=Athlete.Footwork.flat(p-center)
 		var gap:=delta.length()
 		# A drive through the torso needs no lunge. Later, compact samples
@@ -1228,6 +1236,7 @@ func _input(event):
 		if phase==PLAY or (phase==READY and server==0):
 			if phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT:
 				if (wrong_step!=null or queued_wrong_key!=0 or waiting_stationary) and matches_landing(key):
+					start_key=0
 					steer_keys.clear()
 					read_direction(key)
 					return
@@ -1235,11 +1244,19 @@ func _input(event):
 					var pending:=start_key
 					var held:=START_CHORD-start_left
 					start_key=0
-					if matches_landing(key):
-						read_direction(key)
-						begin_charge(SLOTS.find(pending))
-						power=held/CHARGE_SECONDS
-						return
+					# A close defensive shot can already be charging. Recompute
+					# the stance from the step, preserving real key-down time.
+					if aiming(): clear_choice()
+					press_direction(key)
+					read_direction(key)
+					if wrong_step==null and queued_wrong_key==0: steer_keys.erase(key)
+					begin_charge(SLOTS.find(pending))
+					power=held/CHARGE_SECONDS
+					return
+				if wrong_step!=null and not assist:
+					press_direction(key)
+					read_direction(key)
+					return
 			press_direction(key)
 			if aiming():
 				start_key=0
@@ -1288,8 +1305,13 @@ func _input(event):
 				# Accept a reversed chord without locking a stationary stroke.
 				remember_start(key)
 				return
+			# On a body smash, allow the same overlapping chord as on a
+			# wide smash without delaying a block played without a step.
+			var close_start:=not assist and receiver==0 and close_ball and slot<0 and not defense_samples.is_empty() \
+				and not jump_order and not waiting_to_land and players[0].adjustment==null
 			start_key=0
 			begin_charge(SLOTS.find(key))
+			if close_start: remember_start(key)
 		elif receiver==0 and close_ball and wrong_step==null:
 			close_jump=true
 			resolve_jump()
@@ -1524,6 +1546,9 @@ func begin_misread(key:int,hold:bool):
 		if held.length_squared()>1. and held.dot(axis)>0.: axis=held.normalized()
 		room=misread_room(a.position,axis)
 	wrong_step.begin_wrong_step(a,axis,room)
+	if not assist and not inspecting_split() and not defense_samples.is_empty():
+		wrong_step.split_time=defense_opening(0)
+		wrong_step.drive_start=wrong_step.split_time
 	wrong_hold=hold
 	correction_key=0
 	correction_hold=false
@@ -1540,7 +1565,7 @@ func advance_misread(dt:float):
 	if wrong_hold and correction_key==0:
 		w.update(a,dt,landing,a.position,1.,0.)
 		return
-	var held:=correction_key==0 and not aiming() and movement_keys().dot(w.direction)>0.
+	var held:=correction_key==0 and movement_keys().dot(w.direction)>0.
 	var room:float=misread_room(a.position,w.direction) if w.pattern!=Athlete.Footwork.DIRECT else a.position.distance_to(manual_mark(a.position,w.direction))
 	var settled:=w.advance_wrong_step(a,dt,held,landing-a.reach_center(),run_speed(0),room)
 	if locked_hand==0 and not inspecting_split():
@@ -1548,6 +1573,7 @@ func advance_misread(dt:float):
 		if hand!=planned_hand or wants_round_head(a,hand)!=round_head: plan_stance(hand)
 	if not settled: return
 	wrong_step=null
+	if not inspecting_split(): steer_keys.clear()
 	a.approaching=false
 	if not inspecting_split(): close_ball=a.covers(landing)
 	if correction_key!=0:
@@ -1612,9 +1638,13 @@ func adjust_close(a,from_brake:bool):
 		step=gap-(gap-step).limit_length(gap.length())
 		step=manual_mark(a.position,step)-a.position
 	var budget:float=meet-ball.elapsed-delay-.08
+	# A short block and the receiving step can happen together. The
+	# forward swing already sets a lower bound on time to contact.
+	var quick:=not defense_samples.is_empty() and (budget<.15 or meet>=9.)
+	if quick: budget=FORWARD_SWING if meet>=9. else maxf(FORWARD_SWING,meet-ball.elapsed-delay)
 	# Even without time for a step, keep the planted feet after braking.
 	if budget>.06 or from_brake:
-		a.adjustment=Athlete.Footwork.Adjustment.new(a,close_direction,step,budget)
+		a.adjustment=Athlete.Footwork.Adjustment.new(a,close_direction,step,budget,quick)
 
 # Assistance supplies the start signal only. A manual tap or drill uses
 # the same split, hand selection and stride plan from the current feet.
@@ -2334,6 +2364,13 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 	return [kind,strength,steer,depth]
 
 func finish(fault:bool,reason:String):
+	# Scoring ends immediately. A late defensive push still needs to land.
+	if receiver==0 and not assist and (not split_only or multi!=null):
+		var w=players[0].footwork
+		var step=players[0].adjustment
+		if wrong_step!=null or (on_route() and w.defense and w.age<w.land_at) or (step!=null and step.quick):
+			w.finishing_step=true
+			foot_phase=FootPhase.WAIT
 	if multi:
 		if receiver==1 and fault:
 			multi.valid=false
@@ -2358,6 +2395,27 @@ func finish(fault:bool,reason:String):
 	for a in players:
 		a.prep=0
 		a.approaching=false
+
+func finish_missed_step(dt:float):
+	var a=players[0]
+	var w=a.footwork
+	if a.adjustment!=null:
+		var step=a.adjustment
+		step.advance(a,dt)
+		if step.age>=step.duration:
+			step.age+=dt
+			if step.age>=step.duration+.12:
+				a.adjustment=null
+				w.finishing_step=false
+	elif w.defense:
+		w.advance_defense(a,dt)
+		w.update(a,dt,intercept,destination,0.,run_speed(0))
+		w.finishing_step=w.age<w.land_at+.055
+	else:
+		var room:=misread_room(a.position,w.direction)
+		if w.advance_wrong_step(a,dt,false,landing-a.reach_center(),run_speed(0),room):
+			w.finishing_step=false
+			w.stop_span=0.
 
 func playback_rate()->float:
 	return .25 if review_swing else speed
@@ -2412,10 +2470,11 @@ func tick(dt:float,wall_dt:float=-1):
 	var before_opponent:Vector3=players[1].position
 	update_jump(dt)
 	if phase==OVER:
+		if players[0].footwork.finishing_step: finish_missed_step(dt)
 		for a in players:
 			if a.footwork.china_jump and a.footwork.active: advance_china(a,dt)
 			elif a.landing_span>0.: a.step_balance(dt,false,intercept,landing,0.)
-	if aiming():
+	if aiming() and wrong_step==null and queued_wrong_key==0:
 		for key in steer_keys:
 			steer_keys[key]+=held
 			if steer_keys[key]>HOLD_DELAY: adjust_angle(key,held)

@@ -1085,6 +1085,10 @@ func pose(dt:float,jump_planned:=false):
 	adjustment_weight=0.
 	if adjustment!=null and not jump_active:
 		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
+		if footwork.finishing_step:
+			adjustment_weight=1.-smoothstep(0.,.12,adjustment.age-adjustment.duration)
+		elif adjustment.quick and approaching:
+			adjustment_weight=smoothstep(.0,.078,time_to)*(1.-jump_legs)
 	if recovery.active or adjustment_weight>0.:
 		# Flex the supporting knee instead of pulling a planted ankle along.
 		for i in 2:

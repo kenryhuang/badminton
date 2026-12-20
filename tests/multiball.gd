@@ -156,6 +156,31 @@ func check_feed_delay():
 		delays.append(g.multi.delay)
 	check(delays[0]>1.4 and is_equal_approx(delays[0],delays[1]),"manual feed shortened recovery")
 
+func missed_smash_step():
+	tap(KEY_6)
+	g.multi.rng.seed=34
+	var player=g.players[0]
+	var lines:={}
+	for i in 4:
+		for j in 320:
+			if g.phase==g.PLAY: break
+			g.tick(DT,DT)
+		lines[g.multi.label]=true
+		var start:float=player.position.x
+		var side:=signf(start-g.landing.x)
+		for j in 34: g.tick(DT,DT)
+		tap(KEY_A if side<0. else KEY_D)
+		tap(KEY_K)
+		var w=g.wrong_step
+		check(w!=null and g.slot==2 and g.aim==0.,"missed wrong-way smash start")
+		if w==null: return
+		for j in 120:
+			g.tick(DT,DT)
+			if g.phase==g.READY and not w.finishing_step: break
+		check(g.phase==g.READY and g.multi.hits==0,"wrong step altered feed result")
+		check((player.position.x-start)*side>.15 and w.stop_age>0. and not w.finishing_step,"refeed cut the step short")
+	check(lines.size()==4,"missed smash line")
+
 func run():
 	g=load("res://tour.tscn").instantiate()
 	g.settings.file_path=""
@@ -199,6 +224,7 @@ func run():
 	check(g.on_route(),"manual start missed")
 	tap(KEY_R)
 	check(g.multi.mode==5 and g.multi.feeds==0,"reset")
+	missed_smash_step()
 	tap(KEY_G)
 	check(g.multi==null and not g.split_only and g.scores==[4,7] and g.energy==energy,"drill leaked into match")
 	tap(KEY_G,true)
