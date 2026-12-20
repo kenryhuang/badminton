@@ -148,9 +148,15 @@ func recover(auto_move:bool):
 	check(g.matches_landing(KEY_RIGHT) and not g.on_route() and player.footwork==previous,"held return started the next shot")
 	key(KEY_RIGHT,false)
 	key(KEY_RIGHT)
-	check(g.on_route() and player.footwork!=previous and player.footwork.entry_speed>0.,"fresh running split lost speed")
-	var route=player.footwork
 	key(KEY_RIGHT,false)
+	# The right tap now also returns forward. This reply goes behind
+	# the runner, so the existing reversal brake precedes the split.
+	check(previous.coast_time>0. and g.waiting_to_land,"missing diagonal return brake")
+	for i in ceili(previous.coast_time/DT)+1:
+		if g.on_route(): break
+		advance(1)
+	check(g.on_route() and player.footwork!=previous and player.footwork.entry_speed==0.,"fresh reversal did not start from rest")
+	var route=player.footwork
 	advance(24)
 	check(g.on_route() and player.footwork==route,"release cancelled running split")
 

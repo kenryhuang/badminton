@@ -66,6 +66,27 @@ func sample(x:int,z:int,kind:int)->float:
 		print(F.NAMES[kind]," first ",first," peak ",peak," right swings ",plants)
 	return peak
 
+# Releasing the direction before the first tick must still produce the
+# automatic return, including its support delay and individual footfalls.
+func compare_return(from:Vector3,kind:int,code:int):
+	var frames:Array[Vector3]=[]
+	var error:=0.
+	for auto_move in [true,false]:
+		send(from,kind,auto_move)
+		if not auto_move:
+			key(code)
+			key(code,false)
+		for i in 600:
+			g.movement(DT)
+			a.pose(DT)
+			var frame:=[a.position,shoe("ShoeL"),shoe("ShoeR")]
+			if auto_move:
+				frames.append_array(frame)
+			else:
+				for j in 3: error=maxf(error,frames[3*i+j].distance_to(frame[j]))
+		check(a.position.distance_to(g.return_mark)<.005,"missed ideal return "+str(from))
+	check(error<.0001,"manual return diverged by "+str(error)+" m from "+str(from))
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -73,9 +94,20 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	send(Vector3(-2.,0.,5.6),F.CLEAR,false)
+	key(KEY_A)
+	key(KEY_A,false)
+	for i in 90: g.tick(DT,DT)
+	check(a.position.is_equal_approx(Vector3(-2.,0.,5.6)),"wrong tap started a return")
 	for x in [-1,0,1]:
 		for z in [-1,0,1]:
-			if x or z: sample(x,z,F.SMASH)
+			if not (x or z): continue
+			sample(x,z,F.SMASH)
+			var from:Vector3=g.BASE_MARK+Vector3(2.*x,0.,2.*z)
+			var across:=KEY_D if x<0 else KEY_A
+			var depth:=KEY_DOWN if z<0 else KEY_UP
+			compare_return(from,F.CLEAR,across if x else depth)
+			compare_return(from,F.SMASH,depth if z else across)
 	var slow:=sample(-1,0,F.CLEAR)
 	var regular:=sample(-1,0,F.DROP)
 	check(regular>slow,"ordinary chasse did not speed up from clear")
@@ -102,11 +134,15 @@ func run():
 	g.start_multi(g.MultiBall.ATTACK)
 	send(Vector3(-2.,0.,5.6),F.SMASH,false)
 	key(KEY_D)
-	key(KEY_W)
+	key(KEY_D,false)
 	g.multi.queue_feed(g)
 	for i in 120: g.tick(DT,DT)
 	check(a.position.x>-1.5 and a.position.z<5.1,"lost return across feed")
-	key(KEY_D,false)
+	send(Vector3(-2.,0.,5.6),F.SMASH,false)
+	g.multi.queue_feed(g)
+	key(KEY_W)
 	key(KEY_W,false)
+	for i in 120: g.tick(DT,DT)
+	check(a.position.x>-1.5 and a.position.z<5.1,"ignored tap between feeds")
 	print("Recovery tests failed: ",failures)
 	quit(int(failures>0))

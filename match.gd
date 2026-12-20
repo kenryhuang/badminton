@@ -146,6 +146,7 @@ var jump_hint:=""
 var last_jump:=false
 var steer_keys:Dictionary={}
 # A recovery key is consumed at opponent contact. A fresh press owns the next split.
+var return_requested:=false
 var close_ball:=false
 var awaiting_direction:=false
 var queued_wrong_key:=0
@@ -332,10 +333,20 @@ func run_speed(i:int)->float:
 	var base:float=profiles[i].speed if tour else (5.58 if i==0 else 3.7)
 	return base*Stamina.speed_factor(stamina_ratio(i))
 
+func press_direction(key:int):
+	steer_keys[key]=0.
+	if assist or receiver!=1 or foot_phase!=FootPhase.RECOVER or aiming(): return
+	var a=players[0]
+	if not a.footwork.struck: return
+	# Either component of a diagonal return commits the full automatic path.
+	var direction:Vector3=MOVE_AXIS[ARROW_AIM.get(key,key)]
+	if direction.dot(a.recovery.target-a.position)>.001: return_requested=true
+
 func move_return(i:int,manual:Vector3,dt:float):
 	var a=players[i]
 	var r=a.recovery
 	var auto_move:=i==1 or (assist and foot_phase!=FootPhase.FREE)
+	if return_requested and foot_phase==FootPhase.RECOVER: auto_move=true
 	var rate:=run_speed(i)
 	var gain:float=a.footwork.return_gain(a.strike_age) if a.footwork.struck else 1.
 	if a.position.y>.001 or a.jump_active: return
@@ -388,6 +399,7 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO)->
 	return base*Stamina.power_factor(stamina_ratio(i),kind)
 
 func reset(keep_stamina:=false):
+	return_requested=false
 	wrong_step=null
 	awaiting_direction=false
 	if not tour and not split_only and not keep_stamina: energy.fill(1.)
@@ -1132,7 +1144,7 @@ func multi_input(key:int)->bool:
 		return true
 	if phase!=READY: return false
 	if key in STEER_KEYS or ARROW_AIM.has(key):
-		if multi.mode!=MultiBall.MENU: steer_keys[key]=0.
+		if multi.mode!=MultiBall.MENU: press_direction(key)
 		return true
 	return key in SLOTS
 
@@ -1227,7 +1239,7 @@ func _input(event):
 						begin_charge(SLOTS.find(pending))
 						power=held/CHARGE_SECONDS
 						return
-			steer_keys[key]=0.0
+			press_direction(key)
 			if aiming():
 				start_key=0
 				adjust_angle(key,0.0)
@@ -1607,6 +1619,7 @@ func start_approach(hold_split:=false):
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
+	return_requested=false
 	close_ball=false
 	waiting_stationary=false
 	start_key=0
