@@ -1,0 +1,486 @@
+extends SceneTree
+const F=preload("res://flight.gd")
+const DT:=1./120.
+var g
+var a
+var errors:=0
+var trials:=0
+func _initialize(): call_deferred("run")
+
+func check(ok:bool,msg:String):
+	if not ok:
+		push_error(msg)
+		errors+=1
+
+func press(code:int,down:=true,shift:=false):
+	var e:=InputEventKey.new()
+	e.keycode=code
+	e.pressed=down
+	e.shift_pressed=shift
+	g._input(e)
+
+func tap(code:int):
+	press(code)
+	press(code,false)
+
+func feed(kind:int,x:float,z:float,team:=0,auto:=false,preselect:=false):
+	g.reset()
+	g.assist=auto
+	g.phase=g.PLAY
+	g.receiver=team
+	g.random.seed=343
+	a=g.players[team]
+	a.serving=false
+	a.position=Vector3(-x,0.,z)*a.side
+	a.pose(0.)
+	if preselect:
+		g.receiver=1
+		tap(KEY_K)
+		g.receiver=0
+	var origin:=Vector3(0.,2.42 if kind==F.SMASH else 1.68,-4.5*a.side)
+	g.ball=F.shot(origin,kind,-a.side,0.,0.,.60)
+	g.plan(kind)
+
+func bone(key:String)->Vector3:
+	return a.rig.get_bone_global_pose(a.bones[key]).origin
+
+func heel_point()->Vector3:
+	var shoe:Transform3D=a.rig.get_bone_global_pose(a.bones.ShoeR)
+	var basis:Basis=shoe.basis*a.rest[a.bones.ShoeR].transposed()
+	return a.to_global(shoe.origin+basis*Vector3(0.,-a.Footwork.FLOOR,a.Footwork.HEEL_BACK))
+
+func knee_angle()->float:
+	var knee:=bone("CalfR")
+	return rad_to_deg((bone("ThighR")-knee).angle_to(bone("ShoeR")-knee))
+
+func take(kind:int,x:float,z:float,code:=KEY_J,team:=0,auto:=false,dt:=DT):
+	feed(kind,x,z,team,auto)
+	var start:Vector3=a.reach_center()
+	var tag:="%s x%.2f z%.2f team%d"%[F.NAMES[kind],x,z,team]
+	if team==0:
+		for i in 5: g.tick(DT,DT)
+		if not auto:
+			check(not g.on_route() and start.distance_to(a.position)<.001,"moved before key "+tag)
+			tap(KEY_LEFT if x<0. else KEY_RIGHT)
+		var route=a.footwork
+		tap(code)
+		check(route==a.footwork,"stroke restarted the approach "+tag)
+	var w=a.footwork
+	check(w.defense and w.active,"no step "+tag)
+	if not w.defense: return
+	var target:Vector3=g.destination
+	var stride:=target-start
+	var line:Vector3=g.intercept-start
+	line.y=0.
+	check(stride.normalized().dot(line.normalized())>.999 and stride.length()<=a.step_limit()+.001,"stride "+tag)
+	if kind==F.DRIVE and z==3.5 and absf(x)==2.3:
+		check(g.landing.z>z and stride.z<0.,"chased floor mark "+tag)
+	if team==0:
+		tap(KEY_F)
+		check(g.one_step_return(0) and not g.jump_order and w==a.footwork,"second push "+tag)
+	var ready:=false
+	var airborne:=false
+	for i in 320:
+		g.tick(dt,dt)
+		if g.rally or g.phase==g.OVER: break
+		if w.age<w.split_time: check(a.position.distance_to(start)<.001,"early shift "+tag)
+		if w.age>w.drive_start and bone("ShoeR").y>.14: airborne=true
+		if airborne:
+			if a.prep>.75: ready=true
+			check(heel_point().y>.003,"early heel "+tag)
+	check(ready and w.struck and g.rally==1,"missed preparation or contact "+tag)
+	check(heel_point().y>.012 and a.position.distance_to(target)<.003,"impact stance "+tag)
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.005,"racket miss "+tag)
+	var elapsed:=0.
+	while elapsed<.10 and heel_point().y>.001:
+		g.tick(dt,dt)
+		elapsed+=dt
+	check(elapsed>=.025 and elapsed<=.07,"heel timing "+tag)
+	print(tag," step ",stride," heel delay ",elapsed)
+	trials+=1
+
+func landing_depth(ball)->float:
+	for i in 1200:
+		ball.step()
+		if ball.hit_net: return 0.
+		if ball.landed: return -ball.p.z
+	return -1.
+
+func check_return(kind:int,tag:String):
+	var p:Vector3=g.intercept
+	var prior:=0.
+	var speed:=0.
+	for strength in [.10,.25,.55,.75,1.]:
+		var flight=g.player_flight(p,kind,strength)
+		var launch:float=flight.v.length()
+		var depth:=landing_depth(flight)
+		var gap:float=flight.net_height-F.tape(p.x)
+		check(gap>.025 and gap<.19,"tape clearance "+tag+" "+str(strength))
+		check(depth>prior and depth<g.Court.HALF_LENGTH and launch>speed,"power and depth "+tag)
+		prior=depth
+		speed=launch
+		if strength==.55:
+			print(tag," ",F.NAMES[kind]," height %.2f gap %.2f depth %.2f"%[p.y,gap,depth])
+	var high:=Vector3(p.x,1.70,p.z)
+	var high_shot=g.player_flight(high,kind,.55)
+	var low_shot=g.player_flight(p,kind,.55)
+	check(high_shot.v.normalized().y<low_shot.v.normalized().y,"contact pitch "+tag)
+	if kind==F.DRIVE:
+		check(high_shot.v.length()>low_shot.v.length(),"drive speed by height "+tag)
+		var raised=g.stroke_flight(0,high,kind,1.,0.,1.,true,1)
+		check(landing_depth(raised)>g.Court.HALF_LENGTH,"overhit suppressed "+tag)
+	else:
+		var pressed=g.stroke_flight(0,p,kind,.55,0.,-1.,true)
+		check(landing_depth(pressed)==0. and pressed.hit_net,"net fault suppressed "+tag)
+
+func drill(number:int,code:int,auto:bool):
+	g.assist=auto
+	tap(KEY_1+number-1)
+	a=g.players[0]
+	for i in 30: g.tick(DT,DT)
+	var tag:="G%d key %d assist %s"%[number,code,auto]
+	check(g.inspecting_split() and g.foot_phase==g.FootPhase.WAIT,"preview "+tag)
+	tap(code)
+	check(not g.on_route() and g.slot<0 and not g.drill_playing,"stroke started drill "+tag)
+	tap(KEY_LEFT if number%2 else KEY_RIGHT)
+	var w=a.footwork
+	check(w.defense and g.slot<0 and not g.charging,"direction should only start feet "+tag)
+	tap(code)
+	check(w==a.footwork,"restarted feet "+tag)
+	check(g.defense_drill and g.drill_playing and w.defense and g.slot==g.SLOTS.find(code),"trigger "+tag)
+	if not w.defense: return
+	var hand:=1 if number%2==0 else -1
+	check(g.locked_hand==hand and w.push==-hand,"split direction "+tag)
+	check(w.parallel and g.players[1].struck_kind==(F.SMASH if number>=7 else F.DRIVE),"lateral feed "+tag)
+	if number>=7:
+		check(absf(g.intercept.x)>2.4 and g.intercept.y<.9,"wide low smash "+tag)
+	else:
+		check(absf(g.intercept.x)<2.4 and g.intercept.y>1.25,"side drive "+tag)
+	check(g.landing.z<6.7 and absf(g.landing.x)<2.59 and g.launch>=100.,"feed "+tag)
+	var target:Vector3=g.intercept
+	var velocity:Vector3=g.player_flight(target,g.selected,g.power).v
+	if code in [KEY_K,KEY_L]: check_return(F.DRIVE if code==KEY_L else F.BLOCK,tag)
+	var prepared:=false
+	for i in 100:
+		g.tick(DT,DT)
+		if g.rally: break
+		if w.age>w.drive_start and a.prep>.75: prepared=true
+	check(velocity.distance_to(g.ball.v)<.01,"flight preview "+tag)
+	check(g.rally==1 and prepared and g.start.distance_to(target)<.005,"contact "+tag)
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.005 and heel_point().y>.012,"impact pose "+tag)
+	for i in 6: g.tick(DT,DT)
+	var heel:=heel_point()
+	var knee:=knee_angle()
+	var hip:=bone("Hip")
+	check(absf(heel.y)<.004 and bone("ShoeR").y>.12,"heel first "+tag)
+	check((bone("ShoeR")-bone("ShoeL")).dot(w.reach)>1. and (bone("ShoeR")-hip).dot(w.reach)>.50,"right lunge "+tag)
+	for i in 12:
+		g.tick(DT,DT)
+		check(heel.distance_to(heel_point())<.007,"heel slide "+tag)
+	check(bone("ShoeR").y<.113 and knee_angle()<knee-12.,"knee braking "+tag)
+	check(hip.y-bone("Hip").y>.04 and (bone("Hip")-hip).dot(w.reach)>.045,"no weight transfer "+tag)
+	for i in 80: g.tick(DT,DT)
+	check(g.rally==1 and g.drill_done() and g.showing_drill(),"freeze "+tag)
+	tap(KEY_SPACE)
+	check(g.inspecting_split() and g.drill_number==number and g.defense_drill and g.rally==0,"retry "+tag)
+	tap(KEY_LEFT if hand<0 else KEY_RIGHT)
+	check(a.footwork.defense and g.on_route() and g.slot<0,"retry needs another stroke "+tag)
+	trials+=1
+
+func charge(number:int,code:int,frames:int,slow:bool):
+	g.review_swing=slow
+	tap(KEY_1+number-1)
+	tap(KEY_LEFT if number%2 else KEY_RIGHT)
+	press(code)
+	var rate:float=g.playback_rate()
+	var tag:="charge G%d key%d frames%d rate%.2f"%[number,code,frames,rate]
+	check(g.charging and g.power==0.,tag+" start")
+	for i in frames: g.tick(DT*rate,DT)
+	press(code,false)
+	var expected:=minf(1.,frames*DT/g.CHARGE_SECONDS)
+	check(not g.charging and absf(g.power-expected)<.0001,tag+" release")
+	for i in 1200:
+		if g.rally: break
+		g.tick(DT*rate,DT)
+	check(g.rally==1 and absf(g.last_power-expected)<.0001,tag+" impact")
+	g.review_swing=false
+
+# Sample the actual skinned arm on the lateral drive, including the
+# last frame in flight and the hand roll through the contact frame.
+func drive_arm(dt:float,full:bool):
+	tap(KEY_6)
+	a=g.players[0]
+	for i in 30: g.tick(DT,DT)
+	tap(KEY_RIGHT)
+	if full: press(KEY_L)
+	else: tap(KEY_L)
+	var previous:=Basis.IDENTITY
+	var last_elbow:=Quaternion.IDENTITY
+	var last_tip:=Vector3.ZERO
+	var roll:=0.
+	var phases:=0
+	for frame in ceili(.65/dt):
+		g.tick(dt,dt*4. if full else dt)
+		var t:float=a.stroke_time
+		if t<-.18: continue
+		var shoulder:=bone("ArmR")
+		var elbow:=bone("WristR")
+		var wrist:=bone("Grip")
+		var socket:Basis=a.rig.get_bone_global_pose(a.bones["Grip"]).basis
+		var joint:Quaternion=a.rig.get_bone_global_pose(a.bones["ElbowR"]).basis.get_rotation_quaternion()
+		var hand:int=a.bones["HandR"]
+		var palm:Basis=a.rig.get_bone_global_pose(hand).basis*a.rest[hand].transposed()
+		var tip:=wrist+socket.y*.535
+		var angle:=rad_to_deg((shoulder-elbow).angle_to(wrist-elbow))
+		check(palm.x.dot(socket.z)>.999 and -palm.y.dot((wrist-elbow).normalized())>.999,"drive grip detached")
+		if last_tip!=Vector3.ZERO:
+			check(previous.get_rotation_quaternion().angle_to(socket.get_rotation_quaternion())<dt*68.,"drive grip flipped")
+			check(last_elbow.angle_to(joint)<dt*38.,"drive elbow flipped")
+			if t>=-.035 and t<=.027:
+				check(tip.z<last_tip.z,"drive reversed during release")
+				roll+=previous.z.slide(-palm.y).signed_angle_to(socket.z,-palm.y)
+		if t>=-.116 and t<=-.098:
+			phases|=1
+			check(shoulder.y-elbow.y>0. and shoulder.y-elbow.y<.042 and elbow.x-shoulder.x>.31,"drive elbow not opened")
+			check(absf(angle-130.)<4. and socket.y.y>.90,"drive arm angle or upright racket")
+			check(shoulder.z-bone("ArmL").z>.19,"drive chest did not open")
+		if t>=-.057 and t<=-.045:
+			phases|=2
+			check(tip.z>wrist.z+.24 and socket.z.y<-.85,"missing backward racket layback")
+		if t==0.:
+			phases|=4
+			check(g.rally==1 and a.struck_kind==F.DRIVE and a.struck_hand==1,"drive contact")
+			check(a.to_global(tip).distance_to(g.start)<.003 and socket.z.z>.87,"drive face or contact")
+			check(absf(angle-130.)<8. and shoulder.y-elbow.y<.07,"dropped drive elbow")
+		if t>.03:
+			check(roll<deg_to_rad(-85.) and tip.z<wrist.z-.30,"forearm did not pronate through drive")
+			break
+		previous=socket
+		last_elbow=joint
+		last_tip=tip
+	if full: press(KEY_L,false)
+	check(phases==7,"skipped drive pose")
+
+func diagonal(number:int,code:int,practice:bool):
+	var side:=1 if number%2==0 else -1
+	var smash:=number>=7
+	g.split_only=practice
+	if practice:
+		press(KEY_1+number-1,true,true)
+		press(KEY_1+number-1,false)
+	else:
+		feed(F.SMASH if smash else F.DRIVE,side*1.52,4.75)
+		var origin:=Vector3(0.,2.6 if smash else 1.71,-5.45)
+		g.ball=F.shot(origin,F.SMASH if smash else F.DRIVE,-1,0.,0.,.30 if smash else .36)
+		g.plan(F.SMASH if smash else F.DRIVE)
+		for i in 8: g.tick(DT,DT)
+	tap(KEY_W)
+	var original=a.footwork
+	for i in 4: g.tick(DT,DT)
+	tap(code)
+	check(a.footwork==original and original.age>0.,"lost split while selecting")
+	var tag:="front %d %s drill %s"%[number,OS.get_keycode_string(code),practice]
+	var w=a.footwork
+	var start:Vector3=a.position
+	check(g.landing.z<start.z and w.defense and w.diagonal_front and w.push==-side,"split "+tag)
+	check(g.destination.z<start.z and (g.destination.x-start.x)*side>0. and g.locked_hand==side,"direction "+tag)
+	var prepared:=false
+	for i in 150:
+		var prev:Vector3=a.reach_center()
+		g.tick(DT,DT)
+		check(a.reach_center().distance_to(prev)<=a.STEP_SPEED*DT+.0001,"step speed "+tag)
+		if w.age<w.drive_start: check(a.position==start,"early displacement "+tag)
+		if g.rally or g.phase!=g.PLAY: break
+		if w.age>w.drive_start and a.prep>.75: prepared=true
+	check(prepared and g.rally==1 and w.struck and a.covers(g.start),"live contact "+tag)
+	check(heel_point().y>.005 and a.to_global(a.sweet_spot).distance_to(g.start)<.005,"heel and strings "+tag)
+	trials+=1
+
+func late_attempt(tag:String):
+	var w=a.footwork
+	check(g.on_route() and w.defense,"missing rescue "+tag)
+	for i in 120:
+		var prev:Vector3=a.reach_center()
+		g.tick(DT,DT)
+		check(a.reach_center().distance_to(prev)<=a.STEP_SPEED*DT+.0001,"rushed step "+tag)
+		if g.rally or g.phase!=g.PLAY: break
+	check(g.rally==0 and g.phase==g.OVER and not w.struck,"guaranteed late hit "+tag)
+
+func simultaneous_start():
+	for drill in [false,true]:
+		for first_shot in [false,true]:
+			for direction in [KEY_D,KEY_RIGHT]:
+				if drill:
+					g.split_feed(5,g.DrillFeed.LIVE)
+				else:
+					feed(F.DRIVE,2.3,3.5)
+				var first:int=KEY_K if first_shot else direction
+				var second:int=direction if first_shot else KEY_K
+				press(first)
+				for i in 3: g.tick(DT,DT)
+				press(second)
+				var w=a.footwork
+				check(g.on_route() and w.defense and g.one_step_return(0),"simultaneous press missed the step")
+				check(g.slot==2 and g.charging and g.aim==0.,"start direction changed shot")
+				for i in 4: g.tick(DT,DT)
+				press(first,false)
+				press(second,false)
+				check(not g.charging and g.power>0. and g.aim==0.,"lost simultaneous charge")
+				for i in 100:
+					g.tick(DT,DT)
+					if g.rally or g.phase==g.OVER: break
+				check(w.struck and g.rally==1,"missed simultaneous return")
+	g.split_only=false
+	feed(F.DRIVE,2.3,3.5)
+	press(KEY_K)
+	for i in 10: g.tick(DT*.25,DT)
+	tap(KEY_D)
+	check(g.aim==0. and g.on_route() and g.slot<0,"expired chord consumed the new direction")
+	press(KEY_K,false)
+	feed(F.DRIVE,2.3,3.5)
+	tap(KEY_K)
+	tap(KEY_D)
+	check(g.aim==0. and g.on_route() and g.slot<0,"expired selection blocked start")
+
+func compare_speed():
+	var previous:float=a.push_strength
+	for tired in [false,true]:
+		feed(F.SMASH,2.3,5.8)
+		a.push_strength=.75 if tired else 1.
+		g.energy[0]=0. if tired else 1.
+		for i in 10: g.tick(DT,DT)
+		tap(KEY_D)
+		tap(KEY_K)
+		var w=a.footwork
+		check(w.defense and w.reach.z<0.,"forward step missing at different speed")
+		if tired:
+			late_attempt("slower diagonal")
+		else:
+			for i in 100:
+				g.tick(DT,DT)
+				if g.rally or g.phase!=g.PLAY: break
+			check(g.rally==1 and w.struck and a.covers(g.start),"normal speed should reach diagonal")
+	a.push_strength=previous
+
+func front_pickup(side:int,code:int,practice:bool):
+	g.split_only=true
+	tap(KEY_1+side)
+	a=g.players[0]
+	if practice:
+		tap(code)
+		check(not g.on_route() and g.slot<0,"net drill started from stroke")
+	else:
+		g.split_only=false
+		g.assist=false
+		g.plan(F.NET)
+	tap(KEY_A if side==0 else KEY_D)
+	var route=a.footwork
+	for i in 3: g.tick(F.DT,F.DT)
+	tap(code)
+	var tag:=" side %d code %d practice %s"%[side,code,practice]
+	check(g.on_route() and a.footwork==route and g.slot==g.SLOTS.find(code),"net selection"+tag)
+	var prepared:=false
+	for i in 220:
+		g.tick(F.DT,F.DT)
+		if g.rally or g.phase!=g.PLAY: break
+		if route.closing and a.prep>.75: prepared=true
+	check(prepared and route.struck and g.rally==1,"net preparation"+tag)
+	check(heel_point().y>.005 and a.to_global(a.sweet_spot).distance_to(g.start)<.005,"net interception"+tag)
+	for i in 14: g.tick(F.DT,F.DT)
+	check(heel_point().y<.004,"net heel landing"+tag)
+	trials+=1
+
+func run():
+	g=load("res://main.tscn").instantiate()
+	g.settings.file_path=""
+	root.add_child(g)
+	g.set_process(false)
+	g.set_physics_process(false)
+	for x in [-2.3,2.3]:
+		take(F.DRIVE,x,3.5)
+		take(F.SMASH,x,3.5,KEY_K,0,false,F.DT)
+		take(F.DRIVE,signf(x)*1.8,.8,KEY_L)
+		take(F.SMASH,x,5.8,KEY_K)
+	take(F.DRIVE,-2.,3.6,KEY_J,1)
+	take(F.DRIVE,2.2,3.5,KEY_J,0,true)
+	feed(F.DRIVE,-2.,3.5,0,false,true)
+	check(not a.footwork.defense and not g.on_route() and not g.charging,"preselection started feet")
+	for kind in [F.DRIVE,F.SMASH]:
+		for code in g.SLOTS:
+			feed(kind,2.3,3.5)
+			var start:Vector3=a.position
+			tap(code)
+			for i in 20: g.tick(DT,DT)
+			check(not g.on_route() and not a.footwork.defense and a.position==start,"stroke alone started feet")
+			if code==KEY_SPACE: check(g.slot<0 and g.locked_hand==0,"Space selected a defensive stroke")
+	feed(F.DRIVE,-2.,3.5)
+	tap(KEY_A)
+	tap(KEY_K)
+	tap(KEY_BACKSPACE)
+	check(not g.one_step_return(0) and not a.footwork.defense,"cancel before push")
+	feed(F.DRIVE,2.3,3.5)
+	tap(KEY_RIGHT)
+	var route=a.footwork
+	tap(KEY_J)
+	check(g.on_route() and a.footwork==route and route.defense,"manual route replaced")
+	feed(F.SMASH,1.8,3.5)
+	for i in 20: g.tick(DT,DT)
+	tap(KEY_D)
+	tap(KEY_J)
+	late_attempt("late smash")
+	# At the front, the same lateral gap as in midcourt is too far:
+	# once the split ends the fast drive is already passing behind us.
+	feed(F.DRIVE,2.3,.8)
+	for i in 5: g.tick(DT,DT)
+	tap(KEY_D)
+	tap(KEY_L)
+	late_attempt("late net-side drive")
+	feed(F.DRIVE,0.,3.5)
+	tap(KEY_K)
+	check(not g.on_route(),"body block needs no push")
+	feed(F.DRIVE,2.3,3.5,0,true)
+	var free=a.footwork
+	for i in 62: g.tick(DT,DT)
+	check(free.defense and g.rally==0 and heel_point().y<.003,"unselected shot or hanging foot")
+	feed(F.DRIVE,3.12,3.5)
+	var original_ratio:float=a.step_ratio
+	a.step_ratio=.50
+	tap(KEY_J)
+	check(not g.on_route(),"beyond stride")
+	a.step_ratio=original_ratio
+	for kind in [F.DROP,F.CLEAR]:
+		feed(kind,-2.2,3.5)
+		tap(KEY_J)
+		check(not g.on_route(),"ordinary feed")
+	simultaneous_start()
+	compare_speed()
+	for practice in [false,true]:
+		for side in 2:
+			for code in [KEY_J,KEY_K,KEY_L]: front_pickup(side,code,practice)
+		for number in range(5,9):
+			for code in [KEY_J,KEY_K,KEY_L]: diagonal(number,code,practice)
+	g.split_only=true
+	for number in range(5,9):
+		for code in g.SLOTS: drill(number,code,code in [KEY_SPACE,KEY_L,KEY_K])
+	for dt in [DT,F.DT]:
+		drive_arm(dt,false)
+		drive_arm(dt,true)
+	for slow in [false,true]:
+		charge(5,KEY_L,12,slow)
+		charge(6,KEY_SPACE,18,slow)
+		charge(7,KEY_K,24,slow)
+		charge(8,KEY_L,6,slow)
+	charge(5,KEY_L,80,true)
+	charge(1,KEY_SPACE,12,false)
+	charge(3,KEY_J,18,false)
+	charge(4,KEY_SPACE,24,false)
+	tap(KEY_8)
+	tap(KEY_D)
+	press(KEY_K)
+	for i in 80:
+		if g.rally: break
+		g.tick(DT,DT)
+	check(g.rally==1 and not g.charging and absf(g.last_power-.266667/g.CHARGE_SECONDS)<.015,"charge until impact")
+	press(KEY_K,false)
+	print("Defense tests failed: ",errors," trials ",trials)
+	quit(mini(1,errors))

@@ -19,9 +19,9 @@ func feed(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	# Keep the entire test circle inside the playable footwork bounds.
 	var origin_z:=-6.25 if kind==F.SMASH and absf(steer)>.01 else -4.5
 	g.ball=F.shot(Vector3(0,2.42,origin_z),kind,-1,steer,0,.5)
-	g.plan()
+	g.plan(kind)
 	g.players[0].position=Vector3(g.landing.x,0,g.landing.z)-delta
-	g.plan()
+	g.plan(kind)
 	g.begin_charge(slot)
 	g.charging=false
 	g.power=.5

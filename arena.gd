@@ -15,10 +15,77 @@ var tail=[]
 var font=SystemFont.new()
 var side_labels:Array[Label3D]=[]
 var hall:Node3D
+var end_stand:=MeshInstance3D.new()
 var venue_signs=[]
 var venue_index:=0
 var cam_z:=12.02
 var focus_y:=1.18
+
+enum { BASELINE, CORNER, SIDELINE, OVERHEAD, FOLLOW }
+const VIEW_NAMES:=["底线全场","斜后方","场边","俯视","球员跟拍"]
+const VIEW_BUTTON:=Rect2(1114,605,150,44)
+
+# Keep the three contexts independent. A replay or a drill must not
+# change the player's preferred match camera between rallies.
+class View:
+	var mode:int
+	var yaw:=0.
+	var tilt:=0.
+	var zoom:=1.
+	func _init(initial:int):
+		mode=initial
+	func select(index:int):
+		mode=index
+		yaw=0.
+		tilt=0.
+		zoom=1.
+
+var match_view:=View.new(BASELINE)
+var drill_view:=View.new(BASELINE)
+var replay_view:=View.new(SIDELINE)
+var close_view:=View.new(FOLLOW)
+var replay_focus:=Vector3.ZERO
+var replay_height:=10.
+
+func current_view(g)->View:
+	if g.replay.active: return replay_view
+	if ((g.showing_drill() or g.multi) and g.split_camera!=0) or (g.phase==g.READY and g.pose_view!=0):
+		return close_view
+	if g.multi or g.drill_number>0 or g.showing_drill(): return drill_view
+	return match_view
+
+func view_label(g)->String:
+	var v:=current_view(g)
+	if v.yaw!=0. or v.tilt!=0.: return "自由视角"
+	if v==close_view:
+		if g.pose_view!=0: return "持拍近景" if g.pose_view==1 else "持拍侧面"
+		return "步伐近景" if g.split_camera==1 else "步伐俯视"
+	return VIEW_NAMES[v.mode]
+
+func camera_input(g,e:InputEvent)->bool:
+	var v:=current_view(g)
+	var press:bool=e is InputEventKey and e.pressed and not e.echo
+	var click:bool=e is InputEventMouseButton and e.pressed
+	if (press and e.keycode in [KEY_C,KEY_HOME]) or (click and e.button_index==MOUSE_BUTTON_LEFT and not g.panels_hidden() and VIEW_BUTTON.has_point(e.position)):
+		if v==close_view:
+			g.pose_view=0
+			g.split_camera=0
+			v=current_view(g)
+		if press and e.keycode==KEY_HOME:
+			v.select(SIDELINE if g.replay.active else BASELINE)
+		else:
+			v.select(posmod(v.mode+(-1 if e.shift_pressed else 1),VIEW_NAMES.size()))
+	elif e is InputEventMouseMotion and (e.button_mask&MOUSE_BUTTON_MASK_RIGHT)!=0:
+		v.yaw=wrapf(v.yaw-e.relative.x*.006,-PI,PI)
+		v.tilt+=e.relative.y*.005
+	elif click and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
+		var steps:float=e.factor if e.factor>0. else 1.
+		v.zoom=clampf(v.zoom*pow(1.12,steps if e.button_index==MOUSE_BUTTON_WHEEL_UP else -steps),.68,3.2)
+	else:
+		return false
+	place_camera(g)
+	g.hud.queue_redraw()
+	return true
 
 func paint(c:Color,lit:=false)->StandardMaterial3D:
 	var m:=StandardMaterial3D.new()
@@ -64,11 +131,28 @@ func hoop(radius:float,w:float,c:Color):
 	shape.rings=48
 	return mesh_at(shape,Vector3.ZERO,c)
 
+# The original baseline is open for the broadcast camera. Reuse the
+# opposite end's mesh surfaces when the orbit looks back towards it.
+func build_end_stand():
+	var source:Mesh=hall.get_node("Arena").mesh
+	var end:=ArrayMesh.new()
+	for i in source.get_surface_count():
+		var mat:=source.surface_get_material(i)
+		if mat.resource_name not in ["0C1834","142848","1C3D69","255180","1A3658","152E50","0F2244"]: continue
+		end.add_surface_from_arrays(Mesh.PRIMITIVE_TRIANGLES,source.surface_get_arrays(i))
+		end.surface_set_material(end.get_surface_count()-1,mat)
+	end_stand.mesh=end
+	end_stand.rotation.y=PI
+	end_stand.cast_shadow=GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	end_stand.visible=false
+	hall.add_child(end_stand)
+
 func _ready():
 	font.font_names=["Bahnschrift","Arial","DejaVu Sans"]
 	font.font_weight=800
 	hall=preload("res://models/court.glb").instantiate()
 	add_child(hall)
+	build_end_stand()
 	for i in hall.get_node("Court").mesh.get_surface_count():
 		var mat=hall.get_node("Court").mesh.surface_get_material(i)
 		if mat.resource_name=="0FA48D": mat.albedo_color=Color("0b8069")
@@ -167,7 +251,7 @@ void fragment(){
 	add_child(bird)
 	bird.scale=Vector3.ONE*2.18
 	ring=hoop(.46,.017,LIME)
-	reach_ring=hoop(1.,.006,Color(.79,1.,.54,.55))
+	reach_ring=hoop(1.,.009,Color(.79,1.,.54,.72))
 	spot=hoop(.245,.018,Color("ffe476"))
 	footprint=hoop(.093,.068,Color(0,0.06,.14,.38))
 	footprint.scale.y=.02
@@ -180,6 +264,71 @@ void fragment(){
 		var m=mesh_at(dot,Vector3.ZERO,Color(.82,1,.42,.8) if j<12 else Color(.93,1,1,.73))
 		if j<12: traces.append(m)
 		else: path.append(m)
+
+# Rebuild the view from its anchor rather than incrementally rotating
+# the camera. This also supports a paused replay and a planted drill.
+func place_camera(g):
+	var v:=current_view(g)
+	var home:Vector3=g.players[0].position
+	home.y=0.
+	var focus:=Vector3(0,focus_y,0)
+	var offset:=Vector3(0,4.85+(cam_z-12.02)*.09,cam_z)-focus
+	var fov:=44.
+	var size:=0.
+	var side:=false
+	if v==close_view:
+		if g.pose_view!=0:
+			focus=home+Vector3(.06,.82,-.10)
+			fov=36.
+			offset=home+(Vector3(.25,2.02,3.57) if g.pose_view==1 else Vector3(3.76,1.47,.16))-focus
+		else:
+			var rear:bool=g.overhead_drill()
+			var close_up:bool=g.split_camera==1
+			focus=home+Vector3.UP*((1.69 if rear else .76) if close_up else .25)
+			fov=49. if rear else 36.
+			offset=home+(Vector3(0,2.45,4.15 if rear else 3.30) if close_up else Vector3(0,4.4,.12))-focus
+	elif v.mode==CORNER:
+		focus=Vector3(0,1.58,0)
+		offset=Vector3(9.65,8.5,14.78)
+		fov=46.
+	elif v.mode==SIDELINE:
+		side=true
+		focus=replay_focus if g.replay.active else Vector3(0,2.1,0)
+		offset=Vector3(15.,3.45,0)
+		size=replay_height if g.replay.active else 12.35
+	elif v.mode==OVERHEAD:
+		focus=Vector3(0,1.,0)
+		offset=Vector3(1.6,19.,0)
+		size=12.1
+	elif v.mode==FOLLOW:
+		# Anticipate the clear with the same smoothed apex as the
+		# broadcast view. Do not inherit the last rally in a replay.
+		var lift:=0. if g.replay.active else clampf((focus_y-1.1)*.84,0.,2.7)
+		focus=home+Vector3(0,1.36+lift,-.35)
+		offset=Vector3(0,1.32,4.7+lift*1.65)
+		fov=46.+lift*2.
+	elif g.replay.active:
+		focus=Vector3(0,1.48,0)
+		offset=Vector3(0,4.25,14.4)
+	if v.yaw!=0. or v.tilt!=0.:
+		var elevation:=asin(offset.normalized().y)
+		v.tilt=clampf(v.tilt,deg_to_rad(2.)-elevation,deg_to_rad(89.)-elevation)
+		var yaw:=atan2(offset.x,offset.z)+v.yaw
+		offset=Vector3.BACK.rotated(Vector3.RIGHT,-elevation-v.tilt).rotated(Vector3.UP,yaw)*offset.length()
+	cam.position=focus+offset
+	cam.look_at(focus)
+	# Cut away the near stands when looking across the court.
+	var near_clip:=.05
+	if v.mode in [CORNER,SIDELINE,OVERHEAD] or v.yaw!=0. or v.tilt!=0.:
+		var extents:=Vector3(3.75,maxf(3.9,8.25-focus.y),7.75) if v.mode!=FOLLOW else Vector3(1.95,2.05,1.95)
+		near_clip=maxf(.05,offset.length()-offset.normalized().abs().dot(extents))
+	if size>0.:
+		cam.set_orthogonal(size/v.zoom,near_clip,60.)
+	else:
+		if v.zoom!=1.: fov=rad_to_deg(2.*atan(tan(deg_to_rad(fov*.5))/v.zoom))
+		cam.set_perspective(fov,near_clip,4000.)
+	end_stand.visible=cam.position.z<-.1
+	for label in side_labels: label.visible=not (side or g.replay.active)
 
 func update_view(game,dt:float):
 	var p:Vector3=game.ball.p
@@ -194,31 +343,26 @@ func update_view(game,dt:float):
 		distance+=maxf(0,top-3.8)*1.58
 	cam_z=lerpf(cam_z,distance,1-exp(-dt*4.8))
 	focus_y=lerpf(focus_y,view,1-exp(-dt*5.6))
-	cam.position=Vector3(0,4.85+(cam_z-12.02)*.09,cam_z)
-	cam.look_at(Vector3(0,focus_y,0))
-	if game.phase==0 and game.pose_view!=0:
-		cam.fov=36
-		cam.position=home+(Vector3(.25,2.02,3.57) if game.pose_view==1 else Vector3(3.76,1.47,.16))
-		cam.look_at(home+Vector3(.06,.82,-.10))
-	else:
-		cam.fov=44
+	place_camera(game)
 	bird.position=p
 	if v.length()>.1:
 		bird.quaternion=Quaternion(Vector3.UP,-v.normalized())
 	else: bird.rotation=Vector3.ZERO
 	var center:Vector3=game.players[0].reach_center()
+	ring.visible=game.player_guide
 	ring.position=Vector3(center.x,.028,center.z)
-	reach_ring.visible=game.guide and (not game.assist or game.step_chosen) and game.phase==1 and game.receiver==0
+	reach_ring.visible=ring.visible
 	if reach_ring.visible:
 		var radius:float=game.players[0].reach_radius
 		reach_ring.scale=Vector3(radius,1.,radius)
 		reach_ring.position=ring.position
 	spot.visible=game.phase==1 and game.guide
 	spot.position=Vector3(game.landing.x,.028,game.landing.z)
+	footprint.visible=not game.split_only or game.guide
 	footprint.position=Vector3(p.x,.017,p.z)
 	for j in traces.size():
 		var n=traces[j]
-		n.visible=j<tail.size() and game.phase==1
+		n.visible=game.guide and j<tail.size() and game.phase==1
 		if n.visible:
 			n.position=tail[j]
 			n.scale=Vector3.ONE*(1.43-.102*j)
@@ -228,7 +372,7 @@ func update_view(game,dt:float):
 
 
 # Look along the width of the court. From +X, the player attacks left to right.
-func begin_side_view(frames:Array):
+func prepare_replay(frames:Array):
 	# Fit the recorded arc in camera space, leaving the scoreboard and
 	# timeline clear even on a high lift or an opponent's long return.
 	var offset:=Vector3(15.,3.45,0)
@@ -245,12 +389,8 @@ func begin_side_view(frames:Array):
 		right=maxf(right,frame.point.z)
 	var height:=maxf((right-left+1.4)*9./16.,(high-low)/.68)
 	var center:=maxf(low+height*.29,high-height*.35)
-	var focus:=Vector3(0,center/up.y,(left+right)*.5)
-	cam.position=focus+offset
-	cam.look_at(focus)
-	# Clip the seats and fascia between the sideline and the camera.
-	cam.set_orthogonal(height,10.1,60.)
-	for label in side_labels: label.visible=false
+	replay_focus=Vector3(0,center/up.y,(left+right)*.5)
+	replay_height=height
 	ring.visible=false
 	reach_ring.visible=false
 	spot.visible=false
@@ -262,10 +402,7 @@ func show_replay(p:Vector3,v:Vector3):
 	bird.quaternion=Quaternion(Vector3.UP,-v.normalized()) if v.length()>.1 else Quaternion.IDENTITY
 	footprint.position=Vector3(p.x,.017,p.z)
 
-func end_side_view(game):
-	cam.set_perspective(44.,.05,4000.)
-	for label in side_labels: label.visible=true
-	ring.visible=true
+func end_replay(game):
 	update_view(game,0.)
 
 
@@ -277,7 +414,7 @@ const SURFACES:=[
 func set_venue(index:int,opposite:=false):
 	venue_index=index
 	var colors:Array=SURFACES[index]
-	for m in [hall.get_node("Court"),hall.get_node("Arena")]:
+	for m in [hall.get_node("Court"),hall.get_node("Arena"),end_stand]:
 		for i in m.mesh.get_surface_count():
 			var source=m.mesh.surface_get_material(i)
 			var k:String=source.resource_name
@@ -295,6 +432,5 @@ func set_venue(index:int,opposite:=false):
 	for j in venue_signs.size():
 		venue_signs[j].text=("///  AERO" if j%2 else colors[5]) + ("  B" if opposite else "  A")
 		venue_signs[j].modulate=Color(colors[3]) if j%2==0 else Color.WHITE
-	# The follow camera stays behind the player. Reverse the floor markings
-	# but keep the open end of the stands behind the camera.
+	# Change court ends without flipping the active view.
 	hall.get_node("Court").rotation.y=PI if opposite else 0.

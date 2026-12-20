@@ -57,20 +57,119 @@ func take_shot(direction:int)->Vector3:
 	print("launch ",direction," yaw %.2f elevation %.2f landing "%[rad_to_deg(atan2(g.ball.v.x,-g.ball.v.z)),g.pitch],g.landing)
 	return Vector3(g.landing.x,-g.landing.z,g.launch/3.6)
 
+func check_geometry():
+	var point:=Vector3(.3,2.37,4.)
+	var player=g.players[0]
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=true
+	player.position=Vector3(0.,0.,4.4)
+	var normal:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	player.position.z=5.1
+	var front:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	player.position=Vector3(-.9,0.,4.4)
+	var wide:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	player.position=Vector3(0.,0.,3.)
+	var late:Vector3=g.shot_direction(0,point,F.SMASH,.3,0.,false)
+	check(front.y<normal.y and normal.y<wide.y and wide.y<late.y and late.y<0.,"contact geometry lost the smash angle")
+	check(is_equal_approx(atan2(front.x,-front.z),atan2(late.x,-late.z)),"stance changed horizontal aim")
+	g.assist=false
+	check(late.is_equal_approx(g.shot_direction(0,point,F.SMASH,.3,0.,false)),"assist changed a real contact")
+	var mirror:=Vector3(-1,1,-1)
+	g.players[1].position=player.position*mirror
+	check(g.shot_direction(1,point*mirror,F.SMASH,-.3,0.,false).is_equal_approx(late*mirror),"AI contact differs from player")
+
+# Fix the shuttle and vary only the centre of support, including a wide
+# reach where using max(lateral, rear) used to hide small changes in depth.
+func check_rear_contact():
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=false
+	var a=g.players[0]
+	var point:=Vector3(.3,2.40,3.)
+	for width in [.3,1.1]:
+		for aim in [-1.,0.,1.]:
+			var peak:=0.
+			var distance:=0.
+			var pitch:=-90.
+			for depth in [0.,.25,.50,.75,1.]:
+				a.weight_offset=Vector3(0.,0.,depth*.20)
+				a.position=point-Vector3(width,point.y,depth)-a.weight_offset
+				var clear=g.stroke_flight(0,point,F.CLEAR,.5,0.,aim,false)
+				var smash=g.stroke_flight(0,point,F.SMASH,.5,0.,aim,false)
+				var angle:=rad_to_deg(asin(smash.v.normalized().y))
+				check(is_equal_approx(clear.v.length(),44.) and is_equal_approx(smash.v.length()*3.6,300.),"lean changed launch speed")
+				check(angle>pitch and angle<0.,"rear smash did not flatten")
+				for shot in [clear,smash]:
+					while not (shot.landed or shot.hit_net) and shot.elapsed<5.: shot.step()
+				check(clear.peak>peak,"rear clear did not rise")
+				check(smash.landed and -smash.p.z>distance,"rear smash could still hit short")
+				peak=clear.peak
+				distance=-smash.p.z
+				pitch=angle
+				if width==.3:
+					print("Aim %.1f, behind %.2f m, clear apex %.2f m, smash %.2f deg, depth %.2f m"%[aim,depth,peak,pitch,distance])
+	g.reset()
+
+func check_swing_time():
+	# Use the same clear at half power to isolate swing timing.
+	var early:=Vector3.ZERO
+	var pitch:=0.
+	for wait in [0.,2.1,2.4]:
+		g.server=1
+		g.reset()
+		g.assist=false
+		g.phase=g.PLAY
+		g.receiver=0
+		g.players[0].position=Vector3(0,0,5.15)
+		var feed=F.shot(Vector3(.3,2.42,-4.5),F.CLEAR,-1,0.,0.,.5)
+		g.ball=feed
+		g.plan()
+		for i in roundi(wait/F.DT): g.tick(F.DT,F.DT)
+		tap(KEY_J)
+		g.power=.5
+		var ready:float=feed.elapsed+g.FORWARD_SWING
+		g.update_aim_preview(1.)
+		var preview:Vector3=g.aim_velocity
+		if wait==2.4: check(g.aim_path.is_empty(),"expired contact still shown")
+		for i in 700:
+			if g.rally or g.phase!=g.PLAY: break
+			g.tick(F.DT,F.DT)
+		if wait==2.4:
+			check(g.rally==0 and feed.landed,"late swing rescued a landed shuttle")
+			continue
+		check(g.rally==1 and feed.elapsed>=ready and g.start==feed.p,"strike before swing or away from shuttle")
+		check(g.players[0].struck_kind==F.CLEAR and is_equal_approx(g.launch,158.4),"timing changed power")
+		check(preview.is_equal_approx(g.ball.v),"timed return differs from preview")
+		if wait==0.:
+			early=g.start
+			pitch=g.pitch
+		else:
+			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>pitch,"late contact did not follow the falling shuttle")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
-	incoming()
 	g.assist=false
+	incoming()
 	var x:float=g.players[0].position.x
 	key(KEY_A)
 	g.tick(DT,DT)
 	key(KEY_A,false)
+	check(g.wrong_step!=null and g.players[0].position.x==x,"wrong read must split before moving")
+	for i in 65:
+		if g.wrong_step==null: break
+		g.tick(DT,DT)
 	check(g.players[0].position.x<x and g.aim==0,"before selection")
+	# Isolate aim on a ball covered without a step.
+	g.players[0].position=g.landing.slide(Vector3.UP)
+	g.plan()
 	x=g.players[0].position.x
-	tap(KEY_SPACE)
+	tap(KEY_J)
 	var hand:int=g.locked_hand
 	tap(KEY_D)
 	tap(KEY_W)
@@ -82,12 +181,14 @@ func run():
 	check(g.aim>first and g.locked_hand==hand and g.players[0].position.x==x,"steering moved player")
 	tap(KEY_BACKSPACE)
 	check(not g.aiming() and g.depth_aim==0 and g.aim==0,"cancel")
-	# No second key-down is required when switching from feet to aim.
-	key(KEY_D)
-	key(KEY_W)
-	g.tick(DT,DT)
+	# Cancellation must release the old aim, including held directions.
+	tap(KEY_J)
+	tap(KEY_SHIFT)
+	check(g.foot_phase==g.FootPhase.WAIT,"cancel did not reset start")
 	var before:Vector3=g.players[0].position
 	key(KEY_L)
+	key(KEY_D)
+	key(KEY_W)
 	for i in 24: g.tick(DT,DT)
 	check(g.players[0].position==before and g.aim>.25 and g.depth_aim>.25,"held keys did not transfer to aim")
 	key(KEY_L,false)
@@ -151,5 +252,8 @@ func run():
 		g.aim=1
 		var v2:Vector3=g.player_flight(origin,kind,.5).v
 		check(v1.x<0 and v2.x>0,"steering ignored for "+F.NAMES[kind])
+	check_geometry()
+	check_rear_contact()
+	check_swing_time()
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))

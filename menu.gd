@@ -6,7 +6,7 @@ const DIM=Color("8baacc")
 const BASE=Color("091930")
 const RULE=Color("2a4361")
 func _process(dt):
-	if not visible or page not in [HOME,PLAYER,VENUE]: return
+	if not visible or game.settings.opened or page not in [HOME,PLAYER,VENUE]: return
 	for athlete in game.players:
 		if athlete.visible: athlete.pose(dt)
 
@@ -35,6 +35,7 @@ func open_home():
 		var old=Tour.new()
 		if old.load_progress(): saved=old
 	game.pause=false
+	game.split_only=false
 	game.tour=null
 	game.profiles=[]
 	game.server=0
@@ -73,7 +74,9 @@ func preview():
 	p.uniform(h.kit,h.trim)
 	q.uniform("ff483d","ffcc56")
 	a.set_venue(focus if page==VENUE else (0 if page==HOME else venue))
-	cam.fov=39
+	cam.set_perspective(39.,.05,4000.)
+	a.end_stand.visible=false
+	for label in a.side_labels: label.visible=true
 	p.position=Vector3(.64,0,3.75)
 	q.position=Vector3(-.55,0,-3.6)
 	if page==PLAYER:
@@ -105,15 +108,17 @@ func start_game():
 	for athlete in game.players: athlete.show()
 	var a=game.arena
 	a.bird.show()
-	a.ring.show()
 	a.footprint.show()
 	a.cam_z=12.02
 	a.focus_y=1.18
 	if mode==Tour.PRACTICE:
 		game.tour=null
+		game.split_only=false
 		game.players[0].reach_radius=game.player_reach
 		game.players[0].height_m=game.player_height_m
 		game.players[1].reach_radius=game.opponent_reach
+		game.players[1].height_m=1.80
+		for player in game.players: game.apply_stride(player,{})
 		game.players[0].uniform("0988fc","50f5ff")
 		game.arena.set_venue(0)
 		game.players[1].uniform("ff483d","ffcc56")
@@ -160,6 +165,12 @@ func select_option(i:int):
 	if page in [PLAYER,VENUE]: preview()
 	queue_redraw()
 
+func start_practice(technique:=false):
+	mode=Tour.PRACTICE
+	start_game()
+	if technique: game.split_feed(0,game.DrillFeed.LIVE)
+	else: game.start_multi()
+
 func handle(e):
 	if e is InputEventMouseMotion or e is InputEventMouseButton:
 		for area in areas:
@@ -169,11 +180,14 @@ func handle(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
 				if id==-2: back()
 				elif id==-3: cycle_draw()
+				elif id==-4: start_practice()
 				else: accept()
 			return
 		return
 	if not e is InputEventKey or e.echo or not e.pressed: return
 	match e.keycode:
+		KEY_G:
+			if page==HOME: start_practice(e.shift_pressed)
 		KEY_ESCAPE,KEY_BACKSPACE: back()
 		KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: accept()
 		KEY_TAB,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_W,KEY_S,KEY_A,KEY_D:
@@ -182,9 +196,6 @@ func handle(e):
 				var n:int=[4 if saved else 3,4,3][page]
 				var delta:=-1 if e.keycode in [KEY_UP,KEY_LEFT,KEY_A,KEY_W] else 1
 				select_option(posmod(focus+delta,n))
-		KEY_F11:
-			var w=get_window()
-			w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 
 func cycle_draw():
 	panel_id=(panel_id+1)%(3 if event.groups() else (4 if mode==Tour.CHAMP else 2))
@@ -208,7 +219,7 @@ func _draw():
 	txt(107,60,"AERO",36,WHITE,true)
 	line(220,29,220,60,Color("47617d"))
 	txt(246,54,"羽球巡回赛",21)
-	txt(1338,53,"v0.24",18,LIME,true)
+	txt(1338,53,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
 	if page!=HOME:
 		txt(1042,54,Tour.MODES[mode]+"    /    单打    /    三局两胜",18,PAPER)
 	else: txt(1076,54,"S I N G L E S    /    2 0 2 6",16,WHITE,true)
@@ -224,6 +235,7 @@ func _draw():
 		DRAW: draw_event()
 	if page not in [DRAW,REPLACE]:
 		draw_rect(Rect2(0,710,1440,100),Color("061327ee"))
+		if page==HOME: action(732,733,286,"多球练习    G",-4)
 		if page!=HOME: action(68,733,168,"返回   Esc",-2)
 		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击",17,PALE)
 		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else ("选择赛场     →" if page==PLAYER else "生成签表     →"),-1,true)
@@ -255,7 +267,7 @@ func icon(x:float,y:float,id:int,c:Color):
 func home():
 	txt(68,151,"01    /    COMPETITION",17,CYAN,true)
 	txt(64,219,"选择赛制",52)
-	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","自由对打 · 不限比分"]
+	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","自由对打 · Shift + G 单球步伐"]
 	var labels=Tour.MODES.duplicate()
 	if saved:
 		labels.append("赛事回顾" if saved.d.done else "继续赛事")
@@ -276,7 +288,7 @@ func stats(x:int,y:int,p:Dictionary,w:int):
 	var values=["%d cm"%p.height,"%.2f m"%(p.reach*.01),"%.2f m/s"%p.speed,str(p.stamina),str(p.power)]
 	for i in 5:
 		var yy:=y+i*48
-		txt(x,yy,["身高","臂展","移动速度","耐力","力量"][i],18,PALE)
+		txt(x,yy,["身高","臂展","移动速度","初始体力","力量"][i],18,PALE)
 		var fraction:float=[p.height/205.,p.reach/170.,p.speed/5.6,p.stamina*.01,p.power*.01][i]
 		panel(x+97,yy-11,w-203,6,RULE,3)
 		panel(x+97,yy-11,(w-203)*fraction,6,CYAN if i<3 else LIME,3)

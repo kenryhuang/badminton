@@ -22,20 +22,33 @@ def bind():
         bb.head=vec(a); bb.tail=vec(b)
         if parent: bb.parent=data.edit_bones[parent]
     bone('Hip',None,(0,.95,0),(0,1.02,0))
-    bone('Spine','Hip',(0,.95,0),(0,1.15,0))
-    bone('Chest','Spine',(0,1.15,0),(0,1.47,0))
-    bone('Neck','Chest',(0,1.47,0),(0,1.54,0))
-    bone('Head','Neck',(0,1.54,0),(0,1.87,0))
+    # Four independent rotation centres from the pelvis to the ribs.
+    bone('Spine','Hip',(0,.95,0),(0,1.05,0))
+    bone('Lumbar','Spine',(0,1.05,0),(0,1.15,0))
+    bone('Chest','Lumbar',(0,1.15,0),(0,1.25,0))
+    bone('Thorax','Chest',(0,1.25,0),(0,1.47,0))
+    bone('Neck','Thorax',(0,1.47,0),(0,1.54,0))
+    bone('Head','Neck',(0,1.54,0),(0,1.79,0))
     for s,suffix in [(-1,'L'),(1,'R')]:
         sx=.231*s
         lx=.109*s
-        bone('Collar'+suffix,'Chest',(0,1.374,0),(sx,1.374,0))
-        bone('Arm'+suffix,'Collar'+suffix,(sx,1.374,0),(sx,1.034,0))
+        bone('Collar'+suffix,'Thorax',(0,1.374,0),(.145*s,1.374,0))
+        bone('Scapula'+suffix,'Collar'+suffix,(.145*s,1.374,0),(sx,1.374,0))
+        bone('Arm'+suffix,'Scapula'+suffix,(sx,1.374,0),(sx,1.034,0))
         bone('Wrist'+suffix,'Arm'+suffix,(sx,1.034,0),(sx,.744,0))
         bone('Hand'+suffix,'Wrist'+suffix,(sx,.744,0),(sx,.655,0))
         bone('Thigh'+suffix,'Hip',(lx,.95,0),(lx,.53,0))
         bone('Calf'+suffix,'Thigh'+suffix,(lx,.53,0),(lx,.11,0))
-        bone('Shoe'+suffix,'Calf'+suffix,(lx,.11,0),(lx,.11,-.16))
+        bone('Shoe'+suffix,'Calf'+suffix,(lx,.11,0),(lx,.041,-.116))
+        bone('Toe'+suffix,'Shoe'+suffix,(lx,.041,-.116),(lx,.041,-.215))
+        bone('Deltoid'+suffix,'Arm'+suffix,(sx,1.374,0),(sx,1.30,0))
+        bone('UpperTwist'+suffix,'Arm'+suffix,(sx,1.374,0),(sx,1.17,0))
+        bone('Pronator'+suffix,'Wrist'+suffix,(sx,1.034,0),(sx,.82,0))
+        # Auxiliary deform bones share a joint origin with the primary
+        # chain. The fixed-length arm, grip and shoe hierarchy is intact.
+        bone('Elbow'+suffix,'Arm'+suffix,(sx,1.034,0),(sx,.974,0))
+        bone('ForeTwist'+suffix,'Wrist'+suffix,(sx,1.034,0),(sx,.874,0))
+        bone('Knee'+suffix,'Thigh'+suffix,(lx,.53,0),(lx,.45,0))
     bone('Grip','HandR',(.231,.689,0),(.231,.689,-.12))
     bpy.ops.object.mode_set(mode='OBJECT')
     bpy.ops.object.select_all(action='DESELECT')
@@ -47,19 +60,63 @@ def bind():
                 v.co.z+=.95
             elif n=='Head':
                 v.co.z+=.95
-            elif n.startswith(('Arm','Wrist','Hand','Thigh','Calf')):
+            elif n.startswith(('Arm','UpperTwist','Wrist','Hand','Thigh','Calf')):
                 scale=1 if not n.startswith(('Thigh','Calf')) else (.42/.405 if n.startswith('Thigh') else .42/.41)
                 v.co=pos+Vector((x,-y,-z*scale))
             else: v.co+=pos
         o.location=(0,0,0)
-        group=o.vertex_groups.new(name=n)
-        if n=='Chest':
-            base=o.vertex_groups.new(name='Spine')
-            for v in o.data.vertices:
-                w=min(1,max(0,(v.co.z-1.02)/.225))
-                if w>0: group.add([v.index],w,'REPLACE')
-                if w<1: base.add([v.index],1-w,'REPLACE')
-        else: group.add(list(range(len(o.data.vertices))),1,'REPLACE')
+        def weight(v, name, amount):
+            if amount<=1e-7: return
+            assert name in data.bones, name
+            group=o.vertex_groups.get(name) or o.vertex_groups.new(name=name)
+            group.add([v.index],amount,'REPLACE')
+
+        def blend(v,d,stops,side='',strength=1.):
+            for (a,prev),(b,nxt) in zip(stops,stops[1:]):
+                if d<=b or nxt==stops[-1][1]:
+                    if prev==nxt:
+                        weight(v,prev+side,strength)
+                        return
+                    t=min(1,max(0,(d-a)/(b-a)))
+                    t=t*t*(3-2*t)
+                    weight(v,prev if prev=='Hip' else prev+side,(1-t)*strength)
+                    weight(v,nxt+side,t*strength)
+                    return
+
+        for v in o.data.vertices:
+            x,y,z=v.co
+            if n=='Chest':
+                side='R' if x>0 else 'L'
+                # The upper seam follows the shoulder girdle without pulling the sternum.
+                seam=min(1,max(0,(abs(x)-.105)/.12))*min(1,max(0,(z-1.25)/.13))
+                blend(v,z,[(.97,'Hip'),(1.045,'Spine'),(1.145,'Lumbar'),
+                            (1.245,'Chest'),(1.375,'Thorax')],strength=1-.84*seam)
+                blend(v,abs(x),[(.13,'Collar'),(.23,'Scapula')],side,.84*seam)
+            elif n.startswith('UpperTwist'):
+                # Blend complete cross sections, not height. The underarm
+                # and shoulder line must follow the same bend.
+                ring=v.index//24
+                t=min(1,max(0,(ring-1.3)/5.2))
+                weight(v,'Scapula'+n[-1],(1-t)**2)
+                weight(v,'Deltoid'+n[-1],2*t*(1-t))
+                weight(v,'UpperTwist'+n[-1],t*t)
+            elif n.startswith('Arm'):
+                blend(v,1.374-z,[(.280,'Arm'),(.34,'Elbow'),(.400,'ForeTwist'),
+                      (.516,'Pronator')],n[-1])
+            elif n.startswith('Wrist'):
+                blend(v,1.374-z,[(.606,'Wrist'),(.663,'Hand')],n[-1])
+            elif n.startswith('Thigh'):
+                blend(v,.95-z,[(-.065,'Hip'),(.084,'Thigh'),(.35,'Thigh'),
+                                (.42,'Knee'),(.49,'Calf')],n[-1])
+            elif n.startswith('Shoe'):
+                blend(v,y,[(.082,'Shoe'),(.152,'Toe')],n[-1])
+            elif n=='Neck':
+                blend(v,z,[(1.434,'Thorax'),(1.504,'Neck'),(1.58,'Head')])
+            else:
+                weight(v,n,1)
+        for poly in o.data.polygons:
+            if o.data.materials[poly.material_index].name not in ['201E31','342D42']:
+                poly.use_smooth=abs(poly.normal.z)<.94
         o.select_set(True)
     bpy.context.view_layer.objects.active=parts['Hip']
     bpy.ops.object.join()

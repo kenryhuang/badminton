@@ -1,9 +1,9 @@
 extends RefCounted
 ## Visual snapshots only. Playback never advances the shuttle, AI, RNG or score.
-const RATE:=.4
+const RATE:=.25
 const LEAD_IN:=.55
 const HOLD:=.65
-const LIMIT:=1200
+const LIMIT:=2400
 
 class Pose:
 	var position:Vector3
@@ -29,6 +29,7 @@ class Frame:
 	var velocity:Vector3
 	var players:Array[Pose]
 	var clip:=-1
+	var volume_db:=0.0
 	var shot:=""
 	var player:=false
 
@@ -64,7 +65,8 @@ func capture(game,dt:float,hit:bool):
 	if hit:
 		frame.player=game.receiver==1
 		frame.shot=game.last
-		frame.clip=game.impact_sound(game.players[1-game.receiver].struck_kind,game.last_power,game.last_jump)
+		frame.clip=game.last_impact
+		frame.volume_db=game.last_impact_db
 		if frame.player:
 			# Retain the approach to the last player stroke and any CPU reply.
 			var first:=0
@@ -87,7 +89,7 @@ func begin(game):
 	for i in frames.size():
 		var f:=frames[i]
 		if f.clip>=0: markers.append(i)
-	game.arena.begin_side_view(frames)
+	game.arena.prepare_replay(frames)
 	advance(game,0.)
 
 func stop(game):
@@ -95,7 +97,7 @@ func stop(game):
 	active=false
 	for i in 2: saved.players[i].apply(game.players[i],saved.players[i],0.)
 	saved=null
-	game.arena.end_side_view(game)
+	game.arena.end_replay(game)
 	game.hud.queue_redraw()
 
 func advance(game,dt:float):
@@ -110,7 +112,7 @@ func advance(game,dt:float):
 	while sound_cursor<markers.size():
 		var cue:=frames[markers[sound_cursor]]
 		if cue.time>stamp+game.audio_lead_ms*.001*RATE: break
-		game.play_sound(cue.clip)
+		game.play_sound(cue.clip,cue.volume_db)
 		sound_cursor+=1
 	var a:=frames[cursor]
 	var b:=frames[mini(cursor+1,frames.size()-1)]
@@ -126,4 +128,5 @@ func advance(game,dt:float):
 		player=hit.player
 		initial_speed=hit.velocity.length()*3.6
 	game.arena.show_replay(point,velocity)
+	game.arena.place_camera(game)
 	game.hud.queue_redraw()

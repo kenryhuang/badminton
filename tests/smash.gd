@@ -1,4 +1,5 @@
 extends SceneTree
+const S=preload("res://match.gd").HitSound
 const F=preload("res://flight.gd")
 var errors:=0
 
@@ -36,28 +37,45 @@ func run():
 					previous=shot.x
 	var game=load("res://main.tscn").instantiate()
 	root.add_child(game)
-	check(game.impact_sound(F.DRIVE,-1.,false)==0,"automatic shot")
-	check(game.impact_sound(F.CLEAR,.14,false)==0,"tap")
-	check(game.impact_sound(F.CLEAR,.5,false)==1,"half charge")
-	check(game.impact_sound(F.DRIVE,1.,false)==1,"full charge")
-	check(game.impact_sound(F.SMASH,.05,false)==1,"tap smash")
-	check(game.impact_sound(F.SMASH,-1.,false)==1,"AI smash")
-	check(game.impact_sound(F.KILL,-1.,true)==1,"jump kill")
-	var ordinary:AudioStreamWAV=game.sounds[0].stream
-	var hash:=HashingContext.new()
-	hash.start(HashingContext.HASH_SHA256)
-	hash.update(ordinary.data)
-	check(ordinary.mix_rate==24000 and hash.finish().hex_encode()=="dee63789aae44ac3843be705c36395073834afc81142a7a9737687dda309d21d","original ordinary impact changed")
-	var sound:AudioStreamWAV=game.sounds[1].stream
-	var pcm:=sound.data
-	var peak:=0
-	var energy:=0.
-	var early:=0.
-	for i in pcm.size()/2:
-		var sample:=pcm.decode_s16(2*i)
-		peak=maxi(peak,absi(sample))
-		energy+=sample*sample
-		if i<sound.mix_rate*.01: early+=sample*sample
-	check(sound.get_length()<.05 and peak>27000 and peak<32000 and early>.9*energy,"smash transient too weak, clipped or too long")
+	var state:int=game.random.state
+	var cases:=[
+		[F.NET,.64,false,S.TAP], [F.CROSS,.65,false,S.TOUCH], [F.SHORT,.5,false,S.TAP],
+		[F.BLOCK,.2,false,S.TAP], [F.DROP,.5,false,S.TOUCH], [F.DROP,.75,false,S.OPEN],
+		[F.LIFT,.2,false,S.TOUCH], [F.SERVE,.5,false,S.OPEN], [F.CLEAR,.8,false,S.CRACK],
+		[F.DRIVE,.5,false,S.OPEN], [F.DRIVE,.65,false,S.WHIP], [F.KILL,.55,true,S.BOOM],
+		[F.SMASH,.2,true,S.OPEN], [F.SMASH,.25,false,S.CRACK], [F.SMASH,.55,false,S.CRACK],
+		[F.SMASH,.55,true,S.BOOM], [F.SMASH,.8,false,S.BOOM], [F.NET,1.,false,S.TOUCH],
+	]
+	var seen:={}
+	for repeat in 2:
+		for shot in cases:
+			game.play_impact(shot[0],shot[1],shot[2])
+			check(game.last_impact==shot[3], "wrong sample for "+F.NAMES[shot[0]])
+			seen[game.last_impact]=true
+	check(seen.size()==6 and game.random.state==state,"sample coverage or simulation RNG changed")
+	seen.clear()
+	for idx in game.HIT_SAMPLES.size():
+		var sound:AudioStreamWAV=game.sounds[idx].stream
+		check(sound==game.HIT_SAMPLES[idx],"wrong sample player")
+		check(not seen.has(sound.data),"duplicate impact")
+		seen[sound.data]=true
+		check(sound.format==AudioStreamWAV.FORMAT_16_BITS and sound.mix_rate==48000 and not sound.stereo,"impact format")
+		check(sound.get_length()>.09 and sound.get_length()<.20 and sound.loop_mode==AudioStreamWAV.LOOP_DISABLED,"impact tail or loop")
+		var pcm:=sound.data
+		var peak:=0
+		var attack:=0.
+		var tail:=0.
+		var onset:=-1
+		for i in pcm.size()/2:
+			var sample:=absi(pcm.decode_s16(2*i))
+			peak=maxi(peak,sample)
+			if onset<0 and sample>3276: onset=i
+			if i<960: attack+=sample*sample
+			if i>=pcm.size()/2-960: tail+=sample*sample
+		check(onset>=0 and onset<192 and peak<32000,"late or clipped impact")
+		check(tail<attack*.001,"abrupt impact ending")
+		var level:=linear_to_db(sqrt(attack/960.)/32768.)
+		check(absf(level-(-13. if idx>=S.CRACK else -19.))<1.5,"incorrect attack level")
+	check(seen.size()==6,"sample count")
 	print("Smash tests failed: ",errors)
 	quit(mini(1,errors))

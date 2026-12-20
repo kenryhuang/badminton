@@ -28,8 +28,18 @@ func feed(depth:float,x:=.45,kind:=F.CLEAR):
 	g.ball=F.shot(p,kind,-1,.11 if x>0 else -.29,0,force)
 	g.plan()
 
-func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
+func nearby(depth:float,x:=.45):
+	var auto_move:bool=g.assist
+	g.assist=false
 	feed(depth,x)
+	g.assist=auto_move
+	var player=g.players[0]
+	player.position=Vector3(g.landing.x-.47,0.,g.landing.z+.24)
+	g.plan()
+	check(g.close_ball and not g.on_route(),"standing shot started feet")
+
+func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
+	nearby(depth,x)
 	var a=g.players[0]
 	key(KEY_I)
 	var hand:int=g.locked_hand
@@ -58,11 +68,200 @@ func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
 	check(a.position.y==0 and a.knee_bend<.001,"landing failed")
 	return result
 
+func check_takeoff(code:int):
+	feed(6.12)
+	if code==KEY_J: nearby(6.12)
+	key(code)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	var a=g.players[0]
+	var bone:=func(name:String)->Vector3: return a.rig.get_bone_global_pose(a.bones[name]).origin
+	var set_height:=0.
+	var plant_low:=INF
+	var knee_min:=180.
+	var lowest:=INF
+	var bent:={}
+	var extended:=false
+	var arched:=false
+	for i in 580:
+		g.tick(DT,DT)
+		if g.receiver==1: break
+		var t:float=a.launch_time
+		if (a.footwork.finish>.99 or (g.close_ball and t>-.245)) and t<-.10:
+			var height:float=bone.call("Hip").y
+			var knee:Vector3=bone.call("CalfR")
+			var thigh:Vector3=bone.call("ThighR")
+			var ankle:Vector3=bone.call("ShoeR")
+			var angle:=rad_to_deg((thigh-knee).angle_to(ankle-knee))
+			plant_low=minf(plant_low,height)
+			knee_min=minf(knee_min,angle)
+			check(height<plant_low+.005 and angle<knee_min+2.,"reloaded after right-foot plant")
+		if t<-.25: continue
+		var hip:Vector3=bone.call("Hip")
+		if t<-.24: set_height=hip.y
+		if t<0.:
+			lowest=minf(lowest,hip.y)
+			for side in ["L","R"]:
+				var ankle:Vector3=bone.call("Shoe"+side)
+				var knee:Vector3=bone.call("Calf"+side)
+				var thigh:Vector3=bone.call("Thigh"+side)
+				var angle:=rad_to_deg((thigh-knee).angle_to(ankle-knee))
+				check(absf(ankle.y-.11)<.001,"foot slid off ground during load")
+				if absf(t+.10)<.005:
+					check(angle>105. and angle<130.,"missing or excessive knee flexion")
+					bent[side]=angle
+				if t>-.009:
+					check(bent.has(side) and angle>bent[side]+22.,"knees did not extend before takeoff")
+					extended=true
+		elif t>.1 and a.stroke_time<-.15:
+			var neck:Vector3=bone.call("Neck")
+			if neck.z-hip.z>.20 and hip.y>.84 and a.foot_mix<.01: arched=true
+	key(code,false)
+	check(set_height-lowest>.065 and set_height-lowest<.105,"missing shallow countermovement")
+	check(plant_low<INF and extended and arched and g.last_jump,"incomplete jump preparation or arch")
+
+func check_late_load():
+	nearby(6.12)
+	key(KEY_I)
+	var a=g.players[0]
+	for i in 320:
+		var window:Dictionary=g.jump_window()
+		if not window.sample.is_empty() and window.remaining<.018: break
+		g.tick(DT,DT)
+	var hip:int=a.bones["Hip"]
+	var prior:float=a.rig.get_bone_global_pose(hip).origin.y
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_order,"last available jump")
+	for i in 24:
+		g.tick(DT,DT)
+		if a.position.y>0.: break
+		var height:float=a.rig.get_bone_global_pose(hip).origin.y
+		check(absf(height-prior)<.025,"abrupt hip displacement after late jump order")
+		prior=height
+	key(KEY_I,false)
+
+func check_smash_clocks():
+	# Both smashes leave the strings at the apex. Let each fly without a receiver.
+	var landing:=sqrt(2.*(2.89-g.jump_base(0))/g.JUMP_G)
+	for z in [3.,5.66]:
+		var f=F.shot(Vector3(0.,2.89,z),F.SMASH,1,0.,0.,1.,true,Vector2(.47,-.59))
+		while not f.landed and not f.hit_net and f.elapsed<2.: f.step()
+		check(f.landed and not F.Court.singles_out(f.p),"smash must land in court")
+		check(f.elapsed<landing if z<4. else f.elapsed>landing,"smash flight vs landing")
+		print("Smash depth ",z," floor ",f.elapsed," support ",landing)
+
+func bone_world(a,name:String)->Vector3:
+	return a.to_global(a.rig.get_bone_global_pose(a.bones[name]).origin)
+
+# One feed, three starting depths. Let the normal movement, input and
+# racket solver run through the change of possession at the apex.
+func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:=false)->float:
+	g.assist=false
+	feed(4.4)
+	var a=g.players[0]
+	a.position.z=depth
+	g.plan()
+	key(KEY_I)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_order,"manual jump rejected")
+	var rise:=sqrt(2.*g.jump_height/g.JUMP_G)
+	var velocity:=Vector3.ZERO
+	var samples:=0
+	for i in 430:
+		g.tick(DT,DT)
+		if a.jump_active:
+			if samples==0: velocity=a.jump_velocity
+			samples+=1
+			check(absf(a.position.z-depth-velocity.z*a.launch_time)<.001,"changed speed during ascent")
+		if g.rally or g.phase!=g.PLAY: break
+	key(KEY_I,false)
+	check(g.last_jump and g.rally==1 and samples>25,"missed moving jump")
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"moving contact missed racket")
+	check(signf(velocity.z)==direction and absf(velocity.x)<.001,"wrong takeoff direction")
+	var w=a.footwork
+	var ready:float=w.push_at()
+	var touchdown:=depth+2.*rise*velocity.z
+	var stop:float=touchdown+.5*a.jump_brake*velocity.z
+	if early_reply:
+		if held_forward: key(KEY_W)
+		g.assist=not held_forward
+		g.receiver=0
+		g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
+		g.plan()
+		if held_forward:
+			check(not g.waiting_to_land and not g.on_route(),"held key bypassed reply")
+			key(KEY_W,false)
+			key(KEY_W)
+		check(g.waiting_to_land,"early block skipped landing")
+		if direction<0:
+			key(KEY_K)
+			key(KEY_K,false)
+	else:
+		key(KEY_W)
+	var anchor:=Vector3.ZERO
+	var right_landed:=false
+	for i in 100:
+		var t:float=a.strike_age
+		g.tick(DT,DT)
+		if t>=ready: break
+		var land:=t-rise
+		check(a.footwork==w,"replaced support before recovery")
+		if land<0.:
+			check(absf(a.position.z-touchdown-velocity.z*land)<.001,"steered in midair")
+			check(absf(a.position.y-.5*g.JUMP_G*(rise*rise-t*t))<.001,"wrong vertical acceleration")
+		elif direction<0 and early_reply:
+			check(a.position.z>=stop-.002 and a.position.z<=touchdown+.002,"landing did not brake")
+		elif direction>0:
+			var left:=bone_world(a,"ShoeL")
+			var right:=bone_world(a,"ShoeR")
+			if anchor==Vector3.ZERO:
+				anchor=left
+				check(absf(left.y-.11)<.004 and right.y>left.y+.02,"left foot did not land first")
+				check(left.z-right.z>.40 and right.x-left.x>.38,"feet did not split")
+				check(bone_world(a,"Hip").z>a.position.z+.10,"missing rear weight transfer")
+				check(bone_world(a,"Thorax").z>bone_world(a,"Hip").z,"missing backward lean")
+			if land<.15: check(left.distance_to(anchor)<.005,"left shoe slid while braking")
+			if land>.105 and absf(right.y-.11)<.003: right_landed=true
+		if land>=a.jump_brake: check(absf(a.position.z-stop)<.001,"ran before the support was ready")
+	if direction>0: check(right_landed,"right foot did not settle")
+	if early_reply:
+		if direction<0:
+			var route=a.footwork
+			check(route.entry_speed==0. and route.drive_start>0.,"landing replaced split")
+			check(route.distance==0. and route.age<=DT*1.01,"ran before opening")
+			check(is_equal_approx(route.travel_at(route.lead_time),route.length),"carried speed changed route length")
+			if held_forward: key(KEY_W,false)
+		for i in 30: g.tick(DT,DT)
+		check(not g.waiting_to_land and a.footwork!=w,"no restart after landing")
+		if direction<0:
+			check(a.position.z<touchdown-.3 and g.depth_aim==0.,"failed to run forward or carried W into aim")
+			for i in 200:
+				if g.rally>=2 or g.phase!=g.PLAY: break
+				g.tick(DT,DT)
+			check(g.rally>=2 and a.footwork.struck,"missed net follow-up")
+	else:
+		key(KEY_W,false)
+	print("Jump delta %.3f m, recovery %.3f s"%[touchdown-depth,ready-rise])
+	return ready-rise
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
+	var vertical:=directional_jump(4.25,0)
+	directional_jump(5.03,-1)
+	directional_jump(5.03,-1,true)
+	directional_jump(5.03,-1,true,true)
+	var backward:=directional_jump(3.11,1)
+	check(backward>vertical+.12,"backward landing needs a longer transfer")
+	directional_jump(3.11,1,true)
+	g.assist=true
+	check_smash_clocks()
+	for code in [KEY_I,KEY_J]: check_takeoff(code)
+	check_late_load()
 	for depth in [4.4,6.12]:
 		var ground:=take(depth,false,KEY_S)
 		var center:=take(depth,false,0)
@@ -80,14 +279,14 @@ func run():
 	key(KEY_I)
 	key(KEY_SPACE)
 	check(not g.jump_order and g.slot==4 and g.charging,"low ball should keep original selection")
-	feed(6.12)
+	nearby(6.12)
 	key(KEY_I)
 	for i in 600:
 		if g.meet-g.ball.elapsed<.14: break
 		g.tick(DT,DT)
 	key(KEY_SPACE)
 	check(not g.jump_order and g.slot==4,"late jump")
-	feed(6.12)
+	nearby(6.12)
 	key(KEY_I)
 	key(KEY_SPACE)
 	key(KEY_BACKSPACE)
@@ -100,16 +299,35 @@ func run():
 	key(KEY_D)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
-	check(g.jump_queued and g.charging and g.slot==4,"preselection")
+	check(not g.close_jump and not g.jump_order and g.charging,"preselected jump")
 	for i in 600:
 		g.tick(DT,DT)
 		if g.receiver==0: break
-	check(g.jump_order and g.charging and g.power>.99 and g.aim>.99,"jump lost charge or direction")
+	check(not g.close_jump and g.charging and g.power>.99 and g.aim>.99,"lost charge or aim")
 	key(KEY_I,false)
 	key(KEY_D,false)
-	for i in 480:
-		if g.receiver==1: break
-		g.tick(DT,DT)
-	check(g.last_jump and g.last_power>.99,"queued jump did not hit")
+	# Check both the legacy clock and the game's 240 Hz clock. At 1/4
+	# speed several distinct skeleton poses must fit in one flight step.
+	for hz in [120,240]:
+		for rate in [1.,.25]:
+			feed(6.12)
+			key(KEY_I)
+			key(KEY_SPACE)
+			key(KEY_SPACE,false)
+			var prior:float=-1.
+			var samples:=0
+			var dt:float=rate/hz
+			for i in int(4./dt):
+				g.tick(dt,1./hz)
+				var t:float=g.players[0].stroke_time
+				if t>-.32 and t<-.004:
+					if samples>0: check(absf(t-prior-dt)<.00001,"uneven jump clock")
+					samples+=1
+				prior=t
+				if g.receiver==1: break
+			check(samples>=floori(.315/dt) and g.last_jump,"jump incomplete")
+			var a=g.players[0]
+			check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"high-rate contact")
+			print("Jump clock ",hz," Hz at ",rate,"x samples ",samples)
 	print("Jump tests failed: ",errors)
 	quit(mini(1,errors))

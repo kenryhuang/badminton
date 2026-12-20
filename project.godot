@@ -2,12 +2,12 @@ config_version=5
 
 [application]
 config/name="AERO 羽球巡回赛"
-config/version="0.24"
+config/version="0.50.37"
 run/main_scene="res://tour.tscn"
 config/use_custom_user_dir=true
 config/custom_user_dir_name="AeroBadminton"
 config/features=PackedStringArray("4.7", "GL Compatibility")
-run/max_fps=120
+run/max_fps=240
 
 [debug]
 file_logging/enable_file_logging.pc=false
@@ -16,14 +16,14 @@ file_logging/enable_file_logging=false
 [display]
 window/size/viewport_width=1440
 window/size/viewport_height=810
-window/size/window_width_override=1280
-window/size/window_height_override=720
+window/size/window_width_override=1600
+window/size/window_height_override=900
 window/stretch/mode="canvas_items"
 window/stretch/aspect="keep"
 
 [physics]
-common/physics_ticks_per_second=120
-common/max_physics_steps_per_frame=16
+common/physics_ticks_per_second=240
+common/max_physics_steps_per_frame=32
 
 [rendering]
 renderer/rendering_method="gl_compatibility"
