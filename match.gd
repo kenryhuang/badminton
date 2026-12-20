@@ -370,7 +370,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 	else:
 		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal)
 		a.move_to(goal,r.speed*gain*minf(1.,sqrt(gap.length()/.22)),dt)
-		r.advance(a)
+		r.advance(a,dt)
 
 func height_delta(i:int)->float:
 	return players[i].height_m-1.80
@@ -1703,6 +1703,8 @@ func plan(incoming_kind:=-1):
 	close_ball=receiver==0 and (not split_only or multi!=null) and receiving.covers(landing)
 	if receiving.footwork.struck:
 		receiving.footwork.plan_restart(receiving,landing)
+		if receiver==0 and not assist and not multi and not split_only:
+			receiving.recovery.end_current_step(receiving)
 	if unstarted_ball() and not assist and slot>=0:
 		clear_choice()
 	if receiver==1 or not assist or needs_support(0):
@@ -2138,7 +2140,7 @@ func movement(dt:float):
 	if automation and receiver==0 and not inspecting_split() and slot<0:
 		start_aim()
 		slot=0
-	var braking:=receiver==0 and awaiting_direction and needs_support(0)
+	var braking:bool=receiver==0 and (awaiting_direction or players[0].recovery.interrupted) and needs_support(0)
 	var manual:=Vector3.ZERO if aiming() else movement_keys()
 	if receiver==0:
 		if slot>=0:
@@ -2167,11 +2169,16 @@ func movement(dt:float):
 				advance_china(a,dt)
 			elif a.footwork.coast_time>0.:
 				a.footwork.brake_return(a,dt)
-				if a.recovery.active and a.recovery.settle==0.: a.recovery.advance(a)
-				if i==0 and not assist: a.position=manual_mark(a.position,Vector3.ZERO)
+				if a.recovery.interrupted:
+					a.recovery.land_step(a,dt)
+				else:
+					if a.recovery.active and a.recovery.settle==0.: a.recovery.advance(a,dt)
+					if i==0 and not assist: a.position=manual_mark(a.position,Vector3.ZERO)
 			else:
 				a.move_to(a.position,0.,dt)
 			a.step_balance(dt,false,intercept,landing,0.)
+			if i==0 and a.recovery.interrupted and a.strike_age+dt>=a.footwork.restart_at:
+				close_ball=a.covers(landing)
 			continue
 		if i!=receiver and not (multi and i==1) and not (a.footwork.china_jump and a.footwork.active):
 			move_return(i,manual,dt)

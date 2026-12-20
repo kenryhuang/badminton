@@ -24,6 +24,12 @@ var headings:=[0.,0.]
 var start:=[Vector3.ZERO,Vector3.ZERO]
 var yaw_from:=[0.,0.]
 var settle:=0.
+var interrupted:=false
+var pace:=0.
+var shoe_velocity:=[Vector3.ZERO,Vector3.ZERO]
+var flight:=[0.,0.]
+var touchdown:=[Vector3.ZERO,Vector3.ZERO]
+var stop_origin:=Vector3.ZERO
 
 static func near_base(point:Vector3,centre:Vector3)->Vector3:
 	var d:=point-centre
@@ -63,8 +69,10 @@ func begin(a,limit:float,mark:Vector3):
 		var bone:int=a.bones["ShoeL" if i==0 else "ShoeR"]
 		var pose:Transform3D=a.rig.get_bone_global_pose(bone)
 		start[i]=pose.origin
+		shoes[i]=pose.origin
 		yaw_from[i]=W.yaw(-(pose.basis*a.rest[bone].transposed()).z)
 	settle=0.
+	interrupted=false
 	active=true
 
 static func stance(s:int)->Vector3:
@@ -84,8 +92,10 @@ func swing(from:Vector3,to:Vector3,u:float,height:float)->Vector3:
 	p.y+=height*sin(PI*u)
 	return p
 
-func advance(a):
+func advance(a,dt:float):
 	var travel:Vector3=W.flat(a.position-origin)*a.side
+	var previous:=axis*(progress*span)
+	pace=travel.distance_to(previous)/maxf(dt,.00001)
 	progress=clampf(travel.dot(axis)/span,0.,pairs)
 	var pair:=mini(floori(progress),pairs-1)
 	var phase:=progress-pair
@@ -110,13 +120,79 @@ func advance(a):
 			var lift:=.37 if crossing else (0. if first else .23)
 			var land:=.93 if crossing else (1. if not first else (.80 if pair==pairs-1 else .68))
 			foot=swing(before,after,clampf((phase-lift)/(land-lift),0.,1.),.105 if crossing else .075)
+		shoe_velocity[i]=(foot-previous-shoes[i])/maxf(dt,.00001)
 		shoes[i]=foot-travel
 		headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,.56,progress))
+
+# Only a manual match can end a return between footfalls. Use the existing
+# braking clock so a fresh key can wait for support without starting a stride.
+func end_current_step(a):
+	if not active or settle>0. or progress>=pairs: return
+	var w=a.footwork
+	interrupted=true
+	stop_origin=W.flat(a.position)
+	var room:=stop_origin.distance_to(goal)
+	var duration:=maxf(.05,w.coast_time)
+	for i in 2:
+		start[i]=shoes[i]
+		yaw_from[i]=headings[i]
+		var height:float=start[i].y-W.FLOOR
+		if height<=.001:
+			# A loaded shoe stays in court space. Don't pull the hip
+			# farther than a bent support leg can reach.
+			var offset:=W.flat(start[i])-Vector3.RIGHT*(2*i-1)*.109
+			var lateral:=offset.dot(lane)
+			room=minf(room,maxf(0.,offset.dot(axis)+sqrt(maxf(0.,.635*.635-lateral*lateral))))
+			flight[i]=0.
+		else:
+			# Estimate time to the floor from the current lift and vertical
+			# velocity. The same height on the way down needs less time.
+			var vy:float=shoe_velocity[i].y
+			var fall:=24.
+			flight[i]=clampf((vy+sqrt(vy*vy+2.*fall*height))/fall,.035,.16)
+			duration=maxf(duration,flight[i]+.022)
+	w.coast_time=duration
+	w.restart_at=a.strike_age+duration
+	# A linear stop covers half the initial speed times the duration.
+	var entry:float=minf(pace,a.approach_velocity.length())
+	w.coast_velocity=axis*a.side*minf(entry,2.*room/duration)
+	var shift:Vector3=w.coast_velocity*a.side*(.5*duration)
+	for i in 2:
+		if flight[i]<=0.: continue
+		# Shorten the swing into a balanced stance over the stopping point.
+		var s:=2*i-1
+		var plant_at:=stance(s)
+		if crossing and flight[1-i]==0.:
+			# Stop short of the support shoe on an early lift, or finish
+			# passing it. Keep the two ankles in separate lanes.
+			var support:=W.flat(start[1-i]-shift)
+			var forward:=.24 if support.dot(axis)<=.04 else -.24
+			plant_at=axis*forward-lane*(.16*signf(support.dot(lane)))
+		var delta:=W.flat(shift+plant_at-start[i])
+		touchdown[i]=W.flat(start[i])+delta.limit_length(6.*flight[i])+Vector3.UP*W.FLOOR
+
+func land_step(a,dt:float):
+	var w=a.footwork
+	var elapsed:float=w.coast_time-(w.restart_at-a.strike_age)+dt
+	var travel:Vector3=W.flat(a.position-stop_origin)*a.side
+	settle=smoothstep(0.,w.coast_time,elapsed)
+	for i in 2:
+		var foot:Vector3=start[i]
+		if flight[i]>0.:
+			# Match the incoming shoe velocity, then plant at zero speed.
+			var u:=minf(1.,elapsed/flight[i])
+			foot=foot.lerp(touchdown[i],smoothstep(0.,1.,u))
+			foot+=shoe_velocity[i]*flight[i]*u*(1.-u)*(1.-u)
+			foot.y=maxf(W.FLOOR,foot.y)
+			headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,1.,u))
+		shoes[i]=foot-travel
+	if a.strike_age+dt>=w.restart_at: a.approach_velocity=Vector3.ZERO
 
 # Finish an interrupted step locally, without moving a manual player
 # after key release or borrowing a split from the next incoming shot.
 func finish(dt:float):
-	if not active: return
+	# Keep the planted stance until the next split takes over the feet.
+	if not active or interrupted: return
 	if settle==0.:
 		start=shoes.duplicate()
 		yaw_from=headings.duplicate()
