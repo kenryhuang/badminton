@@ -60,7 +60,8 @@ func check_lead(ms:int,rate:float,slow:bool):
 			check(played_at>=0 and absf(lead-ms)<10.,"unexpected lead %s vs %s"%[lead,ms])
 			played_at=-1
 			if g.rally==2: g.begin_charge(4)
-			if g.rally==3: g.meet=100
+			# A braking opponent can replan meet. End this fixture after three hits.
+			if g.rally==3: g.earliest_hit=100
 		if g.phase==g.OVER: break
 	print("Lead ",ms," ms / speed ",rate," / slow ",slow," / actual ",leads)
 	check(g.events.size()==3,"compensated sounds")
@@ -104,7 +105,8 @@ func run():
 			check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"contact pose mismatch")
 			checked+=1
 			if g.rally==2: g.begin_charge(4)
-			if g.rally==3: g.meet=100
+			# A braking opponent can replan meet. End this fixture after three hits.
+			if g.rally==3: g.earliest_hit=100
 		if g.phase==g.OVER: break
 	check(g.phase==g.OVER and g.result=="落地" and checked==3,"serve, AI, smash, landing")
 	check(g.events.size()==3,"wrong impact sounds")

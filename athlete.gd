@@ -1,6 +1,8 @@
 extends Node3D
 const Footwork=preload("res://footwork.gd")
 var footwork:=Footwork.new()
+const Recovery=preload("res://recovery.gd")
+var recovery:=Recovery.new()
 var foot_mix:=0.
 const Stroke=preload("res://stroke.gd")
 const F=preload("res://flight.gd")
@@ -198,6 +200,7 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	recovery=Recovery.new()
 	net_reach_time=0.
 	reaching_net=false
 	jump_active=false
@@ -345,6 +348,7 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	# a new split. Do not reuse the old stride, landing or sprint effort.
 	if footwork.struck:
 		footwork=Footwork.new()
+	recovery=Recovery.new()
 	struck_direction=global_basis.inverse()*outgoing.normalized()
 	strike_age=0
 	hand=h
@@ -535,6 +539,11 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],foot_mix)
 		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.knee_yaw[i])
 		bend=bend.normalized().slerp(pole,foot_mix)
+	if recovery.active:
+		var i:=1 if s>0 else 0
+		foot=recovery.shoes[i]
+		shoe_yaw=recovery.headings[i]
+		bend=Vector3(.24*s,0.,-1.).rotated(Vector3.UP,shoe_yaw)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	var span:=top.distance_to(foot)
 	if jump_legs>0. and span>.812:
@@ -873,7 +882,11 @@ func pose(dt:float,jump_planned:=false):
 	elif back_takeoff and footwork.turn_step:
 		foot_mix*=1.-smoothstep(-.23,-.065,launch_time)
 	elif high_back and not footwork.net and not footwork.turn_step and not (approaching and follow): foot_mix*=1.-smoothstep(.05,.83,pivot)
-	if not (footwork.active and approaching):
+	if not footwork.struck or approaching: recovery.active=false
+	if recovery.active:
+		var spring:=sin(PI*recovery.progress)
+		hip.y+=(.043*spring*spring-.012*sin(TAU*recovery.progress))*(1.-recovery.settle)
+	elif not (footwork.active and approaching):
 		hip.y+=run*(.007+.027*cos(2.*gait-.39))*(1.-foot_mix)
 	if foot_mix>0.:
 		var pressure:=footwork.load*foot_mix
@@ -1061,6 +1074,11 @@ func pose(dt:float,jump_planned:=false):
 	var retract_scale:=.45 if half_side else 1.
 	var chest:=Basis.from_euler(Vector3(lean+.34*bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
 	var ribs:=Basis.from_euler(Vector3(lean+.42*bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*bow))
+	if recovery.active:
+		# Flex the supporting knee instead of pulling a planted ankle along.
+		for i in 2:
+			var diff:Vector3=hip+waist.x*(2*i-1)*.109-recovery.shoes[i]
+			hip.y-=maxf(0.,diff.y-sqrt(maxf(.21,.835*.835-Footwork.flat(diff).length_squared())))
 	var shoulders:=hip+(spine.y+lumbar.y+chest.y)*.10+ribs.y*.124
 	var pull:=.16*load*retract_scale if overhead and not compact else .05*load
 	var collar:=ribs*Basis(Vector3.BACK,.20*drive if overhead else .015)
@@ -1153,7 +1171,9 @@ func pose(dt:float,jump_planned:=false):
 	for s in [-1,1]: leg(s,hip+waist.x*s*.109,weight,jump,lead,waist.get_euler().y,lunge,leg_air,side_plant,back_takeoff or back_landing)
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-free_collar.x*.145-free_scapula.x*.086
-	var balance:=Vector3(-.39,.99,-.43+cos(gait)*run*.18)
+	var sway:=cos(gait)*run*.18
+	if recovery.active: sway=cos(TAU*recovery.progress)*run*.105
+	var balance:=Vector3(-.39,.99,-.43+sway)
 	var support:=0.
 	if service:
 		balance=balance.lerp(Vector3(.206,1.09,-.575).lerp(Vector3(-.38,1.03,-.21),release),maxf(weight,1.-release))

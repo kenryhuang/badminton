@@ -332,16 +332,34 @@ func run_speed(i:int)->float:
 	var base:float=profiles[i].speed if tour else (5.58 if i==0 else 3.7)
 	return base*Stamina.speed_factor(stamina_ratio(i))
 
-func return_speed(i:int)->float:
-	if i==0 and not assist:
-		# Walk at the pace needed to cover the remaining return before
-		# the opponent hits. Reserve sprint speed for the new direction.
-		var until:float=multi.delay if multi and phase==READY else meet-ball.elapsed-delay
-		var gap:=Athlete.Footwork.flat(BASE_MARK-players[0].position).length()
-		var speed:=run_speed(i)
-		return clampf(gap/maxf(.15,until),.32*speed,.54*speed)
-	if tour: return run_speed(i)*.86
-	return (3.94 if i==0 else 3.27)*Stamina.speed_factor(stamina_ratio(i))
+func move_return(i:int,manual:Vector3,dt:float):
+	var a=players[i]
+	var r=a.recovery
+	var auto_move:=i==1 or (assist and foot_phase!=FootPhase.FREE)
+	var rate:=run_speed(i)
+	var gain:float=a.footwork.return_gain(a.strike_age) if a.footwork.struck else 1.
+	if a.position.y>.001 or a.jump_active: return
+	if gain<=0.:
+		a.move_to(a.position,0.,dt)
+		return
+	var goal:Vector3=r.target if a.footwork.struck else BASE_MARK*a.side
+	# Manual steering keeps each held axis. The inside foot stops at
+	# the centre line even if the key remains down until the next shot.
+	if not auto_move:
+		if manual.x==0.: goal.x=a.position.x
+		if manual.z==0.: goal.z=a.position.z
+	var gap:Vector3=Athlete.Footwork.flat(goal-a.position)
+	var away:=manual.x*gap.x<0. or manual.z*gap.z<0.
+	if not auto_move and (away or foot_phase==FootPhase.FREE or not a.footwork.struck):
+		r.finish(dt)
+		a.move_to(manual_mark(a.position,manual),.54*rate*gain,dt)
+	elif gap.length_squared()<.000001 or (not r.active and gap.length()<.04) or not a.footwork.struck:
+		a.move_to(goal,.54*rate*gain,dt)
+		r.finish(dt)
+	else:
+		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal)
+		a.move_to(goal,r.speed*gain*minf(1.,sqrt(gap.length()/.22)),dt)
+		r.advance(a)
 
 func height_delta(i:int)->float:
 	return players[i].height_m-1.80
@@ -1689,15 +1707,20 @@ func plan(incoming_kind:=-1):
 	if receiver==1:
 		waiting_to_land=needs_support(1)
 		if not waiting_to_land: begin_route(1)
-	# Move slightly toward the straight reply, and cover the net after a short ball.
-	return_mark=BASE_MARK*players[1-receiver].side
+	# Cache this shot's time budget before a drill queues the next feed.
+	var striker=players[1-receiver]
+	return_mark=BASE_MARK*striker.side
 	if multi and receiver==0:
 		return_mark=multi.coach_base()
-	elif tactical_return:
+	else:
+		striker.recovery.plan(striker,return_mark,meet if meet>0. and meet<9. else ghost.elapsed)
+		return_mark=striker.recovery.target
+	if tactical_return and not (multi and receiver==0):
 		var depth:=clampf((absf(intercept.z)-3.5)*.145,-.33,.29)
 		var rush:=smoothstep(12.,30.,expected_velocity.length())
 		return_mark.x=clampf(lerpf(landing.x,intercept.x,.72)*.22,-.52,.52)
-		return_mark.z+=players[1-receiver].side*(depth-.14*rush)
+		return_mark.z=striker.side*(BASE_MARK.z+depth-.14*rush)
+		striker.recovery.target=return_mark
 
 func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
 	var side:=hand*team
@@ -2131,21 +2154,22 @@ func movement(dt:float):
 				advance_china(a,dt)
 			elif a.footwork.coast_time>0.:
 				a.footwork.brake_return(a,dt)
+				if a.recovery.active and a.recovery.settle==0.: a.recovery.advance(a)
 				if i==0 and not assist: a.position=manual_mark(a.position,Vector3.ZERO)
 			else:
 				a.move_to(a.position,0.,dt)
 			a.step_balance(dt,false,intercept,landing,0.)
 			continue
+		if i!=receiver and not (multi and i==1) and not (a.footwork.china_jump and a.footwork.active):
+			move_return(i,manual,dt)
+			a.step_balance(dt,false,intercept,landing,0.)
+			continue
 		var guided:=i==receiver and (i==1 or on_route())
 		if guided:
 			if i==0 or ball.elapsed>reaction: mark=destination
-		elif i!=receiver and (i==1 or (assist and foot_phase!=FootPhase.FREE)):
+		elif i!=receiver and multi and i==1:
 			mark=return_mark
-			rate=return_speed(i)
-			rate*=minf(1.,sqrt(Athlete.Footwork.flat(mark-a.position).length()/.54))
-		elif i==0 and i!=receiver and manual!=Vector3.ZERO:
-			rate=return_speed(i)
-			mark=manual_mark(mark,manual)
+			rate=3.27*minf(1.,sqrt(Athlete.Footwork.flat(mark-a.position).length()/.54))
 		# An early reply changes possession, not the return acceleration.
 		if i!=receiver or (i==0 and not guided and a.footwork.struck):
 			rate*=a.footwork.return_gain(a.strike_age)
@@ -2169,6 +2193,7 @@ func movement(dt:float):
 				move_approach(a,mark,rate,dt)
 			else:
 				a.move_to(mark,rate,dt)
+		if i==receiver: a.recovery.finish(dt)
 		if i==0 and receiver==0 and locked_hand==0 and not guided and not inspecting_split():
 			var side:=stance_for(a)
 			if side!=planned_hand or wants_round_head(a,side)!=round_head: plan_stance(side)

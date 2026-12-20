@@ -223,13 +223,14 @@ func coach_base()->Vector3:
 	return Vector3(0.,0.,-3.45)
 
 func queue_feed(g,first:=false):
+	var returning:bool=not first and g.receiver==1 and not g.aiming()
 	choose_feed()
 	g.phase=g.READY
 	g.receiver=1
 	g.foot_phase=g.FootPhase.RECOVER
 	g.wrong_step=null
 	g.waiting_to_land=false
-	g.clear_choice()
+	g.clear_choice(false,returning)
 	g.jump_order=false
 	g.sound_sent=false
 	g.delay=0.
@@ -259,16 +260,11 @@ func prepare_feed(g,dt:float):
 	if mode==MENU: return
 	delay=maxf(0.,delay-dt)
 	g.update_jump(dt)
-	var a=g.players[0]
 	var coach=g.players[1]
 	for b in g.players:
 		if b.footwork.china_jump and b.footwork.active: g.advance_china(b,dt)
-		else:
-			var goal:Vector3=feed_mark() if b==coach else (g.BASE_MARK if g.assist else g.manual_mark(a.position,g.movement_keys()))
-			var rate:float=4.8 if b==coach else g.return_speed(0)
-			if b.footwork.struck: rate*=b.footwork.return_gain(b.strike_age)
-			if b.position.y>.001: rate=0.
-			b.move_to(goal,rate,dt)
+		elif b==coach: b.move_to(feed_mark(),4.8,dt)
+		else: g.move_return(0,g.movement_keys(),dt)
 		b.step_balance(dt,false,source,source,0.)
 	g.ball.p=coach.position+Vector3(-.30,1.18,.4)
 	if delay<.46:

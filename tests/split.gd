@@ -387,7 +387,8 @@ func finish_drill(i:int,jump:bool,queued:bool):
 		check(a.to_global(bone("ShoeR")).distance_to(foot)<.004,"racket foot lifted too early")
 		check((bone("Hip")-hip).dot(w.reach)<-.02,"no push from front leg")
 		advance(ceili((w.push_at()+.16-a.strike_age)/DT))
-		check(a.position.distance_to(game.BASE_MARK)<set_at.distance_to(game.BASE_MARK)-.1,"no recovery")
+		var gap:=set_at.distance_to(game.return_mark)
+		check(a.position.distance_to(game.return_mark)<=maxf(.001,gap-.1),"no recovery toward near base")
 
 # Feed exactly the same shuttle in each player's local coordinate system.
 # Measure the real feet and strings through the return, including landing.

@@ -218,7 +218,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 			return
 		if a.struck_kind!=a.F.SMASH:
 			balance_extra=.14*rear_load/a.braking_strength
-			landing_ready=a.landing_span+maxf(a.jump_brake,clampf((.055+.23*a.landing_span)/a.braking_strength,.075,.16))+balance_extra
+			landing_ready=a.landing_span+maxf(a.jump_brake,clampf((.055+.08*a.landing_span)/a.braking_strength,.06,.095))+balance_extra
 			return
 		# The left support takes the landing and the right shoe finishes
 		# the scissor. Use the contact relative to the loaded centre, not
@@ -248,7 +248,10 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		var back_load:=smoothstep(.05,.33,contact_offset.z*scale)
 		var wide:=smoothstep(.78,1.32,absf(arm.x))*(1.-.8*lunge)
 		var low:=smoothstep(.94,1.37,-arm.z)*(1.-smoothstep(.35,1.22,arm.y))
-		var load:=Vector3(.15*wide*signf(arm.x),0.,.31*rear+.10*back_load-.14*low)
+		var forward:=maxf(smoothstep(.96,1.55,-arm.z),smoothstep(.12,.38,-contact_offset.z*scale))
+		# The planted front stride is measured separately below.
+		if close_at_hit>=0. or defense: forward=0.
+		var load:=Vector3(.15*wide*signf(arm.x),0.,.31*rear+.10*back_load-maxf(.14*low,.13*forward))
 		# A planted reach still needs a weight transfer even if the root
 		# has stopped. Measure the final stride, not total running distance.
 		var extension:=lunge
@@ -325,7 +328,11 @@ func recovery_offset(t:float)->Vector3:
 
 func push_at()->float:
 	if landing_ready>0.: return landing_ready
-	var plant:=support_at+.055 if exchange else (.145 if defense or lunge>.9 else .22)
+	# A balanced drive can leave on the follow-through. A late plant,
+	# loaded knee or hard stop must still finish taking the weight.
+	var plant:=lerpf(.068,.22,smoothstep(.01,.09,balance_extra+.5*brake_extra))
+	if defense or lunge>.9: plant=.145
+	if exchange: plant=support_at+.014
 	return plant+brake_extra+balance_extra+(0. if defense else plant_delay)
 
 func return_gain(t:float)->float:
@@ -429,6 +436,7 @@ func travel_at(t:float)->float:
 # No path to the interception, racket hand or movement key is needed.
 func begin_split(a,landing:Vector3):
 	last=flat(a.position)
+	if a.recovery.active: amount=1.
 	var aim:=flat(a.global_basis.inverse()*(landing-a.reach_center()))
 	if aim.is_zero_approx(): aim=Vector3.FORWARD
 	push=1 if aim.x<0. else -1
@@ -1443,7 +1451,7 @@ func begin_exchange(a):
 	exchange=not china_jump and ((active and rear_forehand) or a.jump_active)
 	if not exchange: return
 	active=true
-	support_at=a.landing_span if a.landing_span>0. else .135
+	support_at=a.landing_span if a.landing_span>0. else .078
 	strike_origin=flat(a.position)
 	if a.jump_active:
 		# Plant relative to touchdown, not where the racket hit the shuttle.

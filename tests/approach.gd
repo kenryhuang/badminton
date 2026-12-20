@@ -153,8 +153,8 @@ func run():
 		if g.rally: break
 	check(g.rally==1 and g.return_mark.distance_to(g.BASE_MARK)>.05,"directional return")
 	g.tactical_return=false
-	for i in 39: g.tick(DT,DT)
-	# A fast reply interrupts the transfer before the player is back at base.
+	# Interrupt before support, including after a balanced ground stroke.
+	while a.strike_age+3.*DT<a.footwork.push_at(): g.tick(DT,DT)
 	var before:Vector3=a.position
 	var left:=ankle("L")
 	var right:=ankle("R")
