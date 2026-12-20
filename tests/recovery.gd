@@ -132,6 +132,29 @@ func interrupted_return(kind:int,phase:float,early:bool,dt:float):
 		key(KEY_W,false)
 	check(g.on_route() and old!=a.footwork,"new direction lost after landing")
 
+func left_rear_clear():
+	g.reset()
+	g.assist=false
+	g.phase=g.PLAY
+	g.receiver=0
+	a.serving=false
+	a.position=Vector3(0.,0.,3.12)
+	a.pose(0.)
+	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
+	g.plan()
+	key(KEY_LEFT)
+	key(KEY_LEFT,false)
+	key(KEY_J)
+	for i in 900:
+		if i==48: key(KEY_J,false)
+		if g.receiver==1 or g.phase!=g.PLAY: break
+		g.tick(DT,DT)
+	check(g.receiver==1 and a.footwork.exchange and a.position.x< -2.,"missing rear scissor")
+	key(KEY_RIGHT)
+	key(KEY_RIGHT,false)
+	for i in 42: g.tick(DT,DT)
+	check(a.recovery.active and a.recovery.crossing and shoe("ShoeR").y<.115,"scissor froze during return")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -139,6 +162,7 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	left_rear_clear()
 	for dt in [DT,2.*DT]:
 		for kind in [F.CLEAR,F.SMASH]:
 			interrupted_return(kind,.18,false,dt)

@@ -30,6 +30,7 @@ var shoe_velocity:=[Vector3.ZERO,Vector3.ZERO]
 var flight:=[0.,0.]
 var touchdown:=[Vector3.ZERO,Vector3.ZERO]
 var stop_origin:=Vector3.ZERO
+var finish_exchange:=false
 
 static func near_base(point:Vector3,centre:Vector3)->Vector3:
 	var d:=point-centre
@@ -42,9 +43,10 @@ func plan(a,centre:Vector3,eta:float):
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL]
 	relaxed=a.struck_kind in [F.CLEAR,F.LIFT,F.SERVE] and available>.85
 
-func begin(a,limit:float,mark:Vector3):
+func begin(a,limit:float,mark:Vector3,manual:=false):
 	goal=mark
 	origin=W.flat(a.position)
+	finish_exchange=manual and a.footwork.exchange and origin.x<goal.x and origin.z>goal.z
 	var delta:Vector3=(goal-origin)*a.side
 	var distance:=delta.length()
 	axis=delta.normalized()
@@ -95,6 +97,11 @@ func swing(from:Vector3,to:Vector3,u:float,height:float)->Vector3:
 func advance(a,dt:float):
 	var travel:Vector3=W.flat(a.position-origin)*a.side
 	var previous:=axis*(progress*span)
+	# In the left rear corner the right shoe can still be descending as
+	# the return starts. Keep the live scissor as the first swing's base.
+	if finish_exchange and a.footwork.active and progress<1.:
+		start[1]=a.footwork.shoes[1]+previous
+		if start[1].y<=W.FLOOR+.001: finish_exchange=false
 	pace=travel.distance_to(previous)/maxf(dt,.00001)
 	progress=clampf(travel.dot(axis)/span,0.,pairs)
 	var pair:=mini(floori(progress),pairs-1)

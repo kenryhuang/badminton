@@ -16,6 +16,44 @@ const PIVOT_YAW:=-.58
 const DIRECT_RANGE:=1.04
 const CROSS_RANGE:=2.08
 
+# A single manual placement inside reach. Keep the support ankle in court
+# space and let the stroke take over before contact or take-off.
+class Adjustment:
+	var origin:Vector3
+	var offset:=Vector3.ZERO
+	var lean:=Vector3.ZERO
+	var lead:=0
+	var age:=0.
+	var duration:=0.
+	var shoes:Array[Vector3]=[]
+
+	func _init(a,direction:Vector3,step:Vector3,budget:float):
+		origin=a.position
+		for bone in ["ShoeL","ShoeR"]:
+			shoes.append(a.rig.get_bone_global_pose(a.bones[bone]).origin)
+		if step.length()<.06 or budget<.15:
+			lean=direction*.085
+			return
+		offset=step.limit_length(minf(.36,1.45*budget))
+		lead=1 if offset.dot(shoes[1]-shoes[0])>=0. else -1
+		duration=minf(budget,.15+.30*offset.length())
+
+	func advance(a,dt:float):
+		if age>=duration:
+			a.move_to(a.position,0.,dt)
+			return
+		age=minf(duration,age+dt)
+		var progress:=smoothstep(0.,duration,age)
+		a.move_to(origin+offset*progress,1.5*offset.length()/duration,dt)
+
+	func ankle(s:int,position:Vector3)->Vector3:
+		var foot:=shoes[(s+1)/2]-(position-origin)
+		if s==lead:
+			var u:=clampf(age/(duration*.9),0.,1.)
+			foot+=offset*1.25*smoothstep(0.,1.,u)
+			foot.y+=.065*sin(PI*u)
+		return foot
+
 var active:=false
 var net:=false
 var pattern:=DIRECT
@@ -470,10 +508,18 @@ func begin_split(a,landing:Vector3):
 
 # A mistaken first read commits the split and a short push. Keep the
 # receiving foot in front of the moving hip until it takes the load.
-func begin_wrong_step(a,axis:Vector3):
+func begin_wrong_step(a,axis:Vector3,room:=0.):
 	split_only=true
 	begin_split(a,a.reach_center()+axis)
 	stride_scale=a.height_m/1.80
+	if room>0.:
+		# Reuse the live travel footprints. A short or sideways read
+		# shuffles; a longer depth read has room for passing strides.
+		length=room
+		pattern=CROSSOVER if not parallel and room>CROSS_RANGE*stride_scale else CHASSE
+		lane_sign=-1. if route.z>0. else 1.
+		chasse_scale=stride_scale/a.chasse_frequency
+		cross_stride=.78*stride_scale
 	if axis==Vector3.BACK:
 		opening_yaw=-.42
 		opening_pelvis=-.36
@@ -482,6 +528,16 @@ func wrong_stage()->String:
 	if age<split_time: return "开合启动"
 	if stop_span==0.: return "蹬地移动"
 	return "支撑脚制动" if stop_age<stop_span else "重心调整"
+
+func hold_brake()->bool:
+	return stop_span>0. and pattern!=DIRECT and not struck
+
+func replant_split():
+	replant=true
+	amount=1.
+	shoes.assign(initial)
+	angles.assign(start_angle)
+	knee_yaw.assign(start_angle)
 
 func start_braking(a,turn_to:Vector3):
 	var reverse:=maxf(0.,-direction.dot(flat(turn_to).normalized()))
@@ -495,6 +551,14 @@ func start_braking(a,turn_to:Vector3):
 		var offset:=anchors[i].dot(direction)-stop_at
 		# Keep a planted shoe fixed if the leg can span the stop.
 		var grounded:=shoes[i].y<=FLOOR+.004
+		if pattern!=DIRECT:
+			var gap:=flat(anchors[i])-direction*stop_at
+			if grounded and gap.length()<.56:
+				stop_feet[i]=flat(anchors[i])+Vector3.UP*FLOOR
+			else:
+				var foot:=direction*(.29 if lead else -.24)+across(direction)*lane_sign*(2*i-1)*.15
+				stop_feet[i]=direction*stop_at+gap.move_toward(foot,.42)+Vector3.UP*FLOOR
+			continue
 		var goal:=clampf(offset,.27,.48) if lead else clampf(offset,-.51,-.21)
 		if lead and grounded and offset>=.10 and offset<=.52: goal=offset
 		stop_feet[i]=flat(anchors[i])+direction*(goal-offset)+Vector3.UP*FLOOR
@@ -508,11 +572,15 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 	age+=dt
 	var t:=age-split_time
 	var stride:=.56*stride_scale
-	if stop_span==0. and ((not held and t>=.075) or room<=.04+wrong_speed*.09):
+	var push_time:=.105 if pattern!=DIRECT else .075
+	if stop_span==0. and ((not held and t>=push_time) or room<=.04+wrong_speed*.09):
 		start_braking(a,turn_to)
 	var previous:=distance
 	if stop_span==0.:
-		var next:=minf(rate*.73,wrong_speed+21.*a.push_strength*dt)
+		var limit:=rate*.73
+		if pattern!=DIRECT:
+			limit=minf(limit,a.max_step_hz*(cross_stride if pattern==CROSSOVER else .65*chasse_scale))
+		var next:=minf(limit,wrong_speed+21.*a.push_strength*dt)
 		distance+=.5*(next+wrong_speed)*dt
 		wrong_speed=next
 	else:
@@ -529,8 +597,14 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 	orientation=(1.-.54*drive)*(1.-settle)
 	side_load=lerpf(.50,1.,smoothstep(.8,4.,wrong_speed))*smoothstep(.12,.96,stop)*(1.-settle)
 	bounce=-.083*load+.018*sin(PI*drive)*(1.-stop)
+	if pattern!=DIRECT:
+		var beat:=cross_stride if pattern==CROSSOVER else .65*chasse_scale
+		bounce+=.034*sin(PI*distance/beat)*(1.-stop)
 	for i in 2:
 		var s:=2*i-1
+		if pattern!=DIRECT and stop_span==0.:
+			shoes[i]=moving_foot(s,distance)
+			continue
 		if stop_span==0.:
 			# Alternate the moving shoe and the fixed support in court space.
 			var cycle:=maxf(0.,distance/stride-(.0 if s!=push else .50))
@@ -1484,6 +1558,7 @@ func release_at()->float:
 
 func release(dt:float):
 	if not active: return
+	if hold_brake(): return
 	if china_jump and age<land_at+air_brake: return
 	recovery=minf(1.,recovery+dt*5.4)
 	# Keep the racket foot loaded until the player has pushed away.

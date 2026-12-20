@@ -597,6 +597,66 @@ func deep_to_net(side:int,dt:float):
 	for i in ceili(.12/dt): g.tick(dt,dt)
 	check(absf(w.shoes[1].y-W.FLOOR)<.002,"right foot never landed")
 
+func second_start():
+	for keys in [[KEY_S],[KEY_D],[KEY_S,KEY_D]]:
+		feed(false,-1,true)
+		player.position=Vector3(0.,0.,4.6)
+		player.pose(0.)
+		g.plan()
+		for code in keys: key(code)
+		var w=g.wrong_step
+		if w==null:
+			check(false,"wrong read skipped opening")
+			continue
+		check(w.pattern==(W.CHASSE if keys==[KEY_D] else W.CROSSOVER),"wrong read lacks a travel pattern")
+		var last:=[Vector3.ZERO,Vector3.ZERO]
+		var lifts:=[0.,0.]
+		var drift:=0.
+		for i in 120:
+			advance(1)
+			if i<26: continue
+			for j in 2:
+				var ankle:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones["ShoeL" if j==0 else "ShoeR"]).origin)
+				lifts[j]=maxf(lifts[j],ankle.y)
+				if i>26 and ankle.y<.1101 and last[j].y<.1101: drift=maxf(drift,last[j].distance_to(ankle))
+				last[j]=ankle
+		check(minf(lifts[0],lifts[1])>.19 and drift<.003,"slid instead of stepping on a wrong read")
+		if keys.size()==2: check(player.position.x>.5 and player.position.z>5.1,"lost diagonal misread")
+		key(KEY_A)
+		key(KEY_A,false)
+		for code in keys: key(code,false)
+		var at:Vector3=player.position
+		var load:=0.
+		for i in 110:
+			if g.on_route(): break
+			advance(1)
+			load=maxf(load,w.side_load)
+		check((player.position-at).dot(w.direction)>.1 and load>.5,"instant reversal")
+		check(w.stop_age>=w.stop_span+w.settle_span and g.on_route() and player.footwork.replant,"missing second start")
+	# An early correction can leave the landing inside reach. Transfer the
+	# planted feet to the adjustment even if there is only time to lean.
+	for frames in [8,65]:
+		feed(false,-1,true)
+		player.position=Vector3(g.landing.x+.55,0.,g.landing.z+.5)
+		player.pose(0.)
+		g.plan()
+		key(KEY_S)
+		advance(frames)
+		key(KEY_S,false)
+		key(KEY_A)
+		key(KEY_A,false)
+		for i in 110:
+			var before:=[Vector3.ZERO,Vector3.ZERO]
+			for j in 2:
+				before[j]=player.rig.get_bone_global_pose(player.bones["ShoeL" if j==0 else "ShoeR"]).origin
+			advance(1)
+			if g.wrong_step!=null: continue
+			for j in 2:
+				var shoe:Vector3=player.rig.get_bone_global_pose(player.bones["ShoeL" if j==0 else "ShoeR"]).origin
+				check(shoe.distance_to(before[j])<.005,"close correction reset a planted ankle")
+			break
+		check(g.close_ball and player.adjustment!=null,"missing close correction")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -629,6 +689,7 @@ func run():
 			if g.on_route(): break
 		check(g.ball.elapsed>when+.07 and g.on_route() and player.footwork.push==1,"correction ignored or clock frozen")
 		recover(auto_move)
+	second_start()
 	balance_load()
 	for dt in [DT,DT*2.]:
 		auto_lunge(dt)

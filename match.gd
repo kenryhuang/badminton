@@ -148,6 +148,7 @@ var steer_keys:Dictionary={}
 # A recovery key is consumed at opponent contact. A fresh press owns the next split.
 var return_requested:=false
 var close_ball:=false
+var close_direction:=Vector3.ZERO
 var awaiting_direction:=false
 var queued_wrong_key:=0
 enum FootPhase { RECOVER, WAIT, SPLIT, TRAVEL, PLANTED, FREE }
@@ -368,7 +369,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 		a.move_to(goal,.54*rate*gain,dt)
 		r.finish(dt)
 	else:
-		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal)
+		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,i==0 and not assist and return_requested)
 		a.move_to(goal,r.speed*gain*minf(1.,sqrt(gap.length()/.22)),dt)
 		r.advance(a,dt)
 
@@ -1469,6 +1470,10 @@ func matches_landing(key:int)->bool:
 
 func read_direction(key:int,hold:=false):
 	var correct:=matches_landing(key)
+	if not assist and close_ball and wrong_step==null and not inspecting_split():
+		var gap:=Athlete.Footwork.flat(landing-players[0].reach_center())
+		if gap.length_squared()<.000001: correct=true
+		if correct: close_direction=MOVE_AXIS[ARROW_AIM.get(key,key)]
 	if awaiting_direction and correct and wrong_step==null and not waiting_to_land:
 		start_approach()
 		return
@@ -1494,7 +1499,11 @@ func read_direction(key:int,hold:=false):
 		else:
 			start_approach()
 		return
-	if wrong_step!=null: return
+	if wrong_step!=null:
+		# Two simultaneous wrong axes belong to the same opening step.
+		if not assist and not inspecting_split() and wrong_step.age<START_CHORD and movement_keys().length_squared()>1.:
+			begin_misread(key,hold)
+		return
 	if needs_support(0):
 		queued_wrong_key=key
 		waiting_to_land=true
@@ -1504,9 +1513,17 @@ func read_direction(key:int,hold:=false):
 func begin_misread(key:int,hold:bool):
 	awaiting_direction=false
 	close_ball=false
+	close_direction=Vector3.ZERO
 	var a=players[0]
+	a.adjustment=null
 	wrong_step=Athlete.Footwork.new()
-	wrong_step.begin_wrong_step(a,MOVE_AXIS[ARROW_AIM.get(key,key)])
+	var axis:Vector3=MOVE_AXIS[ARROW_AIM.get(key,key)]
+	var room:=0.
+	if not assist and not inspecting_split():
+		var held:=movement_keys()
+		if held.length_squared()>1. and held.dot(axis)>0.: axis=held.normalized()
+		room=misread_room(a.position,axis)
+	wrong_step.begin_wrong_step(a,axis,room)
 	wrong_hold=hold
 	correction_key=0
 	correction_hold=false
@@ -1524,7 +1541,7 @@ func advance_misread(dt:float):
 		w.update(a,dt,landing,a.position,1.,0.)
 		return
 	var held:=correction_key==0 and not aiming() and movement_keys().dot(w.direction)>0.
-	var room:float=a.position.distance_to(manual_mark(a.position,w.direction))
+	var room:float=misread_room(a.position,w.direction) if w.pattern!=Athlete.Footwork.DIRECT else a.position.distance_to(manual_mark(a.position,w.direction))
 	var settled:=w.advance_wrong_step(a,dt,held,landing-a.reach_center(),run_speed(0),room)
 	if locked_hand==0 and not inspecting_split():
 		var hand:=stance_for(a)
@@ -1539,15 +1556,11 @@ func advance_misread(dt:float):
 			steer_keys.clear()
 			start_drill(correction_hold,correction_key if down else 0)
 		else:
+			if close_ball and correction_key>0 and w.hold_brake():
+				close_direction=MOVE_AXIS[ARROW_AIM.get(correction_key,correction_key)]
 			start_approach()
-		# Inherit the planted ankles. Only a low adjustment is needed now.
-		var next=a.footwork
-		if next!=w and next.active:
-			next.replant=true
-			next.amount=1.
-			next.shoes.assign(next.initial)
-			next.angles.assign(next.start_angle)
-			next.knee_yaw.assign(next.start_angle)
+		if not w.hold_brake() and a.footwork!=w and a.footwork.active:
+			a.footwork.replant_split()
 	if not inspecting_split() and slot>=0:
 		if locked_hand==0: lock_stance()
 		if unstarted_ball():
@@ -1563,6 +1576,13 @@ func manual_mark(origin:Vector3,axis:Vector3)->Vector3:
 	mark.x=clampf(mark.x,-3.23,3.23)
 	mark.z=clampf(mark.z,.36,7.21)
 	return mark
+
+func misread_room(origin:Vector3,axis:Vector3)->float:
+	# A diagonal stops at the first court boundary it meets.
+	var span:=manual_mark(origin,axis*10.)-origin
+	var width:=span.x/axis.x if axis.x!=0. else INF
+	var depth:=span.z/axis.z if axis.z!=0. else INF
+	return maxf(0.,minf(width,depth))
 
 func movement_keys()->Vector3:
 	var keys:=Vector3.ZERO
@@ -1581,6 +1601,21 @@ func unstarted_ball()->bool:
 func on_route()->bool:
 	return foot_phase in [FootPhase.SPLIT,FootPhase.TRAVEL,FootPhase.PLANTED]
 
+func adjust_close(a,from_brake:bool):
+	if assist or close_direction.is_zero_approx() or a.adjustment!=null or jump_order: return
+	var gap:=Athlete.Footwork.flat(landing-a.reach_center())
+	var step:=Vector3.ZERO
+	if gap.length()>Athlete.INNER_RADIUS+.0001:
+		# Favour the contact stance, but don't step past the landing point.
+		step=Athlete.Footwork.flat(stance_mark(intercept,planned_hand,1)-a.position)
+		if step.dot(close_direction)<=0. or step.dot(gap)<=0. or step.length()<.10: step=gap*.32
+		step=gap-(gap-step).limit_length(gap.length())
+		step=manual_mark(a.position,step)-a.position
+	var budget:float=meet-ball.elapsed-delay-.08
+	# Even without time for a step, keep the planted feet after braking.
+	if budget>.06 or from_brake:
+		a.adjustment=Athlete.Footwork.Adjustment.new(a,close_direction,step,budget)
+
 # Assistance supplies the start signal only. A manual tap or drill uses
 # the same split, hand selection and stride plan from the current feet.
 func start_approach(hold_split:=false):
@@ -1596,9 +1631,11 @@ func start_approach(hold_split:=false):
 	if not split_only or multi!=null:
 		close_ball=a.covers(landing)
 		if close_ball:
+			var from_brake:bool=a.footwork.hold_brake()
 			if a.footwork.active and not a.footwork.struck:
 				a.footwork=Athlete.Footwork.new()
 			plan_stance(stance_for(a))
+			adjust_close(a,from_brake)
 			return
 	foot_phase=FootPhase.SPLIT
 	var landing_target:=inspecting_split() and not single_shot_drill() and not live_net_drill() and drill_number not in [3,4]
@@ -1614,12 +1651,19 @@ func start_approach(hold_split:=false):
 		a.hand=planned_hand
 	elif not jump_order:
 		plan_stance(stance_for(a) if locked_hand==0 else locked_hand)
+	var previous=a.footwork
 	begin_route(0,landing_target)
-	if not a.footwork.active: foot_phase=FootPhase.WAIT
+	if previous.hold_brake():
+		# A delayed correction must start from the same planted ankles
+		# as a key buffered during the braking phase.
+		if a.footwork.active: a.footwork.replant_split()
+		else: a.footwork=previous
+	if not a.footwork.active or a.footwork.hold_brake(): foot_phase=FootPhase.WAIT
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
 	return_requested=false
+	close_direction=Vector3.ZERO
 	close_ball=false
 	waiting_stationary=false
 	start_key=0
@@ -2201,6 +2245,10 @@ func movement(dt:float):
 		var defending:bool=guided and a.footwork.defense and not a.footwork.struck
 		if a.jump_active:
 			moved=false
+		elif i==0 and receiver==0 and not guided and a.adjustment!=null:
+			var before:Vector3=a.position
+			a.adjustment.advance(a,dt)
+			moved=not before.is_equal_approx(a.position)
 		elif defending:
 			a.footwork.advance_defense(a,dt)
 		elif a.footwork.china_jump and a.footwork.active:
@@ -2221,7 +2269,7 @@ func movement(dt:float):
 			if i==0 and not guided and (slot<0 or unstarted_ball()):
 				a.step_balance(dt,false,intercept,landing,0.)
 				continue
-			if i==0 and not guided and not assist and moved:
+			if i==0 and not guided and not assist and moved and (a.adjustment==null or timing_choice<0):
 				manual_intercept()
 				selected=F.choose(maxi(0,slot),intercept,expected_velocity)
 			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt

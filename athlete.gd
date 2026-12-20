@@ -1,6 +1,8 @@
 extends Node3D
 const Footwork=preload("res://footwork.gd")
 var footwork:=Footwork.new()
+var adjustment:Footwork.Adjustment
+var adjustment_weight:=0.
 const Recovery=preload("res://recovery.gd")
 var recovery:=Recovery.new()
 var foot_mix:=0.
@@ -9,6 +11,7 @@ const F=preload("res://flight.gd")
 # Horizontal racket coverage in metres. The feet translate the centre,
 # never the radius. All offsets are local, with -Z pointing at the net.
 const DEFAULT_REACH:=1.50
+const INNER_RADIUS:=.46
 const TRANSFER_SPEED:=3.6
 const MAX_TRANSFER:=.38
 var reach_radius:=DEFAULT_REACH
@@ -200,6 +203,7 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	adjustment=null
 	recovery=Recovery.new()
 	net_reach_time=0.
 	reaching_net=false
@@ -294,6 +298,7 @@ func can_intercept(p:Vector3,landing:Vector3,eta:float)->bool:
 
 func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 	var goal:=stride
+	if adjustment!=null: goal+=adjustment.lean
 	if committed and eta<.29:
 		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
 	elif not committed and footwork.struck and strike_age<footwork.transfer_end():
@@ -344,6 +349,7 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 	if committed: prep=maxf(prep,.42+.25*effort)
 
 func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
+	adjustment=null
 	# A stationary manual reply may follow the previous recovery without
 	# a new split. Do not reuse the old stride, landing or sprint effort.
 	if footwork.struck:
@@ -544,6 +550,8 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		foot=recovery.shoes[i]
 		shoe_yaw=recovery.headings[i]
 		bend=Vector3(.24*s,0.,-1.).rotated(Vector3.UP,shoe_yaw)
+	if adjustment_weight>0.:
+		foot=foot.lerp(adjustment.ankle(s,position),adjustment_weight)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	var span:=top.distance_to(foot)
 	if jump_legs>0. and span>.812:
@@ -1074,11 +1082,16 @@ func pose(dt:float,jump_planned:=false):
 	var retract_scale:=.45 if half_side else 1.
 	var chest:=Basis.from_euler(Vector3(lean+.34*bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
 	var ribs:=Basis.from_euler(Vector3(lean+.42*bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*bow))
-	if recovery.active:
+	adjustment_weight=0.
+	if adjustment!=null and not jump_active:
+		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
+	if recovery.active or adjustment_weight>0.:
 		# Flex the supporting knee instead of pulling a planted ankle along.
 		for i in 2:
-			var diff:Vector3=hip+waist.x*(2*i-1)*.109-recovery.shoes[i]
-			hip.y-=maxf(0.,diff.y-sqrt(maxf(.21,.835*.835-Footwork.flat(diff).length_squared())))
+			var ankle:Vector3=adjustment.ankle(2*i-1,position) if adjustment_weight>0. else recovery.shoes[i]
+			var diff:Vector3=hip+waist.x*(2*i-1)*.109-ankle
+			var sink:=maxf(0.,diff.y-sqrt(maxf(.21,.835*.835-Footwork.flat(diff).length_squared())))
+			hip.y-=sink*(adjustment_weight if adjustment_weight>0. else 1.)
 	var shoulders:=hip+(spine.y+lumbar.y+chest.y)*.10+ribs.y*.124
 	var pull:=.16*load*retract_scale if overhead and not compact else .05*load
 	var collar:=ribs*Basis(Vector3.BACK,.20*drive if overhead else .015)

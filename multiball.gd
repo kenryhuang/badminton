@@ -223,6 +223,9 @@ func coach_base()->Vector3:
 	return Vector3(0.,0.,-3.45)
 
 func queue_feed(g,first:=false):
+	g.players[0].adjustment=null
+	# A missed feed has no strike to release the wrong-way plant.
+	if g.players[0].footwork.hold_brake(): g.players[0].footwork.stop_span=0.
 	var returning:bool=not first and g.receiver==1 and not g.aiming()
 	choose_feed()
 	g.phase=g.READY

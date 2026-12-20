@@ -413,6 +413,9 @@ func draw_footwork(incoming:bool,y:int):
 		if waiting and g.close_ball and not g.waiting_to_land and g.wrong_step==null:
 			stage="近身接球" if not g.jump_order else "起跳击球"
 			detail="直接选招 · 空格请求起跳"
+			if not g.assist and not g.aiming() and not g.jump_order:
+				detail="选招或微调重心" if Vector2(delta.x,delta.z).length()<=a.INNER_RADIUS+.0001 else "选招或按方向调整一步"
+				if a.adjustment!=null: stage="重心微调" if a.adjustment.lead==0 else "调整步"
 	elif w.defense and w.struck and a.strike_age<w.DEFENSE_PLANT:
 		stage="右脚落地"
 		detail="随挥 · 屈膝缓冲"

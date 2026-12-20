@@ -250,7 +250,7 @@ void fragment(){
 	bird=preload("res://models/feather.glb").instantiate()
 	add_child(bird)
 	bird.scale=Vector3.ONE*2.18
-	ring=hoop(.46,.017,LIME)
+	ring=hoop(preload("res://athlete.gd").INNER_RADIUS,.017,LIME)
 	reach_ring=hoop(1.,.009,Color(.79,1.,.54,.72))
 	spot=hoop(.245,.018,Color("ffe476"))
 	footprint=hoop(.093,.068,Color(0,0.06,.14,.38))

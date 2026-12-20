@@ -30,11 +30,45 @@ func incoming(x:float,from_x:float=0):
 	game.ball=F.shot(origin,F.CLEAR,-1,rad_to_deg(asin((x-from_x)/10.0))/16.,0,.5)
 	game.plan()
 
+func close_adjustments():
+	for gap in [.3,.46,.47,1.2,1.5,1.51]:
+		incoming(1.2,1.2)
+		player.position=Vector3(game.landing.x-gap,0.,game.landing.z)
+		player.pose(0.)
+		game.plan()
+		var origin:Vector3=player.position
+		var center:Vector3=player.reach_center()
+		var support:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones["ShoeL"]).origin)
+		var slip:=0.
+		var lift:=0.
+		key(KEY_D)
+		key(KEY_D,false)
+		for i in 45:
+			game.tick(DT,DT)
+			slip=maxf(slip,support.distance_to(player.to_global(player.rig.get_bone_global_pose(player.bones["ShoeL"]).origin)))
+			lift=maxf(lift,player.rig.get_bone_global_pose(player.bones["ShoeR"]).origin.y)
+		if gap>1.5:
+			check(game.on_route(),"outside reach skipped split")
+			continue
+		check(not game.on_route() and game.close_ball,"inside reach forced split")
+		if gap<=.46:
+			check(player.position.is_equal_approx(origin) and player.reach_center().x>center.x+.03,"no weight shift "+str(gap))
+		else:
+			check(player.position.x>origin.x+.06 and player.position.x<origin.x+.5,"missing adjustment "+str(gap))
+			check(lift>.14 and slip<.005,"adjustment failed to plant")
+		key(KEY_J)
+		key(KEY_J,false)
+		for i in 480:
+			if game.receiver==1 or game.phase!=game.PLAY: break
+			game.tick(DT,DT)
+		check(game.receiver==1 and player.to_global(player.sweet_spot).distance_to(game.start)<.005,"missed adjusted stroke "+str(gap))
+
 func exercise():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.random.seed=12
 	player=game.players[0]
+	close_adjustments()
 	for h in [-1,1]:
 		incoming(h*1.32,h*1.32)
 		player.position.z=game.landing.z
@@ -111,8 +145,6 @@ func exercise():
 	check(game.locked_hand==0,"still locked after point")
 	# Diagonal shuttle still left of the body at interception but lands right.
 	incoming(.03,-2.35)
-	key(KEY_S)
-	key(KEY_S,false)
 	check(game.intercept.x<0 and game.landing.x>0,"invalid diagonal fixture")
 	key(KEY_O)
 	check(game.locked_hand==1,"used intercept instead of predicted landing")
@@ -123,6 +155,15 @@ func exercise():
 		game.tick(DT)
 	check(game.receiver==1 and player.hand==1,"diagonal did not keep forehand")
 	check(player.struck_kind==F.BLOCK and game.start.y<1.95,"low O should still block")
+	incoming(.03,-2.35)
+	key(KEY_S)
+	key(KEY_S,false)
+	key(KEY_O)
+	key(KEY_O,false)
+	for i in 480:
+		if game.receiver==1 or game.phase!=game.PLAY: break
+		game.tick(DT,DT)
+	check(game.receiver==1 and player.hand==1 and player.position.z>3.6,"step and select lost forehand")
 	# A separate high contact uses the new cut, including the charge
 	# actually held, the aiming preview, and the receiver's prediction.
 	incoming(1.87,1.87)
