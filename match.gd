@@ -351,6 +351,10 @@ func move_return(i:int,manual:Vector3,dt:float):
 	var r=a.recovery
 	var auto_move:=i==1 or (assist and foot_phase!=FootPhase.FREE)
 	if return_requested and foot_phase==FootPhase.RECOVER: auto_move=true
+	# Between feeds, keep both shoes planted until a new movement takes
+	# over. Releasing to the idle animation would drag the feet apart.
+	if a.footwork.hold_brake() and (auto_move or not manual.is_zero_approx()):
+		a.footwork.stop_span=0.
 	var rate:=run_speed(i)
 	var gain:float=a.footwork.return_gain(a.strike_age) if a.footwork.struck else 1.
 	if a.position.y>.001 or a.jump_active: return
@@ -1535,7 +1539,7 @@ func read_direction(key:int,hold:=false):
 		a.footwork.plan_restart(a,target)
 	if correct:
 		if wrong_step!=null:
-			if correction_key==0:
+			if correction_key==0 or (correction_key>0 and not matches_landing(correction_key)):
 				correction_key=key
 				correction_hold=hold
 		elif inspecting_split():
@@ -1546,8 +1550,13 @@ func read_direction(key:int,hold:=false):
 		return
 	if wrong_step!=null:
 		# Two simultaneous wrong axes belong to the same opening step.
-		if not assist and not inspecting_split() and wrong_step.age<minf(START_CHORD,wrong_step.split_time) and movement_keys().length_squared()>1.:
+		if assist or inspecting_split(): return
+		if wrong_step.age<minf(START_CHORD,wrong_step.split_time) and movement_keys().length_squared()>1.:
 			begin_misread(key,hold)
+		elif correction_key==0 and wrong_step.direction.dot(MOVE_AXIS[ARROW_AIM.get(key,key)])<.999:
+			# The new direction may itself be another misread. Finish the
+			# current step before reading it from the new support position.
+			correction_key=key
 		return
 	if needs_support(0):
 		queued_wrong_key=key
@@ -1563,12 +1572,13 @@ func begin_misread(key:int,hold:bool):
 	a.adjustment=null
 	wrong_step=Athlete.Footwork.new()
 	var axis:Vector3=MOVE_AXIS[ARROW_AIM.get(key,key)]
-	var room:=0.
+	var room:=-1.
 	if not assist and not inspecting_split():
 		var held:=movement_keys()
 		if held.length_squared()>1. and held.dot(axis)>0.: axis=held.normalized()
 		room=misread_room(a.position,axis)
 	wrong_step.begin_wrong_step(a,axis,room)
+	if a.footwork.hold_brake(): wrong_step.replant_split()
 	if not assist and not inspecting_split() and not defense_samples.is_empty():
 		wrong_step.split_time=defense_opening(0)
 		wrong_step.drive_start=wrong_step.split_time
@@ -1596,9 +1606,15 @@ func advance_misread(dt:float):
 		if hand!=planned_hand or wants_round_head(a,hand)!=round_head: plan_stance(hand)
 	if not settled: return
 	wrong_step=null
-	if not inspecting_split(): steer_keys.clear()
 	a.approaching=false
-	if not inspecting_split(): close_ball=a.covers(landing)
+	if not inspecting_split():
+		var held_turn:=steer_keys.has(correction_key)
+		steer_keys.clear()
+		close_ball=a.covers(landing)
+		if w.hold_brake() and correction_key>0 and not matches_landing(correction_key):
+			if held_turn: steer_keys[correction_key]=0.
+			begin_misread(correction_key,false)
+			return
 	if correction_key!=0:
 		if inspecting_split():
 			var down:=steer_keys.has(correction_key)
@@ -2439,7 +2455,6 @@ func finish_missed_step(dt:float):
 		var room:=misread_room(a.position,w.direction)
 		if w.advance_wrong_step(a,dt,false,landing-a.reach_center(),run_speed(0),room):
 			w.finishing_step=false
-			w.stop_span=0.
 
 func playback_rate()->float:
 	return .25 if review_swing else speed

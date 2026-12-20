@@ -19,13 +19,13 @@ func key(code:int,down:=true):
 	event.pressed=down
 	game._input(event)
 
-func feed(s:int,x:float,z:float):
+func feed(s:int,x:float,z:float,power:=.66):
 	game.reset()
 	game.phase=game.PLAY
 	game.receiver=0
 	game.assist=false
 	a.serving=false
-	game.ball=F.shot(Vector3(s*1.14,2.42,-4.85),F.CLEAR,-1,s*.32,0.,.66)
+	game.ball=F.shot(Vector3(s*1.14,2.42,-4.85),F.CLEAR,-1,s*.32,0.,power)
 	game.plan()
 	a.position=Vector3(game.landing.x-s*x,0,game.landing.z-z)
 	a.pose(0.)
@@ -148,7 +148,8 @@ func manual_keys():
 					advance(3)
 					check(game.foot_phase==game.FootPhase.SPLIT and a.footwork.age>0.,"depth tap missed diagonal")
 					check(a.footwork.push==push and game.destination.is_equal_approx(target),"key changed the route")
-			feed(side,.42,dz)
+			# Leave space behind the player for a real backward push.
+			feed(side,.42,dz,.45 if dz<0. else .66)
 			var start:Vector3=a.position
 			key(reverse)
 			advance(6)
@@ -185,6 +186,16 @@ func manual_keys():
 			key(depth)
 			key(depth,false)
 			await_correction()
+	# Even with no remaining runway, land both shoes inside the stance.
+	feed(1,.42,-1.65)
+	a.position.z=7.21
+	a.pose(0.)
+	game.plan()
+	key(KEY_S)
+	key(KEY_S,false)
+	advance(120)
+	check(game.wrong_step==null and is_equal_approx(a.position.z,7.21),"edge brake moved beyond the boundary")
+	check(absf(shoe("L").y-W.FLOOR)<.002 and absf(shoe("R").y-W.FLOOR)<.002,"edge brake left a hanging foot")
 	# Moving the centre alone must change the input lane. A key held
 	# across the boundary must not start the approach without a press.
 	feed(1,.22,1.7)

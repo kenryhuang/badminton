@@ -88,6 +88,9 @@ var stop_span:=0.
 var settle_span:=0.
 var stop_at:=0.
 var stop_feet:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO]
+var first_plant:=0
+var plant_span:=0.
+var gather_span:=0.
 var direction:=Vector3.FORWARD
 var reach:=Vector3.FORWARD
 var rear:=false
@@ -511,11 +514,11 @@ func begin_split(a,landing:Vector3):
 
 # A mistaken first read commits the split and a short push. Keep the
 # receiving foot in front of the moving hip until it takes the load.
-func begin_wrong_step(a,axis:Vector3,room:=0.):
+func begin_wrong_step(a,axis:Vector3,room:=-1.):
 	split_only=true
 	begin_split(a,a.reach_center()+axis)
 	stride_scale=a.height_m/1.80
-	if room>0.:
+	if room>=0.:
 		# Reuse the live travel footprints. A short or sideways read
 		# shuffles; a longer depth read has room for passing strides.
 		length=room
@@ -542,26 +545,70 @@ func replant_split():
 	angles.assign(start_angle)
 	knee_yaw.assign(start_angle)
 
-func start_braking(a,turn_to:Vector3):
+func plan_stop_feet():
+	# Land around the actual stopping point. A crossover may have both
+	# shoes on the same side of it, even when one is already grounded.
+	var centre:=direction*stop_at
+	# Keep the current fore/aft order so the arriving shoe never has
+	# to pass through the support shoe during a lateral stop.
+	var stagger:=clampf(.5*(anchors[1].z-anchors[0].z),-.13,.13)
+	var stance:=Vector3(.23,0.,stagger)
+	for i in 2:
+		stop_feet[i]=centre+stance*(2*i-1)+Vector3.UP*FLOOR
+		base_angle[i]=angles[i]
+	var left_up:=anchors[0].y>FLOOR+.001
+	var right_up:=anchors[1].y>FLOOR+.001
+	if left_up!=right_up:
+		first_plant=0 if left_up else 1
+	elif left_up:
+		first_plant=0 if anchors[0].distance_to(stop_feet[0])<anchors[1].distance_to(stop_feet[1]) else 1
+	else:
+		first_plant=1 if stance.dot(direction)>0. else 0
+	var other:=1-first_plant
+	# An airborne foot finishes its swing. A grounded one must stay
+	# planted until the opposite foot is ready to take the load.
+	var travel:=anchors[first_plant].distance_to(stop_feet[first_plant])
+	plant_span=clampf(.046+.115*travel,.064,.155)
+	gather_span=clampf(.055+.13*anchors[other].distance_to(stop_feet[other]),.078,.175)
+	if anchors[other].y>FLOOR+.001:
+		gather_span=maxf(plant_span+.028,gather_span)
+	var last_plant:=gather_span if anchors[other].y>FLOOR+.001 else plant_span+gather_span
+	settle_span=maxf(settle_span,last_plant+.04-stop_span)
+
+func plant_wrong_step(i:int)->Vector3:
+	var first:=i==first_plant
+	var airborne:=anchors[i].y>FLOOR+.001
+	var start:=0. if first or airborne else plant_span
+	var u:=clampf((stop_age-start)/(plant_span if first else gather_span),0.,1.)
+	var blend:=smoothstep(0.,1.,u)
+	var travel:=flat(stop_feet[i]-anchors[i]).length()
+	var lift:=minf(.075,travel*.22)
+	if airborne: lift*=1.-smoothstep(FLOOR,FLOOR+.065,anchors[i].y)
+	var foot:=anchors[i].lerp(stop_feet[i],blend)
+	foot.y+=lift*sin(PI*u)
+	angles[i]=lerp_angle(base_angle[i],-.21*(2*i-1),blend)
+	knee_yaw[i]=angles[i]
+	swing[i]=0.
+	return foot
+
+func start_braking(a,turn_to:Vector3,room:float):
 	var reverse:=maxf(0.,-direction.dot(flat(turn_to).normalized()))
 	var force:=clampf(a.braking_strength,.65,1.5)
 	stop_span=(.063+wrong_speed*(.018+.009*reverse))/force
 	settle_span=(.044+.013*wrong_speed+.026*reverse)/force
+	if pattern!=DIRECT:
+		# The deceleration curve and both feet must agree on the boundary.
+		wrong_speed=minf(wrong_speed,2.*room/stop_span)
 	stop_at=distance+.5*wrong_speed*stop_span
+	for i in 2: anchors[i]=shoes[i]+direction*distance
+	if pattern!=DIRECT:
+		plan_stop_feet()
+		return
 	for i in 2:
-		anchors[i]=shoes[i]+direction*distance
 		var lead:=(2*i-1)!=push
 		var offset:=anchors[i].dot(direction)-stop_at
 		# Keep a planted shoe fixed if the leg can span the stop.
 		var grounded:=shoes[i].y<=FLOOR+.004
-		if pattern!=DIRECT:
-			var gap:=flat(anchors[i])-direction*stop_at
-			if grounded and gap.length()<.56:
-				stop_feet[i]=flat(anchors[i])+Vector3.UP*FLOOR
-			else:
-				var foot:=direction*(.29 if lead else -.24)+across(direction)*lane_sign*(2*i-1)*.15
-				stop_feet[i]=direction*stop_at+gap.move_toward(foot,.42)+Vector3.UP*FLOOR
-			continue
 		var goal:=clampf(offset,.27,.48) if lead else clampf(offset,-.51,-.21)
 		if lead and grounded and offset>=.10 and offset<=.52: goal=offset
 		stop_feet[i]=flat(anchors[i])+direction*(goal-offset)+Vector3.UP*FLOOR
@@ -577,7 +624,7 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 	var stride:=.56*stride_scale
 	var push_time:=.105 if pattern!=DIRECT else .075
 	if stop_span==0. and ((not held and t>=push_time) or room<=.04+wrong_speed*.09):
-		start_braking(a,turn_to)
+		start_braking(a,turn_to,room)
 	var previous:=distance
 	if stop_span==0.:
 		var limit:=rate*.73
@@ -605,8 +652,8 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 		bounce+=.034*sin(PI*distance/beat)*(1.-stop)
 	for i in 2:
 		var s:=2*i-1
-		if pattern!=DIRECT and stop_span==0.:
-			shoes[i]=moving_foot(s,distance)
+		if pattern!=DIRECT:
+			shoes[i]=moving_foot(s,distance) if stop_span==0. else plant_wrong_step(i)-direction*distance
 			continue
 		if stop_span==0.:
 			# Alternate the moving shoe and the fixed support in court space.
@@ -622,7 +669,17 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 			shoes[i]=anchors[i].lerp(stop_feet[i],smoothstep(0.,1.,u))
 			shoes[i].y+=lift*sin(PI*u)
 		shoes[i]-=direction*distance
-	return settle>=1.
+	if pattern==DIRECT: return settle>=1.
+	if stop_span==0.: return false
+	# The velocity filter otherwise carries the last stride into the
+	# next split, even though the pelvis has stopped.
+	a.approach_velocity=a.approach_velocity.limit_length(wrong_speed*(1.-settle))
+	a.run=minf(a.run,1.-settle)
+	if settle<1.: return false
+	wrong_speed=0.
+	var centre:=flat((shoes[0]+shoes[1])*.5)
+	planted=shoes[0].y<=FLOOR+.001 and shoes[1].y<=FLOOR+.001 and shoes[1].x-shoes[0].x>.35
+	return planted and centre.distance_to(flat(a.weight_offset))<.04
 
 func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,speed:float,incoming:=0.):
 	if eta>=9.: return

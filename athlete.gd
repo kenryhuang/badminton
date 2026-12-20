@@ -647,6 +647,10 @@ func pose(dt:float,jump_planned:=false):
 	var back_landing:=recovering_backhand()
 	var follow:=back_landing or (strike_age<.515 and not (approaching and time_to<.22))
 	var t:float=strike_age if follow else (-time_to if approaching else -1.0)
+	# The first frame of a second split still belongs to the balanced
+	# plant. Blend into a late pickup instead of snapping the hips forward.
+	if approaching and not follow and footwork.replant and footwork.age<footwork.split_time:
+		t=lerpf(minf(t,-.34),t,smoothstep(0.,footwork.split_time,footwork.age))
 	var h:=struck_hand if follow else hand
 	stroke_time=t
 	stroke_hand=h

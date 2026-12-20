@@ -597,6 +597,58 @@ func deep_to_net(side:int,dt:float):
 	for i in ceili(.12/dt): g.tick(dt,dt)
 	check(absf(w.shoes[1].y-W.FLOOR)<.002,"right foot never landed")
 
+func check_support(w):
+	check(w.planted and w.stop_age>=w.stop_span+w.settle_span and w.side_load<.001,"turned with the braking leg still loaded")
+	check(player.approach_velocity.length()<.001 and player.run<.001,"carried running speed into a new split")
+	var left:Vector3=player.rig.get_bone_global_pose(player.bones.ShoeL).origin
+	var right:Vector3=player.rig.get_bone_global_pose(player.bones.ShoeR).origin
+	var hip:Vector3=player.rig.get_bone_global_pose(player.bones.Hip).origin
+	check(absf(left.y-W.FLOOR)<.002 and absf(right.y-W.FLOOR)<.002,"turned before both feet touched down")
+	check(left.x<hip.x-.15 and right.x>hip.x+.15 and W.flat(hip-(left+right)*.5).length()<.07,"stopped outside support")
+
+func wrong_step_balance():
+	for frames in [1,81,112]:
+		for keys in [[KEY_D],[KEY_A],[KEY_W],[KEY_S],[KEY_A,KEY_W],[KEY_A,KEY_S],[KEY_D,KEY_W],[KEY_D,KEY_S]]:
+			feed(false,-1,false)
+			var axis:=Vector3.ZERO
+			for code in keys: axis+=g.MOVE_AXIS[code]
+			g.landing=player.position-axis*2.
+			for code in keys: key(code)
+			var w=g.wrong_step
+			advance(frames)
+			for code in keys: key(code,false)
+			var clearance:=INF
+			for i in 160:
+				advance(1)
+				if w.stop_span>0.: clearance=minf(clearance,w.shoes[0].distance_to(w.shoes[1]))
+				if g.wrong_step==null: break
+			check(g.wrong_step==null and not g.on_route() and clearance>.19,"incomplete stop or colliding ankles")
+			check_support(w)
+			var at:Vector3=player.position
+			advance(16)
+			check(player.position.is_equal_approx(at),"drift after settling")
+			check_support(w)
+	# Right, then forward (also wrong), then left. Each new direction
+	# must inherit a balanced stance even when the key was released.
+	feed(false,-1,false)
+	key(KEY_D)
+	advance(81)
+	key(KEY_D,false)
+	for code in [KEY_W,KEY_A]:
+		var w=g.wrong_step
+		key(code)
+		key(code,false)
+		for i in 150:
+			if player.footwork!=w: break
+			advance(1)
+		check(player.footwork!=w and player.footwork.replant,"lost a buffered change of direction")
+		check_support(w)
+		if code==KEY_W:
+			check(g.wrong_step!=null and player.footwork.direction.z<0.,"skipped second wrong direction")
+			if g.wrong_step==null: return
+			advance(32)
+	check(g.on_route(),"never restarted toward the landing")
+
 func second_start():
 	for keys in [[KEY_S],[KEY_D],[KEY_S,KEY_D]]:
 		feed(false,-1,true)
@@ -633,6 +685,7 @@ func second_start():
 			load=maxf(load,w.side_load)
 		check((player.position-at).dot(w.direction)>.1 and load>.5,"instant reversal")
 		check(w.stop_age>=w.stop_span+w.settle_span and g.on_route() and player.footwork.replant,"missing second start")
+		check_support(w)
 	# An early correction can leave the landing inside reach. Transfer the
 	# planted feet to the adjustment even if there is only time to lean.
 	for frames in [8,65]:
@@ -689,6 +742,7 @@ func run():
 			if g.on_route(): break
 		check(g.ball.elapsed>when+.07 and g.on_route() and player.footwork.push==1,"correction ignored or clock frozen")
 		recover(auto_move)
+	wrong_step_balance()
 	second_start()
 	balance_load()
 	for dt in [DT,DT*2.]:
