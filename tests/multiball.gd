@@ -156,6 +156,64 @@ func check_feed_delay():
 		delays.append(g.multi.delay)
 	check(delays[0]>1.4 and is_equal_approx(delays[0],delays[1]),"manual feed shortened recovery")
 
+func keyboard(code:int,down:=true):
+	var event:=InputEventKey.new()
+	event.keycode=code
+	event.physical_keycode=code
+	event.pressed=down
+	Input.parse_input_event(event)
+	Input.flush_buffered_events()
+
+func manual_smash_step():
+	var a=g.players[0]
+	for lane in 4:
+		for lag in [0,12]:
+			tap(KEY_6)
+			g.multi.bag.assign([lane])
+			g.multi.queue_feed(g,true)
+			for i in 300:
+				if g.phase==g.PLAY: break
+				g._physics_process(DT)
+			var side:=signf(g.landing.x)
+			var code:=KEY_LEFT if side<0. else KEY_RIGHT
+			# Opposite-corner feeds can cross the old standing reach
+			# circle before reaching their lane.
+			a.position=Vector3(.222*side,0.,2.89)
+			a.pose(0.)
+			g.plan(F.SMASH)
+			var pos:Vector3=a.position
+			for i in 12: g._physics_process(DT)
+			check(a.position==pos and not g.on_route(),"started before the direction")
+			if lag:
+				keyboard(KEY_K)
+				for i in lag:
+					if i==5: keyboard(KEY_K,false)
+					g._physics_process(DT)
+			keyboard(code)
+			if not lag: keyboard(KEY_K)
+			check(g.slot==2 and g.aim==0. and a.footwork.defense,"lost manual smash keys")
+			if lag: check(not g.charging and is_equal_approx(g.power,5.*DT/g.CHARGE_SECONDS),"released block kept charging")
+			for i in 18: g._physics_process(DT)
+			keyboard(code,false)
+			keyboard(KEY_K,false)
+			check((a.position.x-pos.x)*side>.08,"manual smash remained stationary "+g.multi.label)
+	# With a close shuttle a slightly earlier tap must not turn into aim.
+	tap(KEY_6)
+	for i in 300:
+		if g.phase==g.PLAY: break
+		g._physics_process(DT)
+	a.position=Vector3(g.landing.x-.85,0.,g.landing.z)
+	a.pose(0.)
+	g.plan(F.SMASH)
+	var x:float=a.position.x
+	keyboard(KEY_K)
+	for i in 12: g._physics_process(DT)
+	keyboard(KEY_D)
+	keyboard(KEY_D,false)
+	keyboard(KEY_K,false)
+	for i in 18: g._physics_process(DT)
+	check(g.aim==0. and a.position.x>x+.04,"close smash return became aiming")
+
 func missed_smash_step():
 	tap(KEY_6)
 	g.multi.rng.seed=34
@@ -224,6 +282,7 @@ func run():
 	check(g.on_route(),"manual start missed")
 	tap(KEY_R)
 	check(g.multi.mode==5 and g.multi.feeds==0,"reset")
+	manual_smash_step()
 	missed_smash_step()
 	tap(KEY_G)
 	check(g.multi==null and not g.split_only and g.scores==[4,7] and g.energy==energy,"drill leaked into match")

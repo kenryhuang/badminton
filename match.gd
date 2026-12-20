@@ -103,6 +103,7 @@ var locked_hand:=0
 var candidates:Array=[]
 var drive_samples:Array=[]
 var defense_samples:Array=[]
+var incoming_smash:=false
 var ai_drive:=false
 var timing_points:Array=[]
 var timing_choice:=-1
@@ -120,8 +121,10 @@ var trail_time:=0.
 const TAP_STEP:=.08
 const HOLD_DELAY:=.12
 const START_CHORD:=.070
+const SMASH_CHORD:=.140
 var start_key:=0
-var start_left:=0.
+var start_age:=0.
+var start_released:=-1.
 const STEER_KEYS=[KEY_A,KEY_D,KEY_W,KEY_S]
 const MOVE_AXIS={KEY_A:Vector3.LEFT,KEY_D:Vector3.RIGHT,KEY_W:Vector3.FORWARD,KEY_S:Vector3.BACK}
 const ARROW_AIM={KEY_LEFT:KEY_A,KEY_RIGHT:KEY_D,KEY_UP:KEY_W,KEY_DOWN:KEY_S}
@@ -525,11 +528,15 @@ func cancel_shot(resume_movement:bool):
 		plan_stance(stance_for(players[0]))
 		selected=F.choose(0,intercept,expected_velocity)
 
-# The first key acts immediately. Only a second, overlapping key may
-# complete the start, using wall time so slow motion feels the same.
+func manual_smash_return()->bool:
+	return incoming_smash and not assist and phase==PLAY and receiver==0 and (not split_only or multi!=null)
+
+# Count wall time. A short defensive tap may end before the player
+# picks a side, but it must never start the feet by itself.
 func remember_start(key:int):
 	start_key=key
-	start_left=START_CHORD
+	start_age=0.
+	start_released=-1.
 
 # Switch held movement keys to steering once. A direction used to start
 # a simultaneous stroke is consumed until its next press.
@@ -816,9 +823,16 @@ func plan_running_contact(index:int)->bool:
 	if index==0: route_name=top.label if planned_hand>0 else "反手转身"
 	return true
 
+func defense_urgency(index:int)->float:
+	if index!=0 or not manual_smash_return(): return 0.
+	return smoothstep(.12,.21,ball.elapsed+delay)
+
 func defense_opening(index:int)->float:
 	var strength:float=players[index].push_strength*Stamina.speed_factor(stamina_ratio(index))
-	return clampf(.078/sqrt(strength),.068,.115)
+	var opening:=clampf(.078/sqrt(strength),.068,.115)
+	# A ready player reading a late smash uses the low split. No part
+	# of this step runs before the manual key press.
+	return lerpf(opening,maxf(.060,opening-.018),defense_urgency(index))
 
 # Scan the incoming path, not the eventual floor mark. The arm may
 # prepare during the push, so their time requirements overlap.
@@ -839,6 +853,10 @@ func try_defense(index:int)->bool:
 	var limit:float=a.step_limit()
 	var attempt:=false
 	var central:bool=absf(landing.x-center.x)<Athlete.Footwork.CENTRAL_HALF_WIDTH and a.covers(landing)
+	# A manual smash return outside reach already has a direction.
+	# A diagonal crossing the body must not cancel the requested step.
+	var committed:=index==0 and manual_smash_return() and not close_ball
+	var min_drive:=lerpf(.10,.072,defense_urgency(index))
 	# Once below playable height, the last sample can still orient a
 	# manual rescue. Its minimum travel time runs beyond the point.
 	var late_start:bool=index==0 and not assist and not inspecting_split() and not a.footwork.hold_brake()
@@ -850,14 +868,15 @@ func try_defense(index:int)->bool:
 		var gap:=delta.length()
 		# A drive through the torso needs no lunge. Later, compact samples
 		# off the centre line must not veto an earlier diagonal pickup.
-		if absf(delta.x)<Athlete.Footwork.CENTRAL_HALF_WIDTH:
+		if committed and (landing.x-center.x)*delta.x<0.: continue
+		if not committed and absf(delta.x)<Athlete.Footwork.CENTRAL_HALF_WIDTH:
 			if gap<=minf(.98,radius*.72) and p.y>.50: return false
 			if central and a.can_intercept(p,landing,eta): return false
 		if gap<.10: continue
 		var required:=maxf(0.,gap-radius)
-		if required>limit: continue
+		if required>limit and not committed: continue
 		var budget:=clampf((eta-opening-Athlete.Footwork.DRIVE_LOSS)*speed,0.,limit)
-		var late:bool=eta<opening+.10 or required>budget or sample[2]<maxf(reaction+.05,earliest_hit)
+		var late:bool=eta<opening+min_drive or required>budget or sample[2]<maxf(reaction+.05,earliest_hit)
 		# A manual direction commits the rescue even when late. Automatic
 		# planners can still choose an ordinary reach or a longer route.
 		if late and (index==1 or (assist and not inspecting_split())): continue
@@ -874,7 +893,7 @@ func try_defense(index:int)->bool:
 		if late:
 			# Keep a spatially possible attempt even when no sample is on
 			# time. The movement clock must never speed up to hit this point.
-			cost+=10.+maxf(0.,required-budget)+maxf(0.,opening+.10-eta)*speed
+			cost+=10.+maxf(0.,required-budget)+maxf(0.,opening+min_drive-eta)*speed
 		if cost<best:
 			best=cost
 			attempt=late
@@ -884,7 +903,7 @@ func try_defense(index:int)->bool:
 	# A fast shuttle may also leave enough time for a shorter, planted
 	# interception. Compare on-time options before committing the lunge.
 	var spare:float=meet-now-approach_time(a,a.position.distance_to(destination),run_speed(index))
-	if index==0 and spare>opening+.12 and meet<=pick[2]+.12 and a.inside_radius(intercept-destination):
+	if index==0 and not committed and spare>opening+.12 and meet<=pick[2]+.12 and a.inside_radius(intercept-destination):
 		var run_cost:=route_cost(index,destination,intercept,meet-now-opening)
 		var lunge_cost:=route_cost(index,goal,pick[0],pick[2]-now-opening)
 		if run_cost<lunge_cost and intercept.y>=pick[0].y-.12: return false
@@ -894,7 +913,7 @@ func try_defense(index:int)->bool:
 	planned_hand=BACKHAND if (intercept.x-center.x)*a.side<0. else FOREHAND
 	a.hand=planned_hand
 	a.footwork=Athlete.Footwork.new()
-	a.footwork.begin_defense(a,intercept,goal,meet-now,opening,speed)
+	a.footwork.begin_defense(a,intercept,goal,meet-now,opening,speed,min_drive)
 	meet=maxf(meet,now+a.footwork.impact_at)
 	a.approaching=true
 	a.target=a.to_local(intercept)
@@ -1035,7 +1054,7 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 		if foot_phase==FootPhase.WAIT:
 			steer_keys[key]=0.
 			var stroke:=start_key
-			var held:=START_CHORD-start_left
+			var held:=start_age
 			read_direction(key,hold)
 			if on_route() and not hold and can_combine:
 				remember_start(key)
@@ -1174,7 +1193,9 @@ func _input(event):
 	if not event is InputEventKey or event.echo: return
 	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS else event.keycode
 	if not event.pressed:
-		if key==start_key: start_key=0
+		if key==start_key:
+			if manual_smash_return() and key in SLOTS: start_released=start_age
+			else: start_key=0
 		steer_keys.erase(key)
 		if charging and key==(drill_charge_key if drill_charge_key!=0 else SLOTS[slot]):
 			charging=false
@@ -1242,7 +1263,8 @@ func _input(event):
 					return
 				if start_key in SLOTS:
 					var pending:=start_key
-					var held:=START_CHORD-start_left
+					var released:=start_released>=0.
+					var held:=start_released if released else start_age
 					start_key=0
 					# A close defensive shot can already be charging. Recompute
 					# the stance from the step, preserving real key-down time.
@@ -1252,6 +1274,7 @@ func _input(event):
 					if wrong_step==null and queued_wrong_key==0: steer_keys.erase(key)
 					begin_charge(SLOTS.find(pending))
 					power=held/CHARGE_SECONDS
+					charging=not released
 					return
 				if wrong_step!=null and not assist:
 					press_direction(key)
@@ -1523,7 +1546,7 @@ func read_direction(key:int,hold:=false):
 		return
 	if wrong_step!=null:
 		# Two simultaneous wrong axes belong to the same opening step.
-		if not assist and not inspecting_split() and wrong_step.age<START_CHORD and movement_keys().length_squared()>1.:
+		if not assist and not inspecting_split() and wrong_step.age<minf(START_CHORD,wrong_step.split_time) and movement_keys().length_squared()>1.:
 			begin_misread(key,hold)
 		return
 	if needs_support(0):
@@ -1692,6 +1715,7 @@ func start_approach(hold_split:=false):
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
+	incoming_smash=incoming_kind==F.SMASH
 	return_requested=false
 	close_direction=Vector3.ZERO
 	close_ball=false
@@ -2431,8 +2455,8 @@ func tick(dt:float,wall_dt:float=-1):
 	# Count real key time even during slow motion and queued drill footwork.
 	var held:=wall_dt if wall_dt>=0 else dt/playback_rate()
 	if start_key!=0:
-		start_left-=held
-		if start_left<=0.: start_key=0
+		start_age+=held
+		if start_age>=(SMASH_CHORD if manual_smash_return() else START_CHORD): start_key=0
 	if charging:
 		power=minf(1.0,power+held/CHARGE_SECONDS)
 		if power>.99999: power=1.0

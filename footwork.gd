@@ -1171,7 +1171,7 @@ const DRIVE_RAMP:=.040
 const DRIVE_TAPER:=.032
 const DRIVE_LOSS:=DRIVE_RAMP*.5+DRIVE_TAPER*.25
 
-func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:float):
+func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:float,min_drive:=.10):
 	defense=true
 	begin_split(a,point)
 	origin=flat(a.position)
@@ -1181,7 +1181,7 @@ func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:fl
 	reach=flat(a.global_basis.inverse()*(point-a.reach_center())).normalized()
 	route=reach
 	split_time=opening
-	var minimum:=maxf(.10,DRIVE_LOSS+length/speed)
+	var minimum:=maxf(min_drive,DRIVE_LOSS+length/speed)
 	impact_at=maxf(eta,opening+minimum)
 	drive_start=maxf(opening,impact_at-maxf(minimum,.15+.13*length))
 	lead_time=impact_at-drive_start
@@ -1328,8 +1328,10 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	load=smoothstep(.27,.99,p)*(1.-traveling) if diagonal_front else absorb
 	# Ankles touch before the hips finish absorbing the split.
 	var rise:=smoothstep(.0,.40,p)*(1.-smoothstep(.40,.86,p))
+	# The shortened defensive split stays low through a late read.
+	var hop_scale:=minf(1.,split_time/.068)**2 if defense or split_only else 1.
 	var sink:=.019 if diagonal_front else .083
-	bounce=((.009 if replant else .034)*rise-sink*absorb)
+	bounce=((.009 if replant else .034)*rise*hop_scale-sink*absorb)
 	# An interrupted recovery already starts at the captured ankles.
 	# Blending in a second running pose here would move them twice.
 	if recovery==0.: amount=1. if defense or a.strike_age<.515 else maxf(amount,smoothstep(0.,.26,p))
@@ -1365,7 +1367,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			var previous:=shoes[i]
 			var sample:=split_foot(s) if split_only or china_jump or defense else moving_foot(s,distance)
 			shoes[i]=initial[i].lerp(sample,opening)
-			shoes[i].y+=(.021 if replant else .056)*sin(PI*hop)*sin(PI*hop)
+			shoes[i].y+=(.021 if replant else .056)*hop_scale*sin(PI*hop)*sin(PI*hop)
 			if i==1 and distance>.12:
 				entry_velocity=((shoes[i]-previous+delta)/maxf(.0001,dt)).limit_length(10.)
 			if left_pivot:

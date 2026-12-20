@@ -370,7 +370,7 @@ func manual_smash_keys():
 	# A separate direction after the overlap window still aims a body block.
 	feed(F.SMASH,.85,5.8)
 	press(KEY_K)
-	for i in 10: g.tick(DT*.25,DT)
+	for i in ceili(g.SMASH_CHORD/DT)+1: g.tick(DT*.25,DT)
 	tap(KEY_A)
 	check(g.wrong_step==null and g.aim<0. and a.adjustment==null,"late steering became a step")
 	press(KEY_K,false)
