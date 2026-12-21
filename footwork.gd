@@ -16,29 +16,27 @@ const PIVOT_YAW:=-.58
 const DIRECT_RANGE:=1.04
 const CROSS_RANGE:=2.08
 
-# A single manual placement inside reach. Keep the support ankle in court
-# space and let the stroke take over before contact or take-off.
+# A short chasse inside reach. Each foot moves once while the other
+# stays planted in court space. The stroke takes over near contact.
 class Adjustment:
+	const LENGTH:=.26
 	var origin:Vector3
 	var offset:=Vector3.ZERO
-	var lean:=Vector3.ZERO
 	var lead:=0
 	var age:=0.
 	var duration:=0.
 	var quick:=false
 	var shoes:Array[Vector3]=[]
 
-	func _init(a,direction:Vector3,step:Vector3,budget:float,defending:=false):
+	func _init(a,step:Vector3,budget:float,defending:=false):
 		origin=a.position
 		for bone in ["ShoeL","ShoeR"]:
 			shoes.append(a.rig.get_bone_global_pose(a.bones[bone]).origin)
-		if step.length()<.06 or (budget<.15 and not defending):
-			lean=direction*.085
-			return
+		if budget<=.06 or step.is_zero_approx(): return
 		quick=defending
-		offset=step.limit_length(minf(.36,(1. if quick else 1.45)*budget))
+		offset=step.limit_length(minf(LENGTH,1.1*budget))
 		lead=1 if offset.dot(shoes[1]-shoes[0])>=0. else -1
-		duration=minf(budget,.15+.30*offset.length())
+		duration=minf(budget,.14+.36*offset.length())
 
 	func advance(a,dt:float):
 		if age>=duration:
@@ -50,10 +48,10 @@ class Adjustment:
 
 	func ankle(s:int,position:Vector3)->Vector3:
 		var foot:=shoes[(s+1)/2]-(position-origin)
-		if s==lead:
-			var u:=clampf(age/(duration*.9),0.,1.)
-			foot+=offset*1.25*smoothstep(0.,1.,u)
-			foot.y+=(.038 if quick else .065)*sin(PI*u)
+		if duration<=0.: return foot
+		var u:=clampf(2.*age/duration-(0. if s==lead else 1.),0.,1.)
+		foot+=offset*smoothstep(0.,1.,u)
+		foot.y+=minf(.055,offset.length()*.30)*sin(PI*u)
 		return foot
 
 var active:=false

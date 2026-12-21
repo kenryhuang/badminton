@@ -548,6 +548,10 @@ func start_aim():
 	if aiming(): return
 	# An incorrect start still owns its movement keys until braking.
 	if wrong_step!=null or queued_wrong_key!=0: return
+	# Finish the current shuffle, but never turn its held keys into aim.
+	if receiver==0 and close_ball and not assist:
+		steer_keys.clear()
+		if not waiting_to_land: close_direction=Vector3.ZERO
 	if foot_phase==FootPhase.FREE:
 		foot_phase=FootPhase.WAIT if receiver==0 else FootPhase.RECOVER
 	if start_key in STEER_KEYS or ARROW_AIM.has(start_key):
@@ -1290,7 +1294,7 @@ func _input(event):
 				adjust_angle(key,0.0)
 			elif phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT:
 				read_direction(key)
-				if on_route() or (waiting_to_land and queued_wrong_key==0) or (close_ball and wrong_step==null):
+				if on_route() or (assist and close_ball) or (not close_ball and waiting_to_land and queued_wrong_key==0):
 					steer_keys.erase(key)
 		return
 	if serve_clock>=0: return
@@ -1520,9 +1524,12 @@ func matches_landing(key:int)->bool:
 func read_direction(key:int,hold:=false):
 	var correct:=matches_landing(key)
 	if not assist and close_ball and wrong_step==null and not inspecting_split():
-		var gap:=Athlete.Footwork.flat(landing-players[0].reach_center())
-		if gap.length_squared()<.000001: correct=true
-		if correct: close_direction=MOVE_AXIS[ARROW_AIM.get(key,key)]
+		# Inside reach the player chooses which side of the shuttle to take.
+		correct=true
+		close_direction=movement_keys().normalized() if steer_keys.has(key) else MOVE_AXIS[ARROW_AIM.get(key,key)]
+		if players[0].adjustment!=null:
+			adjust_close(players[0],false)
+			return
 	if awaiting_direction and correct and wrong_step==null and not waiting_to_land:
 		start_approach()
 		return
@@ -1611,7 +1618,7 @@ func advance_misread(dt:float):
 		var held_turn:=steer_keys.has(correction_key)
 		steer_keys.clear()
 		close_ball=a.covers(landing)
-		if w.hold_brake() and correction_key>0 and not matches_landing(correction_key):
+		if (assist or not close_ball) and w.hold_brake() and correction_key>0 and not matches_landing(correction_key):
 			if held_turn: steer_keys[correction_key]=0.
 			begin_misread(correction_key,false)
 			return
@@ -1667,15 +1674,24 @@ func on_route()->bool:
 	return foot_phase in [FootPhase.SPLIT,FootPhase.TRAVEL,FootPhase.PLANTED]
 
 func adjust_close(a,from_brake:bool):
-	if assist or close_direction.is_zero_approx() or a.adjustment!=null or jump_order: return
-	var gap:=Athlete.Footwork.flat(landing-a.reach_center())
-	var step:=Vector3.ZERO
-	if gap.length()>Athlete.INNER_RADIUS+.0001:
-		# Favour the contact stance, but don't step past the landing point.
-		step=Athlete.Footwork.flat(stance_mark(intercept,planned_hand,1)-a.position)
-		if step.dot(close_direction)<=0. or step.dot(gap)<=0. or step.length()<.10: step=gap*.32
-		step=gap-(gap-step).limit_length(gap.length())
-		step=manual_mark(a.position,step)-a.position
+	if assist or jump_order: return
+	var previous=a.adjustment
+	# Combine keys before lift-off. Later changes wait for both shoes to land.
+	if previous!=null and previous.age>0. and previous.age<previous.duration: return
+	var direction:=close_direction
+	close_direction=Vector3.ZERO
+	if direction.is_zero_approx():
+		if previous!=null and previous.age==0. and previous.duration>0.: a.adjustment=null
+		return
+	var step:Vector3=manual_mark(a.position,direction*Athlete.Footwork.Adjustment.LENGTH)-a.position
+	# Project onto the reachable disk at rest. A tangential input may go
+	# around the rim, but pushing straight out must never move us inward.
+	var gap:=Athlete.Footwork.flat(landing-a.position)
+	step=gap+(step-gap).limit_length(a.reach_radius-.03)
+	step=manual_mark(a.position,step)-a.position
+	if step.dot(direction)<.02:
+		if not from_brake: return
+		step=Vector3.ZERO
 	var budget:float=meet-ball.elapsed-delay-.08
 	# A short block and the receiving step can happen together. The
 	# forward swing already sets a lower bound on time to contact.
@@ -1683,7 +1699,7 @@ func adjust_close(a,from_brake:bool):
 	if quick: budget=FORWARD_SWING if meet>=9. else maxf(FORWARD_SWING,meet-ball.elapsed-delay)
 	# Even without time for a step, keep the planted feet after braking.
 	if budget>.06 or from_brake:
-		a.adjustment=Athlete.Footwork.Adjustment.new(a,close_direction,step,budget,quick)
+		a.adjustment=Athlete.Footwork.Adjustment.new(a,step,budget,quick)
 
 # Assistance supplies the start signal only. A manual tap or drill uses
 # the same split, hand selection and stride plan from the current feet.
@@ -2317,6 +2333,9 @@ func movement(dt:float):
 			moved=false
 		elif i==0 and receiver==0 and not guided and a.adjustment!=null:
 			var before:Vector3=a.position
+			if close_ball and not assist and not aiming() and a.adjustment.age>=a.adjustment.duration:
+				if close_direction.is_zero_approx(): close_direction=movement_keys().normalized()
+				adjust_close(a,false)
 			a.adjustment.advance(a,dt)
 			moved=not before.is_equal_approx(a.position)
 		elif defending:
@@ -2408,7 +2427,7 @@ func finish(fault:bool,reason:String):
 	if receiver==0 and not assist and (not split_only or multi!=null):
 		var w=players[0].footwork
 		var step=players[0].adjustment
-		if wrong_step!=null or (on_route() and w.defense and w.age<w.land_at) or (step!=null and step.quick):
+		if wrong_step!=null or (on_route() and w.defense and w.age<w.land_at) or (step!=null and (step.quick or step.age<step.duration)):
 			w.finishing_step=true
 			foot_phase=FootPhase.WAIT
 	if multi:

@@ -273,6 +273,12 @@ func inside_radius(local_delta:Vector3)->bool:
 func covers(p:Vector3)->bool:
 	return inside_radius(to_local(p)-weight_offset)
 
+# On a close block the contact can be in front and the landing behind.
+# Use the same support limit for choosing a sample and playing it.
+func adjustment_support(goal:Vector3,landing:Vector3)->Vector3:
+	var gap:=Footwork.flat(to_local(landing))
+	return gap+(goal-gap).limit_length(reach_radius)
+
 # Plan only a planted step. The arm IK correction must never feed back
 # into the next frame's coverage or a distant target could pull us along.
 func plant_offset(p:Vector3,landing:Vector3,support:Vector3=stride)->Vector3:
@@ -290,6 +296,7 @@ func contact_offset(p:Vector3,landing:Vector3,eta:float,travel:=Vector3.ZERO)->V
 	# A completed run no longer carries the current stride into the swing.
 	var support:=Vector3.ZERO if not travel.is_zero_approx() else stride
 	var goal:=plant_offset(p-travel,landing-travel,support)
+	if adjustment!=null and not jump_active: goal=adjustment_support(goal,landing-travel)
 	var transfer:=weight_offset.move_toward(goal,maxf(0.,eta)*TRANSFER_SPEED)
 	return to_local(p-travel)-transfer
 
@@ -298,7 +305,6 @@ func can_intercept(p:Vector3,landing:Vector3,eta:float)->bool:
 
 func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 	var goal:=stride
-	if adjustment!=null: goal+=adjustment.lean
 	if committed and eta<.29:
 		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
 	elif not committed and footwork.struck and strike_age<footwork.transfer_end():
@@ -306,6 +312,7 @@ func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 		return
 	elif strike_age<.065:
 		return
+	if adjustment!=null and not jump_active: goal=adjustment_support(goal,landing)
 	weight_offset=weight_offset.move_toward(goal,dt*(TRANSFER_SPEED if committed else 2.1))
 
 # Keep the shorter swing for shots at the body, low digs and reaches

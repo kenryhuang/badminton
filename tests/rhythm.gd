@@ -686,18 +686,19 @@ func second_start():
 		check((player.position-at).dot(w.direction)>.1 and load>.5,"instant reversal")
 		check(w.stop_age>=w.stop_span+w.settle_span and g.on_route() and player.footwork.replant,"missing second start")
 		check_support(w)
-	# An early correction can leave the landing inside reach. Transfer the
-	# planted feet to the adjustment even if there is only time to lean.
+	# Just outside reach in the central lane, only forward starts the run.
+	# A sideways misread can bring the ball inside before the correction.
 	for frames in [8,65]:
 		feed(false,-1,true)
-		player.position=Vector3(g.landing.x+.55,0.,g.landing.z+.5)
+		player.position=Vector3(g.landing.x+.34,0.,g.landing.z+1.47)
 		player.pose(0.)
 		g.plan()
-		key(KEY_S)
-		advance(frames)
-		key(KEY_S,false)
 		key(KEY_A)
+		check(g.wrong_step!=null,"outside misread treated as a shuffle")
+		advance(frames)
 		key(KEY_A,false)
+		key(KEY_W)
+		key(KEY_W,false)
 		for i in 110:
 			var before:=[Vector3.ZERO,Vector3.ZERO]
 			for j in 2:

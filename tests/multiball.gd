@@ -213,6 +213,29 @@ func manual_smash_step():
 	keyboard(KEY_K,false)
 	for i in 18: g._physics_process(DT)
 	check(g.aim==0. and a.position.x>x+.04,"close smash return became aiming")
+	# The lane is in front of the landing. Stepping away from it and
+	# reaching forward to block must still keep the landing in reach.
+	for lane in 4:
+		tap(KEY_6)
+		g.multi.bag.assign([lane])
+		g.multi.queue_feed(g,true)
+		for i in 300:
+			if g.phase==g.PLAY: break
+			g._physics_process(DT)
+		var side:=signf(g.landing.x)
+		a.position=Vector3(g.landing.x+.35*side,0.,g.landing.z-1.34)
+		a.pose(0.)
+		g.plan(F.SMASH)
+		var start:Vector3=a.position
+		for i in 14: g._physics_process(DT)
+		tap(KEY_D if side>0 else KEY_A)
+		tap(KEY_K)
+		check(g.close_ball and g.wrong_step==null,"near block counted as misread")
+		for i in 90:
+			if g.receiver!=0 or g.phase!=g.PLAY: break
+			check(a.covers(g.landing),"block weight transfer escaped reach")
+			g._physics_process(DT)
+		check((a.position.x-start.x)*side>.05 and g.rally==2,"missed adjusted block "+str(lane))
 
 func missed_smash_step():
 	tap(KEY_6)

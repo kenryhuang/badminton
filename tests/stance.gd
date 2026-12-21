@@ -30,6 +30,9 @@ func incoming(x:float,from_x:float=0):
 	game.ball=F.shot(origin,F.CLEAR,-1,rad_to_deg(asin((x-from_x)/10.0))/16.,0,.5)
 	game.plan()
 
+func shoe(side:String)->Vector3:
+	return player.to_global(player.rig.get_bone_global_pose(player.bones["Shoe"+side]).origin)
+
 func close_adjustments():
 	for gap in [.3,.46,.47,1.2,1.5,1.51]:
 		incoming(1.2,1.2)
@@ -37,25 +40,27 @@ func close_adjustments():
 		player.pose(0.)
 		game.plan()
 		var origin:Vector3=player.position
-		var center:Vector3=player.reach_center()
-		var support:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones["ShoeL"]).origin)
+		var feet:=[shoe("L"),shoe("R")]
 		var slip:=0.
-		var lift:=0.
+		var lift:=Vector2.ZERO
 		key(KEY_D)
 		key(KEY_D,false)
 		for i in 45:
 			game.tick(DT,DT)
-			slip=maxf(slip,support.distance_to(player.to_global(player.rig.get_bone_global_pose(player.bones["ShoeL"]).origin)))
-			lift=maxf(lift,player.rig.get_bone_global_pose(player.bones["ShoeR"]).origin.y)
+			if gap>1.5: continue
+			var step=player.adjustment
+			if step==null: continue
+			if step.age<step.duration*.5: slip=maxf(slip,feet[0].distance_to(shoe("L")))
+			else: slip=maxf(slip,(feet[1]+step.offset).distance_to(shoe("R")))
+			lift=lift.max(Vector2(shoe("L").y,shoe("R").y))
 		if gap>1.5:
 			check(game.on_route(),"outside reach skipped split")
 			continue
 		check(not game.on_route() and game.close_ball,"inside reach forced split")
-		if gap<=.46:
-			check(player.position.is_equal_approx(origin) and player.reach_center().x>center.x+.03,"no weight shift "+str(gap))
-		else:
-			check(player.position.x>origin.x+.06 and player.position.x<origin.x+.5,"missing adjustment "+str(gap))
-			check(lift>.14 and slip<.005,"adjustment failed to plant")
+		var travel:Vector3=player.position-origin
+		check(travel.x>.15 and travel.x<.35,"missing adjustment "+str(gap))
+		check(lift.x>.14 and lift.y>.14 and slip<.005,"shuffle failed to plant")
+		check(shoe("L").distance_to(feet[0]+travel)<.005,"trailing foot did not close")
 		key(KEY_J)
 		key(KEY_J,false)
 		for i in 480:
@@ -63,12 +68,56 @@ func close_adjustments():
 			game.tick(DT,DT)
 		check(game.receiver==1 and player.to_global(player.sweet_spot).distance_to(game.start)<.005,"missed adjusted stroke "+str(gap))
 
+func shuffle_controls():
+	for gap in [.0,.3,.9,1.5]:
+		incoming(.2,.2)
+		player.position=Vector3(game.landing.x-gap,0.,game.landing.z)
+		player.pose(0.)
+		game.plan()
+		var start:Vector3=player.position
+		# A and down choose a position to the left and behind the shuttle.
+		key(KEY_A)
+		key(KEY_DOWN)
+		for i in 58:
+			game.tick(DT,DT)
+			check(player.covers(game.landing) and game.wrong_step==null,"shuffle left reach")
+		var delta:Vector3=player.position-start
+		if gap<1.:
+			check(delta.x<-.3 and is_equal_approx(-delta.x,delta.z),"held diagonal shuffle")
+		else:
+			check(delta.z>.1 and delta.x>=0.,"no tangential movement on rim")
+		key(KEY_J)
+		key(KEY_J,false)
+		for i in 32: game.tick(DT,DT)
+		var stop:Vector3=player.position
+		for i in 12: game.tick(DT,DT)
+		check(stop.is_equal_approx(player.position) and game.aim==0 and game.depth_aim==0,"shuffle leaked into aim")
+		key(KEY_A,false)
+		key(KEY_DOWN,false)
+	# Queue a tap during the leading foot's swing, then release both keys.
+	incoming(.2,.2)
+	player.position=Vector3(game.landing.x,0.,game.landing.z)
+	player.pose(0.)
+	game.plan()
+	var origin:Vector3=player.position
+	key(KEY_LEFT)
+	key(KEY_LEFT,false)
+	for i in 7: game.tick(DT,DT)
+	var first=player.adjustment
+	key(KEY_S)
+	key(KEY_S,false)
+	check(first!=null and first==player.adjustment,"redirected a foot in mid-air")
+	for i in 60: game.tick(DT,DT)
+	var shift:Vector3=player.position-origin
+	check(shift.x<-.2 and shift.z>.2 and shift.length()<.45,"lost buffered shuffle")
+
 func exercise():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.random.seed=12
 	player=game.players[0]
 	close_adjustments()
+	shuffle_controls()
 	for h in [-1,1]:
 		incoming(h*1.32,h*1.32)
 		player.position.z=game.landing.z
@@ -123,20 +172,15 @@ func exercise():
 		check(game.locked_hand==0 and player.position.x==at_press,"cancel consumed old aim as movement")
 	# Crossing the one-metre threshold before pressing must change the preview.
 	incoming(.1,.1)
+	player.position.x=game.landing.x+.8
 	player.position.z=game.landing.z-.24
 	game.plan()
 	key(KEY_D)
-	# The wrong-way hop starts stationary. Wait for the actual crossing.
 	for i in 80:
 		game.tick(DT)
-		if player.reach_center().x>game.landing.x+1.85: break
+		check(player.covers(game.landing),"held direction escaped reach")
 	check(player.reach_center().x>game.landing.x+1.,"never crossed the hand boundary")
 	key(KEY_D,false)
-	key(KEY_A)
-	key(KEY_A,false)
-	for i in 100:
-		game.tick(DT)
-		if game.on_route(): break
 	check(game.planned_hand==-1 and game.locked_hand==0,"stale preview after moving")
 	key(KEY_I)
 	key(KEY_I,false)

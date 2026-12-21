@@ -352,7 +352,8 @@ func manual_smash_keys():
 				press(KEY_K if lag<0 else direction)
 				for i in absi(lag): g.tick(DT,DT)
 				press(direction if lag<0 else KEY_K)
-				var wrong:bool=direction==KEY_LEFT
+				var left:bool=direction==KEY_LEFT
+				var wrong:bool=left and gap>a.reach_radius
 				check(g.slot==2 and g.charging and g.aim==0.,"defensive chord lost stroke or steered")
 				check((g.wrong_step!=null)==wrong,"defensive chord ignored direction")
 				if lag<0: check(is_equal_approx(g.power,absf(lag)*DT/g.CHARGE_SECONDS),"lost early charge")
@@ -365,8 +366,9 @@ func manual_smash_keys():
 					lift=maxf(lift,maxf(bone("ShoeL").y,bone("ShoeR").y))
 					if g.phase!=g.PLAY or g.rally: break
 				var dx:float=a.position.x-origin.x
-				check(lift>.13 and (dx<-.15 if wrong else dx>.05),"smash direction did not move the feet")
+				check(lift>.13 and (dx<-.05 if left else dx>.05),"smash direction did not move the feet")
 				if wrong: check(g.rally==0,"wrong direction rescued the smash")
+				elif gap<a.reach_radius: check(g.rally>0,"inside shuffle lost the block")
 	# A separate direction after the overlap window still aims a body block.
 	feed(F.SMASH,.85,5.8)
 	press(KEY_K)
