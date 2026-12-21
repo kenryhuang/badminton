@@ -149,7 +149,7 @@ func check_swing_time():
 		else:
 			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>pitch,"late contact did not follow the falling shuttle")
 
-func jump_shot(side:int,mode:int,horizontal:int,vertical:=0)->Dictionary:
+func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.)->Dictionary:
 	g.split_only=mode!=0
 	if mode:
 		g.multi=g.MultiBall.new()
@@ -163,7 +163,8 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0)->Dictionary:
 	var lane:=1 if side==0 else side
 	g.ball=F.shot(Vector3(1.14*lane,2.42,-4.85),F.CLEAR,-1,.11*lane,1.,.20)
 	g.plan(F.CLEAR)
-	a.position=g.landing.slide(Vector3.UP)-Vector3(side*1.22,0,1.06)
+	var gap:=Vector3(side*1.22,0,1.06)
+	a.position=g.landing.slide(Vector3.UP)-(gap.normalized()*radius if radius>0. else gap)
 	a.pose(0.)
 	g.plan(F.CLEAR)
 	var start:=KEY_A if side<0 else KEY_D
@@ -177,7 +178,7 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0)->Dictionary:
 	for frame in 240:
 		g.tick(DT,DT)
 		if a.position.y>.03 or g.rally: break
-	var tag:=" side %d mode %d keys %d %d"%[side,mode,horizontal,vertical]
+	var tag:=" side %d mode %d keys %d %d radius %.2f"%[side,mode,horizontal,vertical,radius]
 	check(g.jump_order and a.position.y>.03 and g.aim==0. and g.depth_aim==0.,"launch changed aim"+tag)
 	if side!=0:
 		key(start,false)
@@ -209,6 +210,10 @@ func check_air_aim():
 	var net:=Vector3(1.,2.8,1.)
 	check(F.bearing(net,F.CROSS,0.)<0. and F.bearing(net,F.CROSS,0.,true)==0.,"jump changed ground cross")
 	for side in [-1,0,1]:
+		if side!=0:
+			for radius in [.60,1.25]:
+				var shot:=jump_shot(side,0,KEY_A,KEY_UP,radius)
+				check(shot.velocity.x<0.,"close jump ignored steering")
 		for mode in [0,g.MultiBall.ATTACK,g.MultiBall.DROPS]:
 			var straight:=jump_shot(side,mode,0)
 			var left:=jump_shot(side,mode,KEY_A,KEY_UP)

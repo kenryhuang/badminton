@@ -423,6 +423,7 @@ func draw_footwork(incoming:bool,y:int):
 			detail="直接选招 · 空格请求起跳"
 			if not g.assist and not g.aiming() and not g.jump_order:
 				detail="直接选招 · 方向键调整站位"
+				if g.rear_opening_key(): detail="直接选招 · 方向＋击球蹬跳"
 				if a.adjustment!=null and a.adjustment.age<a.adjustment.duration:
 					stage=["收短步幅","并步","交叉步"][a.adjustment.pattern]
 					if a.adjustment.path.left_pivot: stage="马来步转身"

@@ -103,28 +103,35 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	a.pose(0.)
 	g.plan(F.CLEAR)
 	for i in 36: g.tick(DT,DT)
+	var close:bool=g.close_ball
 	tap(direction)
 	var w=a.footwork
-	check(g.on_route() and not g.jump_order,"direction alone ordered jump")
+	check(g.on_route()!=close and not g.jump_order,"direction alone ordered jump")
+	if close: check(a.adjustment!=null,"lost close adjustment")
 	if seconds>0.:
-		for i in 20: g.tick(rate*seconds/20.,seconds/20.)
+		for i in 16: g.tick(rate*seconds/16.,seconds/16.)
 	var age:float=w.age
 	var before:Vector3=a.position
 	tap(stroke)
-	var label:=" %d %s+%s practice %s %.3f s"%[side,char(direction),char(stroke),practice,seconds]
-	check(w==a.footwork and w.age==age and a.position==before,"replayed split"+label)
+	var label:=" %d %s+%s practice %s %.3f m %.3f s"%[side,char(direction),char(stroke),practice,radius,seconds]
+	check(a.position==before,"teleported on selection"+label)
+	if not close: check(w==a.footwork and w.age==age,"replayed split"+label)
+	w=a.footwork
 	if seconds>g.REAR_CHORD:
 		check(not w.malay_jump and not w.china_jump,"late selection replaced running strides"+label)
+		if close: check(g.close_ball and a.adjustment!=null and not g.jump_order,"late chord stopped adjustment"+label)
 		g.split_only=false
 		return
+	check(g.on_route() and not g.close_ball and a.adjustment==null,"two active routes"+label)
 	check(w.china_jump==(side>0) and w.malay_jump==(side<0) and g.jump_order,"missed opening"+label)
 	check(g.slot==g.SLOTS.find(stroke) and w.route.x*side>0. and w.route.z>0.,"changed stroke or direction"+label)
 	if side<0:
 		check(w.left_pivot and w.malay_pad and not w.left_cross and not w.turn_step and g.round_head,"wrong pivot"+label)
+	var launch:=Vector3(g.meet-sqrt(2.*g.jump_height/g.JUMP_G),g.jump_height,w.length)
 	g.power=.55
 	play()
-	check(g.last_jump and a.position.y>.27 and a.struck_hand==1,"not an airborne forehand"+label)
-	if side<0: check(a.around_head and w.exchange and a.hit.x<-.15,"missing overhead exchange"+label)
+	check(g.last_jump and a.position.y>(.18 if close else .27) and a.struck_hand==1,"not an airborne forehand"+label)
+	if side<0: check(a.around_head and w.exchange and a.hit.x<(.0 if close else -.15),"missing overhead exchange"+label)
 	for i in 60:
 		g.tick(DT,DT)
 		if a.position.y<.002: break
@@ -134,12 +141,54 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	var trail:=left if side>0 else right
 	check(a.position.y<.002 and support.y<.119 and trail.y>(.138 if side>0 else .12),"wrong landing foot"+label)
 	g.split_only=false
+	return launch
+
+func close_rear_limits():
+	g.split_only=false
+	for scenario in ["inner","edge","front","level","wrong","direct","middle","reverse","straight","auto"]:
+		g.reset()
+		g.phase=g.PLAY
+		g.assist=scenario=="auto"
+		g.receiver=0
+		a.serving=false
+		var src:=Vector3(.15,2.48,-4.95)
+		var goal:=Vector3(1.2,0.,3.9 if scenario=="middle" else 5.96)
+		g.ball=F.new(src,g.MultiBall.arc(src,goal,.14,true))
+		g.plan(F.CLEAR)
+		var gap:=Vector3(.6,0.,.5)
+		match scenario:
+			"inner": gap*=.5
+			"edge": gap=gap.normalized()*a.INNER_RADIUS
+			"front": gap.z=-.1
+			"level": gap.z=0.
+			"straight": gap=Vector3.BACK*.85
+		a.position=g.landing.slide(Vector3.UP)-gap
+		a.pose(0.)
+		g.plan(F.CLEAR)
+		check(g.close_ball and not g.high_points.is_empty(),"invalid high feed "+scenario)
+		if scenario=="reverse":
+			var held:=InputEventKey.new()
+			held.keycode=KEY_J
+			held.pressed=true
+			g._input(held)
+			g.tick(DT,DT)
+			tap(KEY_RIGHT)
+			held.pressed=false
+			g._input(held)
+		else:
+			if scenario!="direct": tap(KEY_A if scenario=="wrong" else (KEY_S if scenario=="straight" else KEY_D))
+			tap(KEY_J)
+		var jump:bool=scenario in ["reverse","straight"]
+		check(g.jump_order==jump and a.footwork.china_jump==jump,"incorrect rear trigger "+scenario)
+		if jump:
+			check(g.aim==0. and g.depth_aim==0.,"opening key changed shot direction")
+			play()
 
 func china_limits():
 	var gap:=Vector3(1.22,0,1.06)
 	for scenario in ["inside","distant","assisted","late","wrong","sideline","low"]:
 		var target:=gap
-		if scenario=="inside": target=gap.normalized()*a.reach_radius
+		if scenario=="inside": target=gap.normalized()*a.INNER_RADIUS
 		if scenario=="distant": target=Vector3(2.32,0,1.15)
 		feed(target,scenario=="assisted")
 		if scenario in ["sideline","low"]:
@@ -163,12 +212,22 @@ func run():
 	a=g.players[0]
 	for practice in [false,true]:
 		for side in [-1,1]:
+			var key:=KEY_A if side<0 else KEY_D
+			var short_jump=rear_opening(practice,side,key,KEY_I,.461)
+			var long_jump=rear_opening(practice,side,key,KEY_I,1.40)
+			check(short_jump.x>long_jump.x and short_jump.y<long_jump.y and short_jump.z<long_jump.z,"fixed jump for different landings")
+			rear_opening(practice,side,KEY_S,KEY_J,.95,.067)
+			rear_opening(practice,side,key,KEY_K,1.50,.067)
 			for direction in [KEY_S,KEY_A if side<0 else KEY_D]:
 				for stroke in [KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]:
 					rear_opening(practice,side,direction,stroke,1.62,.067 if direction==KEY_S else 0.)
 			for rate in [1.,.25]:
+				rear_opening(practice,side,key,KEY_J,1.10,.139,rate)
+				rear_opening(practice,side,KEY_S,KEY_J,1.10,g.REAR_CHORD,rate)
+				rear_opening(practice,side,KEY_S,KEY_I,1.10,.141,rate)
 				rear_opening(practice,side,KEY_S,KEY_J,2.25,.139,rate)
 				rear_opening(practice,side,KEY_S,KEY_I,2.25,.141,rate)
+	close_rear_limits()
 	china_limits()
 	for nearby in [false,true]:
 		for space in [false,true]:
