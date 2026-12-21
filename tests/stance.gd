@@ -50,8 +50,11 @@ func close_adjustments():
 			if gap>1.5: continue
 			var step=player.adjustment
 			if step==null: continue
-			if step.age<step.duration*.5: slip=maxf(slip,feet[0].distance_to(shoe("L")))
-			else: slip=maxf(slip,(feet[1]+step.offset).distance_to(shoe("R")))
+			# The inside shoe gathers first on a lateral shuffle.
+			if step.age<step.duration*step.split:
+				slip=maxf(slip,feet[1].distance_to(shoe("R")))
+			else:
+				slip=maxf(slip,(origin+step.plants[0]).distance_to(shoe("L")))
 			lift=lift.max(Vector2(shoe("L").y,shoe("R").y))
 		if gap>1.5:
 			check(game.on_route(),"outside reach skipped split")
@@ -60,7 +63,8 @@ func close_adjustments():
 		var travel:Vector3=player.position-origin
 		check(travel.x>.15 and travel.x<.35,"missing adjustment "+str(gap))
 		check(lift.x>.14 and lift.y>.14 and slip<.005,"shuffle failed to plant")
-		check(shoe("L").distance_to(feet[0]+travel)<.005,"trailing foot did not close")
+		check(shoe("L").distance_to(feet[0]+travel)<.025,"trailing foot did not close")
+		check(shoe("R").distance_to(feet[1]+travel)<.025,"outside foot did not reopen")
 		key(KEY_J)
 		key(KEY_J,false)
 		for i in 480:
@@ -111,6 +115,35 @@ func shuffle_controls():
 	var shift:Vector3=player.position-origin
 	check(shift.x<-.2 and shift.z>.2 and shift.length()<.45,"lost buffered shuffle")
 
+func continuous_steps():
+	for code in [KEY_D,KEY_S,KEY_W]:
+		incoming(.2,.2)
+		player.position=Vector3(game.landing.x,0.,game.landing.z)
+		player.pose(0.)
+		game.plan()
+		key(code)
+		var previous:Vector3=player.position
+		var speed:=0.
+		var minimum:=INF
+		var crossed:=false
+		var heights:=Vector2(INF,-INF)
+		for i in 84:
+			if i==51: key(code,false)
+			game.tick(DT,DT)
+			var step=player.adjustment
+			var now:Vector3=player.position
+			speed=(now-previous).dot(game.MOVE_AXIS[code])/DT
+			previous=now
+			if i>6 and i<51: minimum=minf(minimum,speed)
+			var y:float=player.rig.get_bone_global_pose(player.bones.Hip).origin.y
+			heights=Vector2(minf(heights.x,y),maxf(heights.y,y))
+			if step!=null and step.pattern==player.Footwork.CROSSOVER:
+				if shoe("L").z>shoe("R").z+.025: crossed=true
+			check(shoe("L").distance_to(shoe("R"))>.19,"colliding adjustment feet")
+		check(minimum>.3 and absf(speed)<.001,"stop between strides or drift after release")
+		check(heights.y-heights.x>.022,"missing leg compression")
+		check(crossed==(code!=KEY_D),"unexpected passing step")
+
 func exercise():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
@@ -118,6 +151,7 @@ func exercise():
 	player=game.players[0]
 	close_adjustments()
 	shuffle_controls()
+	continuous_steps()
 	for h in [-1,1]:
 		incoming(h*1.32,h*1.32)
 		player.position.z=game.landing.z

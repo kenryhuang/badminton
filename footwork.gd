@@ -16,42 +16,143 @@ const PIVOT_YAW:=-.58
 const DIRECT_RANGE:=1.04
 const CROSS_RANGE:=2.08
 
-# A short chasse inside reach. Each foot moves once while the other
-# stays planted in court space. The stroke takes over near contact.
+# Two short contacts inside reach. Plan from the planted ankles, not a
+# fixed left/right sequence. The match clips the travel to court and reach.
 class Adjustment:
-	const LENGTH:=.26
+	const MAX_TRAVEL:=.36
+	const HANDOFF:=.42
 	var origin:Vector3
 	var offset:=Vector3.ZERO
 	var lead:=0
 	var age:=0.
 	var duration:=0.
 	var quick:=false
+	var pattern:=DIRECT
 	var shoes:Array[Vector3]=[]
+	var plants:Array[Vector3]=[]
+	var yaw_from:Array[float]=[]
+	var yaw_to:Array[float]=[]
+	var entry_speed:=0.
+	var exit_speed:=0.
+	var braking_at:=1.
+	var split:=.5
+	var transfer:=Vector3.ZERO
+	var bounce:=0.
+	var twist:=0.
 
 	func _init(a,step:Vector3,budget:float,defending:=false):
 		origin=a.position
 		for bone in ["ShoeL","ShoeR"]:
-			shoes.append(a.rig.get_bone_global_pose(a.bones[bone]).origin)
+			var index:int=a.bones[bone]
+			var pose:Transform3D=a.rig.get_bone_global_pose(index)
+			shoes.append(pose.origin)
+			var back:Vector3=(pose.basis*a.rest[index].transposed()).z
+			yaw_from.append(atan2(back.x,back.z))
 		if budget<=.06 or step.is_zero_approx(): return
-		quick=defending
-		offset=step.limit_length(minf(LENGTH,1.1*budget))
-		lead=1 if offset.dot(shoes[1]-shoes[0])>=0. else -1
-		duration=minf(budget,.14+.36*offset.length())
+		quick=defending or budget<.16
+		var axis:=step.normalized()
+		var span:=shoes[1]-shoes[0]
+		var along:=span.dot(axis)
+		var ahead:=1 if along>=0. else -1
+		var previous=a.adjustment
+		if previous!=null and previous.age>=previous.duration:
+			entry_speed=previous.exit_speed*maxf(0.,axis.dot(previous.offset.normalized()))
+		var running:=entry_speed>.1
+		var length:float=(.26 if running else .22)*a.height_m/1.80
+		# A staggered stance can pass on separate tracks. In a narrow lane
+		# gather the inside shoe instead, leaving room for the outside foot.
+		var passing:=running and absf(axis.z)>.55 and (span-axis*along).length()>.29
+		if passing: length=.34*a.crossover_length
+		offset=step.limit_length(minf(length,1.16*budget))
+		var travel:=offset.length()
+		lead=ahead
+		if not quick and travel>.14:
+			var clearance:=(span-axis*clampf(along,-travel,travel)).length()
+			if passing and travel>absf(along)+.04:
+				pattern=CROSSOVER
+				lead=-ahead
+				split=.535
+			else:
+				pattern=CHASSE
+				if clearance>.22: lead=-ahead
+				split=.46 if lead!=ahead else .54
+		var cadence:float=a.chasse_frequency if pattern==CHASSE else 1.
+		var time_scale:=lerpf(.85,1.06,smoothstep(.18,1.25,budget))
+		var span_time:float=(.14+travel*.48)*time_scale/cadence
+		duration=minf(budget,span_time*(.89 if running else 1.))
+		# Narrow the tracks to pass, then open back out on a side shuffle.
+		# Keep the existing stance for a quick defensive catch.
+		var stance:=Vector3(.163,0.,.084) if pattern==CROSSOVER else Vector3(.214,0.,.118)
+		var change:=0. if quick else smoothstep(.10,.26,travel)
+		for i in 2:
+			var side:=2*i-1
+			var plant:=stance*side+Vector3.UP*FLOOR
+			plants.append(offset+shoes[i].lerp(plant,change))
+			var facing:float=-side*(.11 if pattern==CROSSOVER else .21)-axis.x*.13
+			yaw_to.append(lerp_angle(yaw_from[i],facing,change))
 
-	func advance(a,dt:float):
+	# Cubic endpoint tangent with no change in speed at the splice.
+	static func tail(u:float,from:float)->float:
+		if u<=from: return 0.
+		var t:=(u-from)/(1.-from)
+		return t*t*(1.-u)
+
+	func advance(a,dt:float,held:=Vector3.ZERO):
 		if age>=duration:
+			exit_speed=0.
 			a.move_to(a.position,0.,dt)
 			return
+		# Resolve a whole contact on a simulation tick, so even a fraction
+		# of a leftover tick won't kill the velocity between two steps.
+		if age==0. and dt>0.: duration=maxf(dt,roundf(duration/dt)*dt)
+		var start:=age/duration
 		age=minf(duration,age+dt)
-		var progress:=smoothstep(0.,duration,age)
-		a.move_to(origin+offset*progress,1.5*offset.length()/duration,dt)
+		if duration-age<.00001: age=duration
+		var u:=age/duration
+		var axis:=offset.normalized()
+		var speed:=offset.length()/duration
+		if start<HANDOFF and u>=HANDOFF and held.dot(axis)>.84:
+			exit_speed=speed*.86
+		if exit_speed>0. and held.dot(axis)<=.84 and braking_at==1.:
+			braking_at=start
+		# Carry the entry velocity into the push. Only commit to another
+		# stride once the first shoe is coming down. A late release cancels
+		# the outgoing velocity over the rest of this step.
+		var d:=offset.length()*smoothstep(0.,1.,u)
+		d+=duration*(minf(entry_speed,speed)*u*(1.-u)*(1.-u)-exit_speed*(tail(u,HANDOFF)-tail(u,braking_at)))
+		a.move_to(origin+axis*d,2.*speed,dt)
+		if age==duration and braking_at<1.: exit_speed=0.
+		var load:=smoothstep(0.,.20,u)*(1.-smoothstep(.24,.57,u))
+		var catch:=smoothstep(.35,.66,u)*(1.-smoothstep(.72,1.,u))
+		var strength:=smoothstep(.03,.24,offset.length())
+		var push_foot:=shoes[0 if lead>0 else 1]-axis*d
+		var catch_foot:=plants[1 if lead>0 else 0]-axis*d
+		transfer=(push_foot*load+catch_foot*catch)*.22*strength
+		transfer.y=0.
+		bounce=(.023*sin(PI*u)**2-.029*load-.026*catch)*strength
+		twist=lead*(catch-load)*axis.z*(.16 if pattern==CROSSOVER else .075)*strength
+
+	func swing_phase(s:int)->float:
+		var start:=.04 if s==lead else split+.012
+		var end:=split-.012 if s==lead else .98
+		return clampf(inverse_lerp(start,end,age/duration),0.,1.)
+
+	func heading(s:int)->float:
+		var i:=(s+1)/2
+		if duration<=0.: return yaw_from[i]
+		return lerp_angle(yaw_from[i],yaw_to[i],smoothstep(.06,.90,swing_phase(s)))
 
 	func ankle(s:int,position:Vector3)->Vector3:
-		var foot:=shoes[(s+1)/2]-(position-origin)
+		var index:=(s+1)/2
+		var foot:=shoes[index]-(position-origin)
 		if duration<=0.: return foot
-		var u:=clampf(2.*age/duration-(0. if s==lead else 1.),0.,1.)
-		foot+=offset*smoothstep(0.,1.,u)
-		foot.y+=minf(.055,offset.length()*.30)*sin(PI*u)
+		var u:=swing_phase(s)
+		var lift:=.068 if pattern==CROSSOVER else (.042 if s==lead else .052)
+		var arc:=smoothstep(0.,.39,u)*(1.-smoothstep(.39,1.,u))
+		var tuck:=smoothstep(0.,.36,u)*(1.-smoothstep(.36,.89,u))
+		foot+=(plants[index]-shoes[index])*(smoothstep(0.,1.,u)-.09*tuck)
+		foot.y+=minf(lift,offset.length()*.24)*arc
+		foot.x+=s*arc*(.025 if pattern==CROSSOVER else .009)
 		return foot
 
 var active:=false

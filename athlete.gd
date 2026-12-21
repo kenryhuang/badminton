@@ -305,6 +305,7 @@ func can_intercept(p:Vector3,landing:Vector3,eta:float)->bool:
 
 func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 	var goal:=stride
+	if adjustment!=null and not jump_active: goal=stride*.45+adjustment.transfer
 	if committed and eta<.29:
 		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
 	elif not committed and footwork.struck and strike_age<footwork.transfer_end():
@@ -559,6 +560,8 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		bend=Vector3(.24*s,0.,-1.).rotated(Vector3.UP,shoe_yaw)
 	if adjustment_weight>0.:
 		foot=foot.lerp(adjustment.ankle(s,position),adjustment_weight)
+		shoe_yaw=lerp_angle(shoe_yaw,adjustment.heading(s),adjustment_weight)
+		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,shoe_yaw),adjustment_weight)
 	# Feet come off the ground together when pushing off for a high shuttle.
 	var span:=top.distance_to(foot)
 	if jump_legs>0. and span>.812:
@@ -905,7 +908,7 @@ func pose(dt:float,jump_planned:=false):
 	if recovery.active:
 		var spring:=sin(PI*recovery.progress)
 		hip.y+=(.043*spring*spring-.012*sin(TAU*recovery.progress))*(1.-recovery.settle)
-	elif not (footwork.active and approaching):
+	elif adjustment==null and not (footwork.active and approaching):
 		hip.y+=run*(.007+.027*cos(2.*gait-.39))*(1.-foot_mix)
 	if foot_mix>0.:
 		var pressure:=footwork.load*foot_mix
@@ -1024,6 +1027,16 @@ func pose(dt:float,jump_planned:=false):
 		yaw=lerpf(yaw,-.21,close)
 	yaw=lerpf(yaw,-.58,open_drive)
 	lean=lerpf(lean,-.075,open_drive)
+	adjustment_weight=0.
+	if adjustment!=null and not jump_active:
+		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
+		if footwork.finishing_step:
+			adjustment_weight=1.-smoothstep(0.,.12,adjustment.age-adjustment.duration)
+		elif adjustment.quick and approaching:
+			adjustment_weight=smoothstep(.0,.078,time_to)*(1.-jump_legs)
+		hip.y+=adjustment.bounce*adjustment_weight
+		pelvis_yaw+=adjustment.twist*adjustment_weight
+		roll-=adjustment.transfer.x*adjustment_weight
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
@@ -1093,13 +1106,6 @@ func pose(dt:float,jump_planned:=false):
 	var retract_scale:=.45 if half_side else 1.
 	var chest:=Basis.from_euler(Vector3(lean+.34*bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
 	var ribs:=Basis.from_euler(Vector3(lean+.42*bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*bow))
-	adjustment_weight=0.
-	if adjustment!=null and not jump_active:
-		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
-		if footwork.finishing_step:
-			adjustment_weight=1.-smoothstep(0.,.12,adjustment.age-adjustment.duration)
-		elif adjustment.quick and approaching:
-			adjustment_weight=smoothstep(.0,.078,time_to)*(1.-jump_legs)
 	if recovery.active or adjustment_weight>0.:
 		# Flex the supporting knee instead of pulling a planted ankle along.
 		for i in 2:

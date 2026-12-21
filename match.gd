@@ -1683,7 +1683,7 @@ func adjust_close(a,from_brake:bool):
 	if direction.is_zero_approx():
 		if previous!=null and previous.age==0. and previous.duration>0.: a.adjustment=null
 		return
-	var step:Vector3=manual_mark(a.position,direction*Athlete.Footwork.Adjustment.LENGTH)-a.position
+	var step:Vector3=manual_mark(a.position,direction*Athlete.Footwork.Adjustment.MAX_TRAVEL)-a.position
 	# Project onto the reachable disk at rest. A tangential input may go
 	# around the rim, but pushing straight out must never move us inward.
 	var gap:=Athlete.Footwork.flat(landing-a.position)
@@ -2336,7 +2336,7 @@ func movement(dt:float):
 			if close_ball and not assist and not aiming() and a.adjustment.age>=a.adjustment.duration:
 				if close_direction.is_zero_approx(): close_direction=movement_keys().normalized()
 				adjust_close(a,false)
-			a.adjustment.advance(a,dt)
+			a.adjustment.advance(a,dt,manual.normalized() if not assist else Vector3.ZERO)
 			moved=not before.is_equal_approx(a.position)
 		elif defending:
 			a.footwork.advance_defense(a,dt)
