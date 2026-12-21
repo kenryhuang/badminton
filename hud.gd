@@ -405,6 +405,10 @@ func draw_footwork(incoming:bool,y:int):
 			if g.foot_phase==g.FootPhase.TRAVEL: stage="右脚跨步" if w.closing else "移动"
 			if w.left_pivot and g.foot_phase==g.FootPhase.TRAVEL: stage=overhead_step(w)
 			if g.foot_phase==g.FootPhase.PLANTED: stage="右脚承重" if w.net or w.rear_forehand else "到位"
+			if w.china_jump:
+				detail="一步蹬跳   %.2f m"%w.length
+				stage="启动开合" if w.age<w.split_time else "侧身架拍"
+				if w.age>=w.lift_at-w.push_time: stage="右脚蹬跳"
 			if a.knee_bend>.05: stage="屈膝蓄力"
 			if a.position.y>.005: stage="腾空击球"
 			if w.defense:

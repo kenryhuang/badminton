@@ -83,12 +83,78 @@ func receive_high(practice:bool,nearby:bool,space:bool,reverse:bool)->Array:
 	g.split_only=false
 	return plan
 
+func china_opening(practice:bool,direction:int,stroke:int):
+	g.split_only=practice
+	if practice:
+		g.multi=g.MultiBall.new()
+		g.multi.mode=g.MultiBall.ATTACK
+	g.reset()
+	g.phase=g.PLAY
+	g.assist=false
+	g.receiver=0
+	a.serving=false
+	if practice:
+		var source:=Vector3(.15,2.48,-4.95)
+		g.ball=F.new(source,g.MultiBall.arc(source,Vector3(2.08,0,5.96),.14,true))
+	else:
+		g.ball=F.shot(Vector3(1.14,2.42,-4.85),F.CLEAR,-1,.11,1.,.20)
+	g.plan(F.CLEAR)
+	a.position=g.landing.slide(Vector3.UP)-Vector3(1.22,0,1.06)
+	a.pose(0.)
+	g.plan(F.CLEAR)
+	for i in 20: g.tick(DT,DT)
+	tap(direction)
+	var w=a.footwork
+	check(g.on_route() and not g.jump_order,"direction alone ordered jump")
+	if direction==KEY_S:
+		for i in 8: g.tick(DT,DT)
+	var age:float=w.age
+	tap(stroke)
+	var label:=" %s+%s practice %s"%[char(direction),char(stroke),practice]
+	check(w==a.footwork and w.age==age and w.china_jump and g.jump_order,"missed opening"+label)
+	check(g.slot==g.SLOTS.find(stroke) and w.route.x>0. and w.route.z>0.,"changed stroke or direction"+label)
+	g.power=.55
+	play()
+	check(g.last_jump and a.position.y>.27 and a.struck_hand==1,"not an airborne forehand"+label)
+	for i in 60:
+		g.tick(DT,DT)
+		if a.position.y<.002: break
+	var left:Vector3=a.rig.get_bone_global_pose(a.bones["ShoeL"]).origin
+	var right:Vector3=a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin
+	check(a.position.y<.002 and right.y<.119 and left.y>.138,"right foot did not land first"+label)
+	g.split_only=false
+
+func china_limits():
+	var gap:=Vector3(1.22,0,1.06)
+	for scenario in ["inside","distant","assisted","late","wrong","sideline","low"]:
+		var target:=gap
+		if scenario=="inside": target=gap.normalized()*a.reach_radius
+		if scenario=="distant": target=Vector3(1.95,0,1.05)
+		feed(target,scenario=="assisted")
+		if scenario in ["sideline","low"]:
+			var source:=Vector3(.15,2.48,-4.95)
+			var goal:=Vector3(2.57 if scenario=="sideline" else 1.2,0,5.5)
+			g.ball=F.new(source,g.MultiBall.arc(source,goal,.14,scenario!="low"))
+			a.position=goal-Vector3(1.87,0,.6)
+			g.plan()
+			if scenario=="low": check(g.high_points.is_empty(),"low feed was high")
+		if scenario!="assisted": tap(KEY_A if scenario=="wrong" else KEY_D)
+		if scenario=="late":
+			for i in 24: g.tick(DT,DT)
+		tap(KEY_J)
+		check(not g.jump_order and not a.footwork.china_jump,"unexpected jump: "+scenario)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
 	a=g.players[0]
+	for practice in [false,true]:
+		for direction in [KEY_S,KEY_D]:
+			for stroke in [KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]:
+				china_opening(practice,direction,stroke)
+	china_limits()
 	for nearby in [false,true]:
 		for space in [false,true]:
 			var match_plan:=receive_high(false,nearby,space,false)
