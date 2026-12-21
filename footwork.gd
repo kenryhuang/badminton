@@ -279,6 +279,10 @@ var exchange:=false
 var support_at:=0.
 var strike_origin:=Vector3.ZERO
 var malay_pad:=false
+var malay_velocity:=Vector3.ZERO
+var malay_jump:bool:
+	get: return not malay_velocity.is_zero_approx()
+var travel_start:=0.
 var heel_lift:Array[float]=[0.,0.]
 var china_jump:=false
 var china_entry:=-1.
@@ -635,7 +639,7 @@ func travel_dt(dt:float,eta:float,remaining:float,speed:float)->float:
 
 func travel_at(t:float)->float:
 	if t<=0.: return 0.
-	if t>=lead_time: return length
+	if t>=lead_time: return length-travel_start
 	if pivot_delay>0.: t-=pivot_delay*smoothstep(0.,pivot_duration,t)
 	if t<ramp:
 		var u:=t/ramp
@@ -643,7 +647,7 @@ func travel_at(t:float)->float:
 	var end:=lead_time-pivot_delay
 	if t>end-brake:
 		var u:=(end-t)/brake
-		return length-cruise*brake*u*u*u*(1.-.5*u)
+		return length-travel_start-cruise*brake*u*u*u*(1.-.5*u)
 	return cruise*(t-.5*ramp)+.5*ramp*entry_speed
 
 # The landing alone chooses the split, in the player's court frame.
@@ -1491,6 +1495,46 @@ func defense_feet(t:float):
 		var toe:=heading if i==1 else heading+1.08
 		angles[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.90,swing_phase))
 		knee_yaw[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.76,swing_phase))
+
+# The rear shoe touches down during the last half of the braking ramp.
+# Count that compression toward the push instead of waiting twice.
+const MALAY_LOAD:=.055
+
+static func malay_plant_time(travel:float,rate:float,a)->float:
+	return MALAY_LOAD+maxf(.266,travel/rate+.026/a.push_strength+.051/a.braking_strength)
+
+# Keep the live split, ankle anchors and elapsed time. Replace only the
+# upcoming ground strides with the existing left pivot and one right plant.
+func plan_malay_jump(a,mark:Vector3,lift:float,velocity:Vector3,rate:float):
+	var path:=flat(a.to_local(mark))
+	malay_velocity=velocity
+	entry=MALAY
+	planted=false
+	malay_pad=true
+	rear=true
+	rear_forehand=true
+	left_pivot=true
+	left_cross=false
+	turn_step=false
+	pattern=DIRECT
+	cadence=0.
+	travel_limit=INF
+	route=path.normalized()
+	length=distance+path.length()
+	pad_end=0.
+	plan_left_pivot()
+	pivot_delay=0.
+	# A chord can arrive a few frames after the split has touched down.
+	# Only time the travel that is still ahead of the planted feet.
+	drive_start=maxf(age,drive_start)
+	travel_start=distance
+	var available:=lift-(drive_start-age)
+	var minimum:=malay_plant_time(path.length(),rate,a)-MALAY_LOAD
+	lead_time=maxf(minimum,minf(available-.105,.31+.20*path.length()))
+	ramp=.052/a.push_strength
+	brake=.102/a.braking_strength
+	entry_speed=maxf(0.,a.approach_velocity.dot(route))
+	cruise=(path.length()-.5*ramp*entry_speed)/(lead_time-.5*(ramp+brake))
 
 func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO):
 	china_jump=true

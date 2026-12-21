@@ -83,7 +83,7 @@ func receive_high(practice:bool,nearby:bool,space:bool,reverse:bool)->Array:
 	g.split_only=false
 	return plan
 
-func china_opening(practice:bool,direction:int,stroke:int):
+func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,seconds:=0.,rate:=1.):
 	g.split_only=practice
 	if practice:
 		g.multi=g.MultiBall.new()
@@ -94,34 +94,45 @@ func china_opening(practice:bool,direction:int,stroke:int):
 	g.receiver=0
 	a.serving=false
 	if practice:
-		var source:=Vector3(.15,2.48,-4.95)
-		g.ball=F.new(source,g.MultiBall.arc(source,Vector3(2.08,0,5.96),.14,true))
+		var source:=Vector3(.15*side,2.48,-4.95)
+		g.ball=F.new(source,g.MultiBall.arc(source,Vector3(2.08*side,0,5.96),.14,true))
 	else:
-		g.ball=F.shot(Vector3(1.14,2.42,-4.85),F.CLEAR,-1,.11,1.,.20)
+		g.ball=F.shot(Vector3(1.14*side,2.42,-4.85),F.CLEAR,-1,.11*side,1.,.20)
 	g.plan(F.CLEAR)
-	a.position=g.landing.slide(Vector3.UP)-Vector3(1.22,0,1.06)
+	a.position=g.landing.slide(Vector3.UP)-Vector3(1.22*side,0,1.06).normalized()*radius
 	a.pose(0.)
 	g.plan(F.CLEAR)
-	for i in 20: g.tick(DT,DT)
+	for i in 36: g.tick(DT,DT)
 	tap(direction)
 	var w=a.footwork
 	check(g.on_route() and not g.jump_order,"direction alone ordered jump")
-	if direction==KEY_S:
-		for i in 8: g.tick(DT,DT)
+	if seconds>0.:
+		for i in 20: g.tick(rate*seconds/20.,seconds/20.)
 	var age:float=w.age
+	var before:Vector3=a.position
 	tap(stroke)
-	var label:=" %s+%s practice %s"%[char(direction),char(stroke),practice]
-	check(w==a.footwork and w.age==age and w.china_jump and g.jump_order,"missed opening"+label)
-	check(g.slot==g.SLOTS.find(stroke) and w.route.x>0. and w.route.z>0.,"changed stroke or direction"+label)
+	var label:=" %d %s+%s practice %s %.3f s"%[side,char(direction),char(stroke),practice,seconds]
+	check(w==a.footwork and w.age==age and a.position==before,"replayed split"+label)
+	if seconds>g.REAR_CHORD:
+		check(not w.malay_jump and not w.china_jump,"late selection replaced running strides"+label)
+		g.split_only=false
+		return
+	check(w.china_jump==(side>0) and w.malay_jump==(side<0) and g.jump_order,"missed opening"+label)
+	check(g.slot==g.SLOTS.find(stroke) and w.route.x*side>0. and w.route.z>0.,"changed stroke or direction"+label)
+	if side<0:
+		check(w.left_pivot and w.malay_pad and not w.left_cross and not w.turn_step and g.round_head,"wrong pivot"+label)
 	g.power=.55
 	play()
 	check(g.last_jump and a.position.y>.27 and a.struck_hand==1,"not an airborne forehand"+label)
+	if side<0: check(a.around_head and w.exchange and a.hit.x<-.15,"missing overhead exchange"+label)
 	for i in 60:
 		g.tick(DT,DT)
 		if a.position.y<.002: break
 	var left:Vector3=a.rig.get_bone_global_pose(a.bones["ShoeL"]).origin
 	var right:Vector3=a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin
-	check(a.position.y<.002 and right.y<.119 and left.y>.138,"right foot did not land first"+label)
+	var support:=right if side>0 else left
+	var trail:=left if side>0 else right
+	check(a.position.y<.002 and support.y<.119 and trail.y>(.138 if side>0 else .12),"wrong landing foot"+label)
 	g.split_only=false
 
 func china_limits():
@@ -129,7 +140,7 @@ func china_limits():
 	for scenario in ["inside","distant","assisted","late","wrong","sideline","low"]:
 		var target:=gap
 		if scenario=="inside": target=gap.normalized()*a.reach_radius
-		if scenario=="distant": target=Vector3(1.95,0,1.05)
+		if scenario=="distant": target=Vector3(2.32,0,1.15)
 		feed(target,scenario=="assisted")
 		if scenario in ["sideline","low"]:
 			var source:=Vector3(.15,2.48,-4.95)
@@ -151,9 +162,13 @@ func run():
 	g.set_process(false)
 	a=g.players[0]
 	for practice in [false,true]:
-		for direction in [KEY_S,KEY_D]:
-			for stroke in [KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]:
-				china_opening(practice,direction,stroke)
+		for side in [-1,1]:
+			for direction in [KEY_S,KEY_A if side<0 else KEY_D]:
+				for stroke in [KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]:
+					rear_opening(practice,side,direction,stroke,1.62,.067 if direction==KEY_S else 0.)
+			for rate in [1.,.25]:
+				rear_opening(practice,side,KEY_S,KEY_J,2.25,.139,rate)
+				rear_opening(practice,side,KEY_S,KEY_I,2.25,.141,rate)
 	china_limits()
 	for nearby in [false,true]:
 		for space in [false,true]:

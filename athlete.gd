@@ -122,6 +122,8 @@ var jump_brake:=0.
 # In the player's frame -Z is toward the net. A comfortable overhead
 # contact leaves room for the racket in front of a vertical jump.
 func takeoff_velocity(point:Vector3,base:Vector3,rise:float)->Vector3:
+	if footwork.active and not footwork.struck and footwork.malay_jump:
+		return footwork.malay_velocity
 	var reach:=(point.z-base.z)*side
 	var push:=reach-clampf(reach,-.62,-.18)
 	var carry:=approach_velocity.move_toward(Vector3.ZERO,.22)*.32
@@ -176,6 +178,9 @@ func rear_jump_height()->float:
 	var start:=entry-.005*settle-.017*launch_weight
 	var bottom:=minf(.776,entry-.022)
 	var loaded:=lerpf(start,bottom,smoothstep(LOAD_START,PUSH_START,launch_time))
+	if footwork.malay_jump:
+		# A late pivot may plant partway through the normal load window.
+		loaded=lerpf(entry,loaded,smoothstep(0.,.07,footwork.age-footwork.jump_plant_age))
 	var push:=clampf((launch_time-PUSH_START)/-PUSH_START,0.,1.)
 	return lerpf(loaded,.909,push*push*(1.5-.5*push))
 
@@ -378,7 +383,7 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 		# Contact can fall between physics ticks or just after the apex.
 		landing_span=jump_duration-launch_time if jump_active else sqrt(2.*position.y/JUMP_G)
 		split_stance=0. if back_jump or footwork.china_jump else 1.
-	if h>0 and shot in [F.CLEAR,F.SMASH,F.DROP,F.SLICE]: footwork.begin_exchange(self)
+	if h>0 and (shot in [F.CLEAR,F.SMASH,F.DROP,F.SLICE] or footwork.malay_jump): footwork.begin_exchange(self)
 	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO,hit if shot<F.SERVE else Vector3.ZERO)
 	approach_velocity=Vector3.ZERO
 	struck_power=strength
@@ -544,15 +549,20 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		else: foot+=Vector3(-.045,.046,.24)*arc
 		var turning:=sweep*(2.62 if s>0 else 2.18)
 		bend=Basis(Vector3.UP,turning)*Vector3(.26*s,0,-1)
-	if foot_mix>0.:
+	# The torso can start unwinding while the Malay support is still
+	# loaded. Blend the planted shoes into the scissor only after toe-off.
+	var support_mix:=foot_mix
+	if footwork.malay_jump and footwork.active and not footwork.struck:
+		support_mix=footwork.amount*(1.-smoothstep(0.,.105,launch_time))
+	if support_mix>0.:
 		var i:=1 if s>0 else 0
-		foot=foot.lerp(footwork.shoes[i],foot_mix)
+		foot=foot.lerp(footwork.shoes[i],support_mix)
 		# Recoil from the front foot before bringing the rear foot in.
 		var retreat:=smoothstep(.36 if s>0 else .04,.95 if s>0 else .83,footwork.recovery)
 		foot.y+=sin(PI*retreat)*footwork.lunge*(.116 if s>0 else .059)
-		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],foot_mix)
+		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],support_mix)
 		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.knee_yaw[i])
-		bend=bend.normalized().slerp(pole,foot_mix)
+		bend=bend.normalized().slerp(pole,support_mix)
 	if recovery.active:
 		var i:=1 if s>0 else 0
 		foot=recovery.shoes[i]
@@ -578,7 +588,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var calf:=down_axis(foot-knee)*facing
 	# Use one hinge for both leg bones. Yawing each segment with the
 	# shoe independently would also twist the knee during heel recovery.
-	var leg_mix:=maxf(foot_mix,step_weight*(1.-jump_legs))
+	var leg_mix:=maxf(support_mix,step_weight*(1.-jump_legs))
 	if leg_mix>0.:
 		var hinge:=(foot-top).cross(bend).normalized()
 		if hinge.length_squared()>.99:
@@ -600,10 +610,10 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var heel:=maxf(point_toes,minf(.57,elevation*5.2))
 	if adjustment_weight>0. and adjustment.malay:
 		heel=maxf(heel,adjustment.path.heel_lift[1 if s>0 else 0]*adjustment_weight)
-	if footwork.left_pivot and foot_mix>0.:
+	if footwork.left_pivot and support_mix>0.:
 		var lift:=footwork.heel_lift[1 if s>0 else 0]
 		if footwork.exchange: lift*=1.-smoothstep(0.,.052,strike_age)
-		heel=maxf(heel,lift*foot_mix)
+		heel=maxf(heel,lift*support_mix)
 	var toe:=maxf(point_toes,minf(heel,maxf(0.,elevation-.068)*2.8))
 	if s>0 and foot_mix>0.:
 		var rock:=footwork.heel_roll*foot_mix
@@ -670,6 +680,8 @@ func pose(dt:float,jump_planned:=false):
 	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
 	var power:=struck_power if follow else effort
 	var style:=Stroke.family(point,shot)
+	if shot==F.DRIVE and footwork.malay_jump and (follow or (approaching and not footwork.struck)):
+		style=Stroke.OVERHEAD
 	current_style=style
 	var overhead:=style==Stroke.OVERHEAD
 	var high_back:=overhead and h<0

@@ -433,6 +433,10 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 			key(KEY_SPACE,false)
 			check(game.slot<0 and not game.jump_order,"Space before selection started China jump")
 		if team==0 or china:
+			# This probe measures the grounded Malay plant. An immediate
+			# manual stroke now requests the airborne version in step.gd.
+			if team==0 and not auto and not china:
+				for i in ceili((game.REAR_CHORD+.01)/dt): game.tick(dt,dt)
 			key(KEY_I if china else KEY_J)
 			key(KEY_I if china else KEY_J,false)
 		if china:

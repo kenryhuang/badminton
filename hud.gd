@@ -409,6 +409,10 @@ func draw_footwork(incoming:bool,y:int):
 				detail="一步蹬跳   %.2f m"%w.length
 				stage="启动开合" if w.age<w.split_time else "侧身架拍"
 				if w.age>=w.lift_at-w.push_time: stage="右脚蹬跳"
+			elif w.malay_jump:
+				detail="转身蹬跳 · 头顶正手"
+				if w.age<w.split_time: stage="启动开合"
+				elif a.launch_time>-.10: stage="右脚蹬跳"
 			if a.knee_bend>.05: stage="屈膝蓄力"
 			if a.position.y>.005: stage="腾空击球"
 			if w.defense:
@@ -749,6 +753,7 @@ func draw_jump(y:int):
 		if g.jump_order:
 			title="腾空击球" if g.players[0].position.y>0 else "已安排起跳"
 			if g.players[0].footwork.china_jump: title="中国跳"
+			elif g.players[0].footwork.malay_jump: title="马来步头顶截击"
 		elif incoming and g.close_ball:
 			title="空格起跳" if not g.close_jump else "已请求起跳"
 			if g.slot>0:
