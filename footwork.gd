@@ -352,6 +352,7 @@ var shoes:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO]
 var angles:Array[float]=[0.,0.]
 var knee_yaw:Array[float]=[0.,0.]
 var entry_velocity:=Vector3.ZERO
+var step_velocity:=Vector3.ZERO
 var carry:=0.
 var entry_knee:Array[float]=[0.,0.]
 var swing:Array[float]=[0.,0.]
@@ -1656,6 +1657,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	travelled+=delta
 	distance+=delta.length()
 	if not struck and not china_jump and dt>0.:
+		step_velocity=delta/dt
 		# The approach can finish before the swing. Forget the impact of
 		# the run while standing, and never charge the whole court distance.
 		var final_step:=smoothstep(.0,.40,distance)*(1.-smoothstep(1.,1.32,length-distance))

@@ -587,6 +587,62 @@ func diving_saves():
 	g.split_only=false
 	g.reset()
 
+func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,reachable:=true):
+	var tag:=" lane %d practice %s lag %.3f"%[lane,practice,lag]
+	g.assist=false
+	g.start_multi(g.MultiBall.FOUR)
+	g.multi.bag.assign([lane])
+	g.multi.choose_feed()
+	a=g.players[0]
+	a.position=Vector3(0.,0.,5.)
+	a.pose(0.)
+	g.multi.delay=F.DT
+	g.tick(F.DT,F.DT)
+	if not practice:
+		# Replay the same incoming flight with the ordinary rally planner.
+		g.multi=null
+		g.split_only=false
+		g.plan(F.NET)
+	var start:Vector3=a.position
+	for i in roundi(lag/dt): g.tick(dt,dt)
+	check(a.position==start and a.dive==null,"automatic manual start"+tag)
+	tap(KEY_W)
+	tap(KEY_K if practice else KEY_L)
+	check(g.on_route() and a.dive==null,"skipped approach"+tag)
+	var rescue=null
+	var previous:Dictionary={}
+	var hit:=false
+	for i in ceili(1.8/dt):
+		var before:Vector3=a.position
+		g.tick(dt,dt)
+		if a.dive!=null and rescue==null:
+			rescue=a.dive
+			check(rescue.opening==0. and rescue.support in ["L","R"],"replayed split"+tag)
+			check(rescue.plants[rescue.support].origin.y<.119,"push without support"+tag)
+			check(rescue.origin.distance_to(start)>.3 and rescue.origin.distance_to(before)<.001,"takeoff snap"+tag)
+			check(rescue.entry.dot(rescue.axis)>3. and before.distance_to(a.position)>dt*3.,"lost running speed"+tag)
+			check(rescue.travel+rescue.REACH<=rescue.limit(a.height_m),"exceeded dive range"+tag)
+		if not hit and g.receiver==1 and g.rally==2:
+			hit=true
+			check(a.to_global(a.sweet_spot).distance_to(g.start)<.006,"off strings"+tag)
+		if rescue==null and (hit or g.phase!=g.PLAY): break
+		if rescue!=null and a.dive==null: break
+		if rescue!=null and rescue.age>.06 and rescue.age<rescue.impact+.29:
+			check_dive_feet(rescue.age-rescue.impact)
+		for name in ["Hip","ShoeL","ShoeR","ArmR","Grip"]:
+			var q:Quaternion=a.rig.get_bone_global_pose(a.bones[name]).basis.get_rotation_quaternion()
+			if rescue!=null and previous.has(name) and rescue.age<rescue.impact+.15:
+				check(q.angle_to(previous[name])<deg_to_rad(15.)*dt/F.DT,"rotation spike "+name+tag)
+			previous[name]=q
+	check((rescue!=null)==expect_dive,"ground/dive decision"+tag)
+	check(hit==reachable and a.dive==null,"unexpected return or recovery"+tag)
+	if rescue!=null:
+		check(rescue.struck and a.struck_kind==(F.BLOCK if practice else F.DRIVE),"wrong diving return"+tag)
+	g.multi=null
+	g.split_only=false
+	g.reset()
+	trials+=1
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -594,6 +650,11 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	diving_saves()
+	for lane in [0,1]:
+		running_save(lane,true,.375,F.DT,false)
+		running_save(lane,true,.400,F.DT,true)
+		running_save(lane,false,.450,DT,true)
+		running_save(lane,true,.550,DT,false,false)
 	for x in [-2.3,2.3]:
 		take(F.DRIVE,x,3.5)
 		take(F.SMASH,x,3.5,KEY_K,0,false,F.DT)

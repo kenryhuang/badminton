@@ -256,6 +256,10 @@ func reset_motion():
 	overhead_plant=0.
 	path.clear()
 
+func stride_offset(velocity:Vector3,remaining:=0.)->Vector3:
+	var phase:=gait+remaining*TAU/lerpf(1.82,1.53,absf(travel_axis.x))
+	return velocity.limit_length(4.7)*(.022+.008*absf(cos(phase)))
+
 func move_to(mark:Vector3,speed:float,dt:float):
 	mark.y=position.y
 	var next:=position.move_toward(mark,speed*dt)
@@ -270,7 +274,7 @@ func move_to(mark:Vector3,speed:float,dt:float):
 		var heading:=atan2(-velocity.x,-velocity.z)
 		var angle:=atan2(-travel_axis.x,-travel_axis.z)
 		travel_axis=Vector3.FORWARD.rotated(Vector3.UP,lerp_angle(angle,heading,minf(1.,dt*22)))
-	stride=velocity.limit_length(4.7)*(.022+.008*absf(cos(gait)))
+	stride=stride_offset(velocity)
 	position=next
 
 func reach_center()->Vector3:
@@ -431,12 +435,12 @@ func bend_frame(proximal:Basis,distal:Basis)->Basis:
 	var swing:=Quaternion(proximal.y,distal.y)
 	return Basis(Quaternion.IDENTITY.slerp(swing,.5))*proximal
 
-func skin_arm(suffix:String,upper:Basis,lower:Basis):
+func skin_arm(suffix:String,upper:Basis,lower:Basis,elbow_pole:=Vector3.ZERO):
 	# The back of the elbow (+Z) points out of the bend. A rolling wrist
 	# must never drag the olecranon into the elbow crease.
 	var u:=-upper.y
 	var f:=-lower.y
-	var hinge:=u.cross(f)
+	var hinge:=u.cross(f) if elbow_pole.is_zero_approx() else elbow_pole.cross(f)
 	var fore:=lower
 	if hinge.length_squared()>.000001:
 		var x:=hinge.normalized()

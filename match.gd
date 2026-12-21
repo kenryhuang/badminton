@@ -1002,22 +1002,29 @@ func try_defense(index:int)->bool:
 		foot_phase=FootPhase.SPLIT
 	return true
 
-func try_dive()->bool:
+func try_dive(running:=false)->bool:
 	if not low_rescue or close_ball or jump_order or inspecting_split(): return false
 	var a=players[0]
 	if a.dive!=null or landing_jump(a) or waiting_to_land: return false
-	var pick:=Athlete.Dive.pick(self)
+	var support:=""
+	if running:
+		if wrong_step!=null or a.jump_active or a.adjustment!=null: return false
+		support=Athlete.Dive.support_foot(a)
+		if support.is_empty(): return false
+	var pick:=Athlete.Dive.pick(self,running)
 	if pick.is_empty(): return false
 	if slot>=0 and slot not in [2,3]: clear_choice(true)
 	set_contact(pick)
-	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,defense_opening(0))
+	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,0. if running else defense_opening(0),support)
+	plan_timing()
 	route_start=a.position
 	destination=a.position+a.dive.axis*a.dive.travel
 	route_name="鱼跃 · K / L"
 	round_head=false
 	planned_hand=BACKHAND if a.dive.axis.x<-.2 else FOREHAND
+	if locked_hand!=0: locked_hand=planned_hand
 	a.hand=planned_hand
-	foot_phase=FootPhase.SPLIT
+	foot_phase=FootPhase.TRAVEL if running else FootPhase.SPLIT
 	return true
 
 func player_shot(p:Vector3,v:Vector3)->int:
@@ -2773,6 +2780,10 @@ func seconds_to_contact()->float:
 	return maxf(0.,maxf(earliest_hit,meet)-ball.elapsed-delay)/playback_rate()
 
 func tick(dt:float,wall_dt:float=-1):
+	# Use the previous frame's actual support and velocity before either
+	# the shuttle or the runner advances. Never restart a manual approach.
+	if phase==PLAY and receiver==0 and foot_phase==FootPhase.TRAVEL and low_rescue:
+		try_dive(true)
 	var dive=players[0].dive
 	if dive!=null:
 		dive.advance(players[0],dt)

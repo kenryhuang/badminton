@@ -6,6 +6,8 @@ const Stroke=preload("res://stroke.gd")
 const RECOVERY:=1.08
 const REACH:=1.51
 const RAMP:=.085
+const MIN_FLIGHT:=.185
+const MAX_FLIGHT:=.44
 const SOLE:=[Vector3(0,-W.FLOOR,W.HEEL_BACK),Vector3(0,-W.FLOOR,-.16),Vector3(0,-.095,-.218)]
 var origin:Vector3
 var axis:Vector3
@@ -17,47 +19,112 @@ var age:=0.
 var struck:=false
 var slide:float
 var brake_time:float
+var support:String
+var entry:=Vector3.ZERO
+var launch:=Vector3.ZERO
+var entry_pose:Array[Quaternion]=[]
+var entry_hip:Vector3
+var plants:Dictionary={}
+var entry_flex:Dictionary={}
 
 static func limit(height:float)->float:
 	return 2.10*height
 
+# Integrating the push ramp gives half a ramp at each endpoint speed.
+static func launch_velocity(motion:Vector3,duration:float,initial:Vector3)->Vector3:
+	return (motion-initial*(RAMP*.5))/(duration-RAMP*.5)
+
+# Only a grounded foot under the moving centre of mass can push off.
+static func support_foot(a)->String:
+	var w=a.footwork
+	if not w.active or w.struck or w.china_jump or w.split_only or w.age<=w.drive_start: return ""
+	if w.step_velocity.length()<1. or w.distance<.15 or w.lunge>.5: return ""
+	var axis:Vector3=w.step_velocity.normalized()
+	var hip:Vector3=a.rig.get_bone_global_pose(a.bones.Hip).origin
+	var load:=W.flat(hip).lerp(a.weight_offset,.4)
+	var best:=""
+	var score:=INF
+	for side in ["L","R"]:
+		var ankle:Vector3=a.rig.get_bone_global_pose(a.bones["Shoe"+side]).origin
+		if ankle.y>W.FLOOR+.008: continue
+		var offset:=load-W.flat(ankle)
+		# Wait for weight to pass over the foot. A reaching heel, a
+		# trailing toe and two airborne feet cannot launch a second push.
+		var forward:=offset.dot(axis)
+		if forward<-.035 or forward>.36 or offset.slide(axis).length()>.36: continue
+		var cost:=offset.distance_to(axis*.12)+4.*absf(ankle.y-W.FLOOR)
+		if cost<score:
+			score=cost
+			best=side
+	return best
+
 # Prefer any reachable grounded contact, including an earlier interception
 # or a longer running route. Never dive backwards or through the net.
-static func pick(g)->Array:
+static func pick(g,running:=false)->Array:
 	var a=g.players[0]
 	var now:float=g.ball.elapsed+g.delay
-	var split:float=g.defense_opening(0)
+	var split:float=0. if running else g.defense_opening(0)
+	if g.candidates.is_empty() or g.candidates[-1][2]-now-split<MIN_FLIGHT: return []
 	var rate:float=g.run_speed(0)
 	var push:float=a.STEP_SPEED*rate/5.58*a.push_strength
+	var velocity:Vector3=a.footwork.step_velocity if running else Vector3.ZERO
+	var pace:float=push if a.footwork.defense else minf(rate,a.footwork.travel_limit)
+	var path:=W.flat(g.destination-a.position)
+	var center:Vector3=a.reach_center()
 	var best:=[]
 	var cost:=INF
 	for sample in g.candidates:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-now
 		if eta<=0. or sample[2]<maxf(g.earliest_hit,g.reaction+.05): continue
-		var required:=maxf(0.,W.flat(p-a.reach_center()).length()-a.reach_radius)
-		if required<=minf(a.step_limit(),maxf(0.,eta-split-W.DRIVE_LOSS)*push): return []
-		if required>a.step_limit() and eta>=split+g.approach_time(a,required,rate)+W.DRIVE_LOSS: return []
+		var required:=maxf(0.,W.flat(p-center).length()-a.reach_radius)
+		if running:
+			# The split is already paid for. Give the run its full remaining
+			# travel and the weight transfer available over the final step.
+			var run:=path.limit_length(eta*pace)
+			if required<=run.length(): return []
+			var stride:Vector3=a.stride_offset(velocity,run.length())
+			var goal:Vector3=a.plant_offset(p-run,g.landing-run,stride)
+			var transfer:Vector3=a.weight_offset.move_toward(goal,eta*a.TRANSFER_SPEED)
+			if a.inside_radius(a.to_local(p-run)-transfer): return []
+		else:
+			if required<=minf(a.step_limit(),maxf(0.,eta-split-W.DRIVE_LOSS)*push): return []
+			if required>a.step_limit() and eta>=split+g.approach_time(a,required,rate)+W.DRIVE_LOSS: return []
 		if p.y>.88 or p.y<.22 or sample[1].y>=0.: continue
 		var delta:=W.flat(p-a.position)
 		var gap:=delta.length()
 		if delta.z>.12 or gap<1.95 or gap>limit(a.height_m): continue
 		var flight:=eta-split
-		if flight<.185 or flight>.44 or gap-REACH>(flight-RAMP*.5)*push*1.32: continue
+		if flight<MIN_FLIGHT or flight>MAX_FLIGHT: continue
+		var axis:=delta/gap
+		if running and velocity.normalized().dot(axis)<.8: continue
+		if launch_velocity(axis*(gap-REACH),flight,velocity).length()>push*1.32: continue
 		var score:=absf(p.y-.52)+.22*flight
 		if score<cost:
 			best=sample
 			cost=score
 	return best
 
-func _init(a,point:Vector3,eta:float,split:float):
+func _init(a,point:Vector3,eta:float,split:float,foot:=""):
 	origin=a.position
 	target=point
 	axis=W.flat(target-origin).normalized()
 	travel=W.flat(target-origin).length()-REACH
 	impact=eta
 	opening=split
-	var speed:=travel/(impact-opening-RAMP*.5)
+	support=foot
+	if not support.is_empty():
+		entry=a.footwork.step_velocity
+		entry_hip=a.rig.get_bone_pose_position(a.bones.Hip)
+		for side in ["L","R"]:
+			var index:int=a.bones["Shoe"+side]
+			var shoe:Transform3D=a.rig.get_bone_global_pose(index)
+			plants[side]=Transform3D(shoe.basis*a.rest[index].transposed(),shoe.origin)
+			var knee:Vector3=a.rig.get_bone_global_pose(a.bones["Calf"+side]).origin
+			entry_flex[side]=(knee-shoe.origin).angle_to(-plants[side].basis.z)
+		for i in a.rig.get_bone_count(): entry_pose.append(a.rig.get_bone_pose_rotation(i))
+	launch=launch_velocity(axis*travel,impact-opening,entry)
+	var speed:=launch.length()
 	# Enter the slide at the same horizontal speed as the dive. A faster
 	# approach needs stronger braking to stop within half a metre.
 	brake_time=minf(.21,.98/speed)
@@ -65,6 +132,14 @@ func _init(a,point:Vector3,eta:float,split:float):
 	a.adjustment=null
 	a.recovery=a.Recovery.new()
 	a.footwork=W.new()
+	a.prep=0.
+	a.run=0.
+	if not support.is_empty():
+		a.approaching=false
+		a.stride=Vector3.ZERO
+		a.approach_velocity=Vector3.ZERO
+		a.weight_offset=Vector3.ZERO
+		return
 	a.footwork.split_only=true
 	a.footwork.begin_split(a,point)
 	a.footwork.split_time=split
@@ -72,8 +147,6 @@ func _init(a,point:Vector3,eta:float,split:float):
 	a.approaching=true
 	a.target=axis+Vector3.UP
 	a.time_to=.55
-	a.prep=0.
-	a.run=0.
 
 func advance(a,dt:float):
 	var previous:=age
@@ -93,9 +166,12 @@ func advance(a,dt:float):
 		a.approach_velocity=Vector3.ZERO
 	var t:=clampf(age-opening,0.,impact-opening)
 	var ramp:=minf(t,RAMP)
-	var forward:=travel*(t-ramp+.5*ramp*ramp/RAMP)/(impact-opening-RAMP*.5)
+	# Integrate from the actual approach velocity to the launch velocity,
+	# accounting for both the lateral component and the exact contact.
+	var forward:=launch*(t-ramp+.5*ramp*ramp/RAMP)
+	forward+=entry*(ramp-.5*ramp*ramp/RAMP)
 	var brake:=clampf((age-impact)/brake_time,0.,1.)
-	a.position=origin+axis*(forward+slide*brake*(2.-brake))
+	a.position=origin+forward+launch.normalized()*(slide*brake*(2.-brake))
 	if age>=impact+RECOVERY:
 		a.dive=null
 
@@ -108,6 +184,46 @@ static func shoe_height(rotation:Basis)->float:
 func can_hit(point:Vector3)->bool:
 	return not struck and absf(age-impact)<=.012 and point.distance_to(target)<.055
 
+# Roll over the planted forefoot as the pelvis moves past it. Keep the
+# knee plane from the blended gait and release the toe into the flight.
+func push_off(a,rig:Skeleton3D,side:String):
+	var plant:Transform3D=plants[side]
+	var ti:int=a.bones["Thigh"+side]
+	var ci:int=a.bones["Calf"+side]
+	var si:int=a.bones["Shoe"+side]
+	var top:=rig.get_bone_global_pose(ti).origin
+	var knee:=rig.get_bone_global_pose(ci).origin
+	var ankle:=rig.get_bone_global_pose(si).origin
+	var release:=smoothstep(.036 if side==support else 0.,minf(.135,impact*.46),age)
+	var roll:=plant.basis*Basis(Vector3.RIGHT,-.51*smoothstep(0.,.066,age))
+	var pivot:Vector3=plant*SOLE[1]+origin-a.position-roll*SOLE[1]
+	var goal:=pivot.lerp(ankle,release)
+	var shoe:Basis=roll.slerp(rig.get_bone_global_pose(si).basis*a.rest[si].transposed(),release)
+	if side!=support and plant.origin.y>W.FLOOR+.008:
+		# An airborne foot continues its swing instead of planting again.
+		goal=ankle
+		shoe=rig.get_bone_global_pose(si).basis*a.rest[si].transposed()
+	var min_flex:=lerpf(minf(entry_flex[side],deg_to_rad(62.)),deg_to_rad(62.),smoothstep(0.,.042,age))
+	var joint:Vector3
+	for i in 4:
+		goal.y=maxf(goal.y,shoe_height(shoe))
+		goal=top+(goal-top).limit_length(.837)
+		joint=a.joint(top,goal,knee-top,.42,.42)
+		var shin_axis:=(joint-goal).normalized()
+		var flex:=(-shoe.z).angle_to(shin_axis)
+		if flex>=min_flex: break
+		shoe=Basis(shin_axis.cross(-shoe.z).normalized(),min_flex-flex)*shoe
+	var thigh:Basis=rig.get_bone_global_pose(ti).basis*a.rest[ti].transposed()
+	var shin:Basis=rig.get_bone_global_pose(ci).basis*a.rest[ci].transposed()
+	thigh=Basis(Quaternion((knee-top).normalized(),(joint-top).normalized()))*thigh
+	shin=Basis(Quaternion((ankle-knee).normalized(),(goal-joint).normalized()))*shin
+	a.absolute[a.bones.Hip]=rig.get_bone_global_pose(a.bones.Hip).basis
+	a.orient("Thigh"+side,thigh)
+	a.orient("Knee"+side,a.bend_frame(thigh,shin))
+	a.orient("Calf"+side,shin)
+	a.orient("Shoe"+side,shoe)
+	a.orient("Toe"+side,shoe)
+
 # The racket leads. The free palm catches the body, then one knee folds
 # under the hips before the player pushes back into the ready stance.
 func apply(a):
@@ -117,11 +233,14 @@ func apply(a):
 	var fall:=smoothstep(-.04,.19,t)
 	var brace:=smoothstep(.28,.62,t)
 	var stand:=smoothstep(.59,RECOVERY,t)
-	var blend:=smoothstep(0.,.64,u)*(1.-smoothstep(.73,RECOVERY,t))
+	var blend:=smoothstep(0.,.64 if support.is_empty() else .5,u)*(1.-smoothstep(.73,RECOVERY,t))
 	var rig:Skeleton3D=a.rig
 	var baseline:Array[Quaternion]=[]
 	var rest_hip:=rig.get_bone_pose_position(a.bones["Hip"])
-	if blend<1.:
+	if not entry_pose.is_empty() and t<0.:
+		baseline=entry_pose
+		rest_hip=entry_hip
+	elif blend<1.:
 		for i in rig.get_bone_count(): baseline.append(rig.get_bone_pose_rotation(i))
 	var turn:=Basis(Vector3.UP,W.yaw(axis))
 	var side:=turn.x
@@ -196,13 +315,18 @@ func apply(a):
 	key.shaft=key.shaft.rotated(ray,roll)
 	Stroke.align_contact(key,Vector3.UP)
 	var back:=key.hand_back()
-	a.skin_arm("R",a.down_axis(key.upper),Basis(back,-key.fore,back.cross(-key.fore)))
+	# Near full extension the two arm segments can become collinear.
+	# Keep the elbow on the same side as the racket face turns upward.
+	a.skin_arm("R",a.down_axis(key.upper),Basis(back,-key.fore,back.cross(-key.fore)),outside)
 	var racket_basis:=Basis(key.shaft.cross(back),key.shaft,back)
 	a.orient("Grip",racket_basis*a.rest[a.bones["Grip"]].transposed())
 	if blend<1.:
 		rig.set_bone_pose_position(a.bones["Hip"],rest_hip.lerp(hip,blend))
 		for i in baseline.size():
 			rig.set_bone_pose_rotation(i,baseline[i].slerp(rig.get_bone_pose_rotation(i),blend))
+		if not support.is_empty() and t<0.:
+			push_off(a,rig,"L")
+			push_off(a,rig,"R")
 		# Interpolating the hip and knee rotations can otherwise arc a
 		# shoe below its support surface during toe-off or the last step.
 		var lift:=0.
