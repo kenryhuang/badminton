@@ -20,7 +20,7 @@ const CROSS_RANGE:=2.08
 # fixed left/right sequence. The match clips the travel to court and reach.
 class Adjustment:
 	const MAX_TRAVEL:=.36
-	const HANDOFF:=.42
+	const HANDOFF:=.30
 	var origin:Vector3
 	var offset:=Vector3.ZERO
 	var lead:=0
@@ -35,10 +35,11 @@ class Adjustment:
 	var entry_speed:=0.
 	var exit_speed:=0.
 	var braking_at:=1.
-	var split:=.5
 	var transfer:=Vector3.ZERO
 	var bounce:=0.
 	var twist:=0.
+	var drive:=Vector3.ZERO
+	var counter:=0.
 
 	func _init(a,step:Vector3,budget:float,defending:=false):
 		origin=a.position
@@ -57,29 +58,25 @@ class Adjustment:
 		var previous=a.adjustment
 		if previous!=null and previous.age>=previous.duration:
 			entry_speed=previous.exit_speed*maxf(0.,axis.dot(previous.offset.normalized()))
+			drive=previous.drive
 		var running:=entry_speed>.1
-		var length:float=(.26 if running else .22)*a.height_m/1.80
-		# A staggered stance can pass on separate tracks. In a narrow lane
-		# gather the inside shoe instead, leaving room for the outside foot.
+		var length:float=(.30 if running else .24)*a.height_m/1.80
+		# A passing step needs separate tracks. Otherwise push off the
+		# inside leg and let the outside foot open the stance first.
 		var passing:=running and absf(axis.z)>.55 and (span-axis*along).length()>.29
 		if passing: length=.34*a.crossover_length
 		offset=step.limit_length(minf(length,1.16*budget))
 		var travel:=offset.length()
 		lead=ahead
 		if not quick and travel>.14:
-			var clearance:=(span-axis*clampf(along,-travel,travel)).length()
 			if passing and travel>absf(along)+.04:
 				pattern=CROSSOVER
 				lead=-ahead
-				split=.535
 			else:
 				pattern=CHASSE
-				if clearance>.22: lead=-ahead
-				split=.46 if lead!=ahead else .54
 		var cadence:float=a.chasse_frequency if pattern==CHASSE else 1.
-		var time_scale:=lerpf(.85,1.06,smoothstep(.18,1.25,budget))
-		var span_time:float=(.14+travel*.48)*time_scale/cadence
-		duration=minf(budget,span_time*(.89 if running else 1.))
+		var span_time:float=(.16+travel*.48)/cadence
+		duration=minf(budget,span_time*lerpf(.85,1.04,smoothstep(.2,1.2,budget)))
 		# Narrow the tracks to pass, then open back out on a side shuffle.
 		# Keep the existing stance for a quick defensive catch.
 		var stance:=Vector3(.163,0.,.084) if pattern==CROSSOVER else Vector3(.214,0.,.118)
@@ -100,6 +97,9 @@ class Adjustment:
 	func advance(a,dt:float,held:=Vector3.ZERO):
 		if age>=duration:
 			exit_speed=0.
+			drive=drive.move_toward(Vector3.ZERO,dt*8.)
+			bounce=-.046*drive.length()
+			twist=-.23*drive.x
 			a.move_to(a.position,0.,dt)
 			return
 		# Resolve a whole contact on a simulation tick, so even a fraction
@@ -112,29 +112,35 @@ class Adjustment:
 		var axis:=offset.normalized()
 		var speed:=offset.length()/duration
 		if start<HANDOFF and u>=HANDOFF and held.dot(axis)>.84:
-			exit_speed=speed*.86
+			exit_speed=speed
 		if exit_speed>0. and held.dot(axis)<=.84 and braking_at==1.:
 			braking_at=start
-		# Carry the entry velocity into the push. Only commit to another
-		# stride once the first shoe is coming down. A late release cancels
-		# the outgoing velocity over the rest of this step.
+		# Keep the pelvis moving through the support change. A late release
+		# cancels the outgoing velocity over the rest of this step.
 		var d:=offset.length()*smoothstep(0.,1.,u)
 		d+=duration*(minf(entry_speed,speed)*u*(1.-u)*(1.-u)-exit_speed*(tail(u,HANDOFF)-tail(u,braking_at)))
 		a.move_to(origin+axis*d,2.*speed,dt)
 		if age==duration and braking_at<1.: exit_speed=0.
-		var load:=smoothstep(0.,.20,u)*(1.-smoothstep(.24,.57,u))
-		var catch:=smoothstep(.35,.66,u)*(1.-smoothstep(.72,1.,u))
-		var strength:=smoothstep(.03,.24,offset.length())
-		var push_foot:=shoes[0 if lead>0 else 1]-axis*d
-		var catch_foot:=plants[1 if lead>0 else 0]-axis*d
-		transfer=(push_foot*load+catch_foot*catch)*.22*strength
-		transfer.y=0.
-		bounce=(.023*sin(PI*u)**2-.029*load-.026*catch)*strength
-		twist=lead*(catch-load)*axis.z*(.16 if pattern==CROSSOVER else .075)*strength
+		# One load, push and catch per stride. Stay low through linked
+		# steps rather than rising to the ready pose between footfalls.
+		var strength:=smoothstep(.04,.22,offset.length())*smoothstep(.07,.24,duration)
+		var moving:=exit_speed>0. and braking_at==1.
+		var effort:=strength*(1. if moving else 1.-smoothstep(.62,1.,u))
+		drive=drive.move_toward(axis*effort,dt*10.)
+		var spring:=sin(PI*u)**2*strength
+		counter=lead*spring
+		var support:=shoes[1]-shoes[0]
+		support.y=0.
+		transfer=support.slide(axis).limit_length(.4)*(-.072*lead*sin(TAU*u)*spring)
+		bounce=.053*spring-.046*drive.length()
+		twist=-.23*drive.x+.21*counter*axis.z
 
 	func swing_phase(s:int)->float:
-		var start:=.04 if s==lead else split+.012
-		var end:=split-.012 if s==lead else .98
+		# The pushing foot leaves just before the lead shoe lands in a
+		# chasse. A passing step or a late block keeps ground support.
+		var overlap:=.075 if pattern==CHASSE else -.008
+		var start:=.055 if s==lead else .5-overlap
+		var end:=.5+overlap if s==lead else .975
 		return clampf(inverse_lerp(start,end,age/duration),0.,1.)
 
 	func heading(s:int)->float:
@@ -147,12 +153,13 @@ class Adjustment:
 		var foot:=shoes[index]-(position-origin)
 		if duration<=0.: return foot
 		var u:=swing_phase(s)
-		var lift:=.068 if pattern==CROSSOVER else (.042 if s==lead else .052)
-		var arc:=smoothstep(0.,.39,u)*(1.-smoothstep(.39,1.,u))
-		var tuck:=smoothstep(0.,.36,u)*(1.-smoothstep(.36,.89,u))
-		foot+=(plants[index]-shoes[index])*(smoothstep(0.,1.,u)-.09*tuck)
-		foot.y+=minf(lift,offset.length()*.24)*arc
-		foot.x+=s*arc*(.025 if pattern==CROSSOVER else .009)
+		var lift:=.083 if pattern==CROSSOVER else (.059 if s==lead else .074)
+		var arc:=smoothstep(0.,.42,u)*(1.-smoothstep(.42,1.,u))
+		foot+=(plants[index]-shoes[index])*smoothstep(.035,.98,u)
+		foot.y+=minf(lift,offset.length()*.29)*arc
+		# Fold the heel under the knee before reaching for the new plant.
+		foot.z+=arc*(.034 if s==lead else .056)*smoothstep(.06,.26,offset.length())
+		foot.x+=s*arc*(.018 if pattern==CROSSOVER else .008)
 		return foot
 
 var active:=false

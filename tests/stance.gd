@@ -43,6 +43,7 @@ func close_adjustments():
 		var feet:=[shoe("L"),shoe("R")]
 		var slip:=0.
 		var lift:=Vector2.ZERO
+		var handoff:=0.
 		key(KEY_D)
 		key(KEY_D,false)
 		for i in 45:
@@ -50,11 +51,11 @@ func close_adjustments():
 			if gap>1.5: continue
 			var step=player.adjustment
 			if step==null: continue
-			# The inside shoe gathers first on a lateral shuffle.
-			if step.age<step.duration*step.split:
-				slip=maxf(slip,feet[1].distance_to(shoe("R")))
-			else:
-				slip=maxf(slip,(origin+step.plants[0]).distance_to(shoe("L")))
+			# The outside shoe opens. The pushing leg releases just before
+			# the catch and neither planted shoe may drift across the floor.
+			if step.swing_phase(-1)==0.: slip=maxf(slip,feet[0].distance_to(shoe("L")))
+			if step.swing_phase(1)==1.: slip=maxf(slip,(origin+step.plants[1]).distance_to(shoe("R")))
+			handoff=maxf(handoff,minf(shoe("L").y,shoe("R").y)-.11)
 			lift=lift.max(Vector2(shoe("L").y,shoe("R").y))
 		if gap>1.5:
 			check(game.on_route(),"outside reach skipped split")
@@ -63,6 +64,7 @@ func close_adjustments():
 		var travel:Vector3=player.position-origin
 		check(travel.x>.15 and travel.x<.35,"missing adjustment "+str(gap))
 		check(lift.x>.14 and lift.y>.14 and slip<.005,"shuffle failed to plant")
+		check(handoff>.004 and handoff<.025,"missing or exaggerated chasse push")
 		check(shoe("L").distance_to(feet[0]+travel)<.025,"trailing foot did not close")
 		check(shoe("R").distance_to(feet[1]+travel)<.025,"outside foot did not reopen")
 		key(KEY_J)
@@ -92,7 +94,7 @@ func shuffle_controls():
 			check(delta.z>.1 and delta.x>=0.,"no tangential movement on rim")
 		key(KEY_J)
 		key(KEY_J,false)
-		for i in 32: game.tick(DT,DT)
+		for i in 48: game.tick(DT,DT)
 		var stop:Vector3=player.position
 		for i in 12: game.tick(DT,DT)
 		check(stop.is_equal_approx(player.position) and game.aim==0 and game.depth_aim==0,"shuffle leaked into aim")
@@ -111,12 +113,12 @@ func shuffle_controls():
 	key(KEY_S)
 	key(KEY_S,false)
 	check(first!=null and first==player.adjustment,"redirected a foot in mid-air")
-	for i in 60: game.tick(DT,DT)
+	for i in 84: game.tick(DT,DT)
 	var shift:Vector3=player.position-origin
 	check(shift.x<-.2 and shift.z>.2 and shift.length()<.45,"lost buffered shuffle")
 
 func continuous_steps():
-	for code in [KEY_D,KEY_S,KEY_W]:
+	for code in [KEY_D,KEY_A,KEY_S,KEY_W]:
 		incoming(.2,.2)
 		player.position=Vector3(game.landing.x,0.,game.landing.z)
 		player.pose(0.)
@@ -127,22 +129,32 @@ func continuous_steps():
 		var minimum:=INF
 		var crossed:=false
 		var heights:=Vector2(INF,-INF)
-		for i in 84:
-			if i==51: key(code,false)
+		var previous_hip:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones.Hip).origin)
+		var slowest_hip:=INF
+		var turn:=0.
+		for i in 132:
+			if i==86: key(code,false)
 			game.tick(DT,DT)
 			var step=player.adjustment
 			var now:Vector3=player.position
 			speed=(now-previous).dot(game.MOVE_AXIS[code])/DT
 			previous=now
-			if i>6 and i<51: minimum=minf(minimum,speed)
-			var y:float=player.rig.get_bone_global_pose(player.bones.Hip).origin.y
-			heights=Vector2(minf(heights.x,y),maxf(heights.y,y))
+			var hip:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones.Hip).origin)
+			if i>9 and i<86:
+				minimum=minf(minimum,speed)
+				slowest_hip=minf(slowest_hip,(hip-previous_hip).dot(game.MOVE_AXIS[code])/DT)
+			previous_hip=hip
+			heights=Vector2(minf(heights.x,hip.y),maxf(heights.y,hip.y))
+			var chest:int=player.bones.Thorax
+			var torso:Basis=player.rig.get_bone_global_pose(chest).basis*player.rest[chest].transposed()
+			turn=maxf(turn,absf(torso.get_euler().y))
 			if step!=null and step.pattern==player.Footwork.CROSSOVER:
 				if shoe("L").z>shoe("R").z+.025: crossed=true
 			check(shoe("L").distance_to(shoe("R"))>.19,"colliding adjustment feet")
 		check(minimum>.3 and absf(speed)<.001,"stop between strides or drift after release")
 		check(heights.y-heights.x>.022,"missing leg compression")
-		check(crossed==(code!=KEY_D),"unexpected passing step")
+		check(slowest_hip>.35 and turn>.07,"stalled pelvis or rigid chest")
+		check(crossed==(code in [KEY_S,KEY_W]),"unexpected passing step")
 
 func exercise():
 	game=load("res://main.tscn").instantiate()

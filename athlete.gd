@@ -305,7 +305,7 @@ func can_intercept(p:Vector3,landing:Vector3,eta:float)->bool:
 
 func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 	var goal:=stride
-	if adjustment!=null and not jump_active: goal=stride*.45+adjustment.transfer
+	if adjustment!=null and not jump_active: goal=stride*.42+adjustment.transfer
 	if committed and eta<.29:
 		goal=goal.lerp(plant_offset(p,landing),1.-smoothstep(.065,.29,eta))
 	elif not committed and footwork.struck and strike_age<footwork.transfer_end():
@@ -1027,6 +1027,8 @@ func pose(dt:float,jump_planned:=false):
 		yaw=lerpf(yaw,-.21,close)
 	yaw=lerpf(yaw,-.58,open_drive)
 	lean=lerpf(lean,-.075,open_drive)
+	var step_drive:=Vector3.ZERO
+	var step_swing:=0.
 	adjustment_weight=0.
 	if adjustment!=null and not jump_active:
 		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
@@ -1035,8 +1037,15 @@ func pose(dt:float,jump_planned:=false):
 		elif adjustment.quick and approaching:
 			adjustment_weight=smoothstep(.0,.078,time_to)*(1.-jump_legs)
 		hip.y+=adjustment.bounce*adjustment_weight
-		pelvis_yaw+=adjustment.twist*adjustment_weight
-		roll-=adjustment.transfer.x*adjustment_weight
+		# Let the hips lead the turn. The shoulders balance the push and
+		# give way to the racket preparation as soon as it takes over.
+		var balance_mix:=adjustment_weight*(1.-weight)
+		step_drive=adjustment.drive*balance_mix
+		step_swing=adjustment.counter*balance_mix
+		pelvis_yaw+=adjustment.twist*balance_mix
+		yaw-=.14*step_drive.x+.12*step_swing
+		roll-=.10*step_drive.x-.045*step_swing
+		lean-=.09*step_drive.length()-.05*step_drive.z
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
@@ -1208,6 +1217,7 @@ func pose(dt:float,jump_planned:=false):
 	var sway:=cos(gait)*run*.18
 	if recovery.active: sway=cos(TAU*recovery.progress)*run*.105
 	var balance:=Vector3(-.39,.99,-.43+sway)
+	balance+=Vector3(-.105*step_drive.length(),.055*step_swing,-.105*step_swing)
 	var support:=0.
 	if service:
 		balance=balance.lerp(Vector3(.206,1.09,-.575).lerp(Vector3(-.38,1.03,-.21),release),maxf(weight,1.-release))
@@ -1241,7 +1251,10 @@ func pose(dt:float,jump_planned:=false):
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
 	var setting:=overhead and h>0 and t<0.
 	var carry_weight:=1. if setting else 1.-smoothstep(0.,.6,load_weight)
-	var ready:=Stroke.guard(Basis.IDENTITY if setting else frame,service and t<0,wrist_roll,carry_weight)
+	var guard_frame:=Basis.IDENTITY if setting else frame
+	if adjustment_weight>0.:
+		guard_frame=Basis.from_euler(Vector3(.065*step_swing,-.15*step_drive.x-.10*step_swing,-.06*step_drive.x))*guard_frame
+	var ready:=Stroke.guard(guard_frame,service and t<0,wrist_roll,carry_weight)
 	if setting:
 		var carry:=load_weight
 		if footwork.active and footwork.rear_forehand:
