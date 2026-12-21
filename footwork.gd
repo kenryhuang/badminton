@@ -23,11 +23,13 @@ class FootSwing:
 	static func tuck(u:float)->float:
 		return smoothstep(.0,.36,u)*(1.-smoothstep(.36,.89,u))
 
-	static func sample(first:Vector3,target:Vector3,u:float,lift:float,axis:Vector3)->Vector3:
-		var clearance:=smoothstep(.0,.39,u)*(1.-smoothstep(.39,1.,u))
+	static func sample(first:Vector3,target:Vector3,u:float,lift:float,axis:Vector3,vertical:float=-1.)->Vector3:
 		var travel:=Vector2(target.x-first.x,target.z-first.z).length()
 		var foot:=first.lerp(target,smoothstep(.0,1.,u))
 		foot-=axis*(minf(.085,travel*.12)*tuck(u))
+		if vertical<0.: vertical=u
+		else: foot.y=lerpf(first.y,target.y,smoothstep(.0,1.,vertical))
+		var clearance:=smoothstep(.0,.39,vertical)*(1.-smoothstep(.39,1.,vertical))
 		foot.y+=lift*clearance
 		return foot
 
@@ -343,6 +345,7 @@ var finish:=0.
 var jump_plant_height:=0.
 var jump_plant_age:=0.
 var lunge:=0.
+var reach_phase:=0.
 var bounce:=0.
 var initial:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO]
 var shoes:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO]
@@ -1473,6 +1476,13 @@ func defense_heading()->float:
 	# Lead with the toes without forcing a full turn on a rear pickup.
 	return clampf(yaw(reach),-1.82,1.82)
 
+# Send the knee and racket forward together. Advance horizontal travel
+# without shortening the time available for heel clearance and braking.
+func lead_foot(first:Vector3,goal:Vector3,u:float,lift:float,advance:float)->Vector3:
+	reach_phase=u+advance*u*(1.-u)
+	swing[1]=FootSwing.tuck(reach_phase)
+	return FootSwing.sample(first,goal,reach_phase,lift,reach,u)
+
 func defense_feet(t:float):
 	if t<drive_start: return
 	var u:=clampf((t-drive_start)/lead_time,0.,1.)
@@ -1495,7 +1505,9 @@ func defense_feet(t:float):
 	var right:=reach*lerpf(.58,.70,span)+outside*.075+Vector3.UP*FLOOR
 	var left:=-reach*lerpf(.35,.49,span)-outside*.085+Vector3.UP*FLOOR
 	var arc:=outside*maxf(0.,-reach.x)
-	shoes[1]=swing_foot(1,split_foot(1),right,swing_phase,.158,reach)+arc*.32*sin(PI*land)
+	# On the backhand the racket foot has to cross the stance first.
+	shoes[1]=lead_foot(split_foot(1),right,swing_phase,.158,.55+.25*arc.length())
+	shoes[1]+=arc*.32*sin(PI*smoothstep(0.,1.,reach_phase))
 	roll_right_heel(Vector3.FORWARD.rotated(Vector3.UP,heading))
 	var trail:=smoothstep(.12,.96,u)
 	shoes[0]=split_foot(-1).lerp(left,trail)-arc*.08*sin(PI*trail)
@@ -1503,8 +1515,9 @@ func defense_feet(t:float):
 	shoes[0]-=reach*minf(.12,length*.23)*sin(PI*trail)
 	for i in 2:
 		var toe:=heading if i==1 else heading+1.08
-		angles[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.90,swing_phase))
-		knee_yaw[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.76,swing_phase))
+		var turn:=reach_phase if i==1 else swing_phase
+		angles[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.90,turn))
+		knee_yaw[i]=lerp_angle(base_angle[i],toe,smoothstep(.0,.76,turn))
 
 # The rear shoe touches down during the last half of the braking ramp.
 # Count that compression toward the push instead of waiting twice.
@@ -1841,25 +1854,28 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 		anchors[i]-=delta
 		var right:=i==1
 		var left_push:=push<0 and pattern==DIRECT
-		var start:=0. if front_passes else (.035 if left_push else .105)
+		var start:=0. if front_passes else .025
 		var trail_start:=0. if front_passes else (.205 if left_push else .15*carry)
 		var u:=inverse_lerp(start*(1.-carry),.77,t) if right else inverse_lerp(trail_start,.60,t)
 		u=clampf(u,0.,1.)
 		var step:=reach*(net_extension+(stride if right else -.51))+across(reach)*(.063 if right else -.079)
 		var goal:=end_offset+step+Vector3.UP*FLOOR
-		# The left leg is already swinging after the final crossover.
-		# Carry its clearance through instead of lifting the knee twice.
-		var clearance:=.151 if right else (.0 if front_passes else .065)
-		shoes[i]=swing_foot(i*2-1,anchors[i],goal,u,clearance,reach)
 		if right:
-			var f:=smoothstep(.0,1.,u)
+			# A short push or an already passing foot needs less lead.
+			var advance:=lerpf(.12,.82,smoothstep(.65,1.40,length))
+			shoes[i]=lead_foot(anchors[i],goal,u,.151,advance*(1.-.75*carry))
+			var f:=smoothstep(.0,1.,reach_phase)
 			var lifted:=anchors[i].lerp(goal,f)+entry_velocity*(duration*.77*u*(1.-u)*(1.-u))
 			lifted.y=maxf(FLOOR,lifted.y+.037*swing[i])
 			shoes[i]=shoes[i].lerp(lifted,carry)+across(reach)*.127*swing[i]
 			roll_right_heel(reach)
+		else:
+			# The left leg is already swinging after the final crossover.
+			shoes[i]=swing_foot(-1,anchors[i],goal,u,.0 if front_passes else .065,reach)
 		var heading:=yaw(reach)+(.0 if right else 1.08)
-		knee_yaw[i]=lerp_angle(entry_knee[i],heading,smoothstep(.0,.78,u))
-		angles[i]=lerp_angle(base_angle[i],heading,smoothstep(.10,1.,u))
+		var turn:=reach_phase if right else u
+		knee_yaw[i]=lerp_angle(entry_knee[i],heading,smoothstep(.0,.78,turn))
+		angles[i]=lerp_angle(base_angle[i],heading,smoothstep(.10,1.,turn))
 
 # Roll the ankle around a fixed heel until the forefoot takes the load.
 func roll_right_heel(forward:Vector3):

@@ -58,6 +58,14 @@ func check_plant(tag:String):
 	check((bone("ShoeR")-bone("CalfR")).dot(front)>0.,"knee ahead of ankle "+tag)
 	check(knee_angle()>90. and knee_angle()<=140.1,"plant angle "+tag)
 
+func check_extension(axis:Vector3,tag:String):
+	# About 100 ms before contact, the lead leg should already be
+	# coming through under the reaching arm, even on the backhand.
+	var hip:=bone("Hip")
+	check((bone("CalfR")-hip).dot(axis)>.20,"knee late during reach "+tag)
+	check((bone("ShoeR")-hip).dot(axis)>-.06,"foot trailing the hips "+tag)
+	check((a.sweet_spot-hip).dot(axis)>.75,"racket late during stride "+tag)
+
 func take(kind:int,x:float,z:float,code:=KEY_J,team:=0,auto:=false,dt:=DT):
 	feed(kind,x,z,team,auto)
 	var start:Vector3=a.reach_center()
@@ -167,10 +175,15 @@ func drill(number:int,code:int,auto:bool):
 	var velocity:Vector3=g.player_flight(target,g.selected,g.power).v
 	if code in [KEY_K,KEY_L]: check_return(F.DRIVE if code==KEY_L else F.BLOCK,tag)
 	var prepared:=false
+	var extended:=false
 	for i in 100:
 		g.tick(DT,DT)
 		if g.rally: break
 		if w.age>w.drive_start and a.prep>.75: prepared=true
+		if not extended and a.stroke_time>=-.1001:
+			check_extension(w.reach,tag)
+			extended=true
+	check(extended,"missed defensive reach "+tag)
 	check(velocity.distance_to(g.ball.v)<.01,"flight preview "+tag)
 	check(g.rally==1 and prepared and g.start.distance_to(target)<.005,"contact "+tag)
 	check(a.to_global(a.sweet_spot).distance_to(g.start)<.005 and heel_point().y>.012,"impact pose "+tag)
@@ -443,10 +456,15 @@ func front_pickup(side:int,code:int,practice:bool):
 	var tag:=" side %d code %d practice %s"%[side,code,practice]
 	check(g.on_route() and a.footwork==route and g.slot==g.SLOTS.find(code),"net selection"+tag)
 	var prepared:=false
+	var extended:=false
 	for i in 220:
 		g.tick(F.DT,F.DT)
 		if g.rally or g.phase!=g.PLAY: break
 		if route.closing and a.prep>.75: prepared=true
+		if not extended and a.stroke_time>=-.1001:
+			check_extension(route.reach,tag)
+			extended=true
+	check(extended,"missed net reach"+tag)
 	check(prepared and route.struck and g.rally==1,"net preparation"+tag)
 	check(heel_point().y>.005 and a.to_global(a.sweet_spot).distance_to(g.start)<.005,"net interception"+tag)
 	var landed:=false

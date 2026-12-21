@@ -1361,8 +1361,8 @@ func standing_pose(dt:float,jump_planned:bool):
 				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
 			key=Stroke.sample(style,h,t,ready,impact,power,shot,reach_early)
-	# Start reaching during the split, even when the torso is still
-	# finishing the last swing. The timed whip owns the final contact.
+	# Keep the guard through the gather. Open the elbow with the leading
+	# leg, leaving the final forearm turn on the shuttle clock.
 	var reaching:=approaching and reaching_net and not footwork.struck and not prepared_drive
 	net_reach_time=net_reach_time+dt if reaching else 0.
 	var extend:=smoothstep(0.,.145,net_reach_time)*smoothstep(.105,.31,time_to)
@@ -1370,6 +1370,11 @@ func standing_pose(dt:float,jump_planned:bool):
 		var guide:=Stroke.impact((target-right).limit_length(1.10),hand,Stroke.TOUCH)
 		Stroke.align_contact(guide,-planned_direction*hand)
 		key=Stroke.blend(key,guide,.90*extend,true)
+	if reach_early and approaching and not follow and not footwork.planted and t<-.047:
+		var send:=maxf(smoothstep(.18,.74,footwork.reach_phase),smoothstep(-.15,-.047,t))
+		# Carry the racket farther ahead on a running crossover.
+		var carry:=lerpf(.28,.92,smoothstep(1.6,2.5,footwork.length))
+		key=Stroke.blend(ready,key,lerpf(carry,1.,send),true)
 	shoulder_position=right
 	elbow_position=right+key.upper*Stroke.UPPER
 	grip_position=elbow_position+key.fore*Stroke.FOREARM
