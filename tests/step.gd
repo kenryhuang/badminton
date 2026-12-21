@@ -31,10 +31,21 @@ func feed(delta:Vector3,auto_move:=false):
 	a.position=Vector3(0,0,g.landing.z)-delta
 	g.plan()
 
-func play():
+func play(track_load:=false):
+	var idle:=0.
+	var hanging:=0.
+	var hip:=Vector3.ZERO
 	for i in 500:
 		if g.phase!=g.PLAY or g.rally: break
 		g.tick(DT,DT)
+		if track_load and a.position.y<=.001:
+			var next:Vector3=a.to_global(a.rig.get_bone_global_pose(a.bones["Hip"]).origin)
+			idle=idle+DT if hip.distance_to(next)<.0001 else 0.
+			hip=next
+			var shoe:float=a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin.y
+			hanging=hanging+DT if shoe>.15 else 0.
+			check(idle<.18,"froze between opening and takeoff")
+			check(hanging<.5,"held the moving foot off the floor waiting for a clear")
 	check(g.rally==1,"missing return")
 	if g.rally:
 		var error:float=a.to_global(a.sweet_spot).distance_to(g.start)
@@ -123,23 +134,31 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 		g.split_only=false
 		return
 	check(g.on_route() and not g.close_ball and a.adjustment==null,"two active routes"+label)
-	check(w.china_jump==(side>0) and w.malay_jump==(side<0) and g.jump_order,"missed opening"+label)
-	check(g.slot==g.SLOTS.find(stroke) and w.route.x*side>0. and w.route.z>0.,"changed stroke or direction"+label)
+	check(w.china_jump==(side>=0) and w.malay_jump==(side<0) and g.jump_order,"missed opening"+label)
+	check(w.straight_jump==(side==0),"wrong rear jump type"+label)
+	var line:bool=is_zero_approx(w.route.x) if side==0 else w.route.x*side>0.
+	check(g.slot==g.SLOTS.find(stroke) and line and w.route.z>0.,"changed stroke or direction"+label)
 	if side<0:
 		check(w.left_pivot and w.malay_pad and not w.left_cross and not w.turn_step and g.round_head,"wrong pivot"+label)
 	var launch:=Vector3(g.meet-sqrt(2.*g.jump_height/g.JUMP_G),g.jump_height,w.length)
-	g.power=.55
-	play()
+	var tapped:=stroke in [KEY_I,KEY_K]
+	if not tapped: g.power=.55
+	play(practice)
 	check(g.last_jump and a.position.y>(.18 if close else .27) and a.struck_hand==1,"not an airborne forehand"+label)
+	if tapped:
+		var flight=F.new(g.start,g.ball.v)
+		while not flight.landed and not flight.hit_net: flight.step()
+		check(g.last_power==0. and not flight.hit_net and flight.p.z<0.,"tapped shot failed to cross"+label)
+		check(is_zero_approx(g.ball.v.x),"start key steered the shot"+label)
 	if side<0: check(a.around_head and w.exchange and a.hit.x<(.0 if close else -.15),"missing overhead exchange"+label)
 	for i in 60:
 		g.tick(DT,DT)
 		if a.position.y<.002: break
 	var left:Vector3=a.rig.get_bone_global_pose(a.bones["ShoeL"]).origin
 	var right:Vector3=a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin
-	var support:=right if side>0 else left
-	var trail:=left if side>0 else right
-	check(a.position.y<.002 and support.y<.119 and trail.y>(.138 if side>0 else .12),"wrong landing foot"+label)
+	var support:=right if side>=0 else left
+	var trail:=left if side>=0 else right
+	check(a.position.y<.002 and support.y<.119 and trail.y>(.138 if side>=0 else .12),"wrong landing foot"+label)
 	g.split_only=false
 	return launch
 
@@ -211,6 +230,11 @@ func run():
 	g.set_process(false)
 	a=g.players[0]
 	for practice in [false,true]:
+		rear_opening(practice,0,KEY_S,KEY_I,.60)
+		rear_opening(practice,0,KEY_DOWN,KEY_K,1.25,.117)
+		for stroke in [KEY_I,KEY_J,KEY_K,KEY_L,KEY_O]:
+			rear_opening(practice,0,KEY_S,stroke,2.10,.140)
+		rear_opening(practice,0,KEY_S,KEY_J,2.10,.141)
 		for side in [-1,1]:
 			var key:=KEY_A if side<0 else KEY_D
 			var short_jump=rear_opening(practice,side,key,KEY_I,.461)

@@ -126,6 +126,7 @@ const REAR_CHORD:=.140
 var rear_key_age:=INF
 var rear_chord:=false
 var rear_gap:=Vector3.ZERO
+var rear_straight:=false
 var start_key:=0
 var start_age:=0.
 var start_released:=-1.
@@ -395,8 +396,15 @@ func one_step_return(i:int)->bool:
 	var w=players[i].footwork
 	return w.defense and w.active and not w.struck
 
-func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO)->float:
+func manual_jump_attack(index:int)->bool:
+	if index!=0 or not jump_order or assist: return false
+	var w=players[0].footwork
+	return rear_chord or w.china_jump or w.malay_jump
+
+func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,steer:=0.)->float:
 	var base:=F.contact_speed(origin,kind,strength)
+	if kind==F.DROP and manual_jump_attack(i):
+		base=F.rear_drop_speed(origin,steer,base)
 	if tour and kind in [F.SMASH,F.KILL,F.CLEAR,F.DRIVE,F.LIFT]:
 		var bonus:=clampf((profiles[i].power-84)*.0035,-.12,.07)
 		# Taper positive bonuses near the ceiling so the last bit of charge still counts.
@@ -471,6 +479,7 @@ func cancel_china_plant():
 	var a=players[0]
 	a.footwork.active=false
 	a.footwork.china_jump=false
+	a.footwork.straight_jump=false
 	a.knee_bend=0.
 	a.launch_time=-1.
 	route_name=""
@@ -714,7 +723,8 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 	var player_jump:=jumping and index==0
 	var moving:bool=player_jump and on_route() and a.footwork.active and not a.footwork.struck
 	var heading:=Vector3.ZERO
-	if player_jump and close_split==null:
+	var straight:=opening_jump and rear_straight
+	if player_jump and close_split==null and not straight:
 		# Prefer actual motion once the feet have started. During the
 		# split, the chosen approach already determines the push direction.
 		if a.approach_velocity.length()>.35:
@@ -728,7 +738,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		if not heading.is_zero_approx() and (heading.x<.18 or heading.z<.05): return []
 	var samples:=high_points if jumping else candidates
 	var target_height:float=(2.74 if jumping else 2.32)+height_delta(index)
-	if close_split!=null: samples=rear_points
+	if close_split!=null or straight: samples=rear_points
 	if opening_jump: target_height=rear_jump_height(a)
 	var best:=[]
 	var best_error:=INF
@@ -741,7 +751,14 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		if player_jump and (sample[2]<earliest_hit or sample[2]>=meet): continue
 		var local:=Athlete.Footwork.flat(a.to_local(p))
 		var spacing:=offset
-		if close_split!=null:
+		if straight:
+			# Move along the centre lane. Leave room for the second half of
+			# the flight and the landing brake, even on a very deep clear.
+			var room:=minf(a.step_limit(),(7.14-a.position.z)*.5)
+			var back:=minf(room,maxf(.16,local.z+.12))
+			spacing=local-Vector3.BACK*back
+			if back<.10 or spacing.z>.44 or not a.inside_radius(spacing): continue
+		elif close_split!=null:
 			spacing=close_rear_spacing(local,1)
 			if not a.inside_radius(spacing): continue
 		elif opening_jump:
@@ -767,7 +784,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 			var push:=eta-split-rise
 			var limit:float=a.step_limit() if opening_jump else 1.62
 			if push<.115 or (push>1.18 and not opening_jump) or span>limit: continue
-			if close_split==null and path.x<.40: continue
+			if close_split==null and not straight and path.x<.40: continue
 			var window:=rise+minf(push,.174)*.5
 			if span/window>minf(speed*1.25,5.25): continue
 			remaining=eta-rise-maxf(.115,2.*(span/minf(speed*1.25,5.25)-rise))
@@ -1446,14 +1463,14 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 		if not jump_order and multi.guided(kind): return multi.control_velocity(p,steer,strength,kind).normalized()
 	var jump:bool=jump_order if index==0 else a.footwork.china_jump
 	var offset:=contact_offset(index,p,preview) if kind<F.SERVE else Vector2.ZERO
-	return F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength)
+	return F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength,manual_jump_attack(index))
 
 func stroke_flight(index:int,origin:Vector3,kind:int,strength:float,steer:float,depth:float,preview:bool,hand:=0):
 	if multi:
 		if index==1: return F.new(origin,multi.feed_velocity(origin))
 		if not jump_order and multi.guided(kind): return F.new(origin,multi.control_velocity(origin,steer,strength,kind),multi.control_cut(kind,strength))
 	if hand==0: hand=locked_hand if index==0 and locked_hand!=0 else planned_hand
-	var speed:=stroke_speed(index,kind,strength,hand,origin)
+	var speed:=stroke_speed(index,kind,strength,hand,origin,steer)
 	var axis:=shot_direction(index,origin,kind,steer,depth,preview,speed,strength)
 	return F.new(origin,axis*speed,strength if kind==F.SLICE else 0.)
 
@@ -1585,8 +1602,7 @@ func rear_opening_key(key:=0)->bool:
 	if close_ball:
 		return key==0 or gap.dot(MOVE_AXIS[ARROW_AIM.get(key,key)])>.001
 	# Outside reach the original approach must already be a rear split.
-	return gap.z>.30 and absf(gap.x)>Athlete.Footwork.CENTRAL_HALF_WIDTH \
-		and not Athlete.Footwork.is_lateral(gap.x,gap.z) and (key==0 or matches_landing(key))
+	return gap.z>.30 and not Athlete.Footwork.is_lateral(gap.x,gap.z) and (key==0 or matches_landing(key))
 
 func read_direction(key:int,hold:=false):
 	var correct:=matches_landing(key)
@@ -1595,6 +1611,7 @@ func read_direction(key:int,hold:=false):
 	if not assist and not inspecting_split() and wrong_step==null and not waiting_to_land:
 		if rear_opening_key(key):
 			rear_gap=Athlete.Footwork.flat(landing-players[0].reach_center())
+			rear_straight=ARROW_AIM.get(key,key)==KEY_S and absf(rear_gap.x)<=minf(Athlete.Footwork.CENTRAL_HALF_WIDTH,rear_gap.z*.30)
 			rear_key_age=0.
 		else:
 			rear_key_age=INF
@@ -2080,12 +2097,16 @@ func jump_window()->Dictionary:
 			split.replant_split()
 			split.split_time=maxf(.055,split.split_time-a.adjustment.age)
 			split.drive_start=split.split_time
-		var left:=rear_gap.x<-.001
+		var left:=not rear_straight and rear_gap.x<-.001
 		var pick:=malay_jump_sample(a,split) if left else rear_sample(a,true,true,split)
 		if not pick.is_empty():
 			return {"sample":pick,"remaining":pick[4],"reason":"","china":not left,"malay":left,"split":split}
 	var opening:=manual_rear_start()
-	if opening and w.direction.x<0.:
+	if opening and rear_straight:
+		var back:=rear_sample(a,true,true)
+		if not back.is_empty():
+			return {"sample":back,"remaining":back[4],"reason":"","china":true}
+	elif opening and w.direction.x<0.:
 		var malay:=malay_jump_sample(a,w)
 		if not malay.is_empty():
 			return {"sample":malay,"remaining":malay[4],"reason":"","china":false,"malay":true}
@@ -2181,7 +2202,7 @@ func request_jump(rear_only:=false):
 		route_start=a.position
 		foot_phase=FootPhase.SPLIT
 		close_ball=false
-	if window.has("split") or window.get("malay",false):
+	if window.has("split") or window.get("malay",false) or (window.china and rear_chord and rear_straight):
 		planned_hand=FOREHAND
 		locked_hand=FOREHAND
 		a.hand=FOREHAND
@@ -2189,8 +2210,9 @@ func request_jump(rear_only:=false):
 	if window.china:
 		destination=sample[3]
 		var eta:float=meet-ball.elapsed-delay
-		a.footwork.plan_china(eta,sqrt(2.*jump_height/JUMP_G),Athlete.Footwork.flat(a.to_local(destination)),a.approach_velocity)
-		route_name="中国跳"
+		a.footwork.straight_jump=rear_chord and rear_straight
+		a.footwork.plan_china(eta,sqrt(2.*jump_height/JUMP_G),Athlete.Footwork.flat(a.to_local(destination)),a.approach_velocity,rear_chord)
+		route_name="后跳击球" if a.footwork.straight_jump else "中国跳"
 		approach_options.clear()
 		jump_time=2. # advance_china owns both axes through touchdown.
 	else:
@@ -2582,7 +2604,7 @@ func movement(dt:float):
 			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt
 			if not defending: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
 			if i==0:
-				var speed:=stroke_speed(0,selected,power,planned_hand,intercept)
+				var speed:=stroke_speed(0,selected,power,planned_hand,intercept,aim)
 				var outgoing:=shot_direction(0,intercept,selected,aim,depth_aim,true,speed,power)
 				a.prepare(intercept,planned_hand,until,selected,power,locked_hand!=0,outgoing)
 			else:

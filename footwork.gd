@@ -280,11 +280,14 @@ var support_at:=0.
 var strike_origin:=Vector3.ZERO
 var malay_pad:=false
 var malay_velocity:=Vector3.ZERO
+var pivot_load_time:=0.
 var malay_jump:bool:
 	get: return not malay_velocity.is_zero_approx()
 var travel_start:=0.
 var heel_lift:Array[float]=[0.,0.]
 var china_jump:=false
+var straight_jump:=false
+var gather_distance:=0.
 var china_entry:=-1.
 var china_speed:=0.
 var china_brake:=0.
@@ -1011,6 +1014,11 @@ func gather_end()->float:
 func split_foot(s:int)->Vector3:
 	if parallel: return Vector3(s*.35,FLOOR,0.)
 	var foot:=(-push*direction*.292+Vector3.RIGHT*.11)*s
+	if replant and (malay_jump or china_jump):
+		# A close adjustment may have already opened the stance. Land
+		# from that shoe position within the remaining split time.
+		var from:=flat(initial[1 if s>0 else 0])
+		foot=from+(foot-from).limit_length(2.25*split_time)
 	if diagonal_front:
 		if push>0:
 			# The right drive leg opens mostly sideways. Keep a small
@@ -1207,7 +1215,8 @@ func pivot_start_foot(first:Vector3)->Vector3:
 	if fixed_left: return first-travelled
 	if distance>=pad_end: return pivot_ankle()-travelled
 	var neutral:=pivot_toe-BALL_OF_FOOT
-	return swing_foot(-1,first,neutral,distance/pad_end,.052,Vector3.ZERO)-travelled
+	var start:=travel_start if pivot_load_time>0. else 0.
+	return swing_foot(-1,first,neutral,inverse_lerp(start,pad_end,distance),.052,Vector3.ZERO)-travelled
 
 # Ankle and pelvis sweep around the same point. Gather the heel under
 # the hip on release, then open the shin into the passing stride.
@@ -1530,14 +1539,30 @@ func plan_malay_jump(a,mark:Vector3,lift:float,velocity:Vector3,rate:float):
 	travel_start=distance
 	var available:=lift-(drive_start-age)
 	var minimum:=malay_plant_time(path.length(),rate,a)-MALAY_LOAD
-	lead_time=maxf(minimum,minf(available-.105,.31+.20*path.length()))
+	# Keep the passing shoe's swing at a natural cadence. On a high
+	# clear absorb the spare time over both feet before turning, never
+	# by suspending a shoe or waiting on the final takeoff leg.
+	lead_time=maxf(minimum,available-.075)
+	if distance<.03 or distance<pad_end:
+		pivot_load_time=maxf(0.,lead_time-maxf(minimum,.36+.22*path.length()))
+		drive_start+=pivot_load_time
+		lead_time-=pivot_load_time
 	ramp=.052/a.push_strength
 	brake=.102/a.braking_strength
 	entry_speed=maxf(0.,a.approach_velocity.dot(route))
 	cruise=(path.length()-.5*ramp*entry_speed)/(lead_time-.5*(ramp+brake))
 
-func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO):
+func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO,manual:=false):
 	china_jump=true
+	if straight_jump:
+		# The ground route can have been a left pivot even for a small
+		# negative X offset. Keep its live split but drop that next turn.
+		rear_forehand=true
+		left_cross=false
+		left_pivot=false
+		turn_step=false
+		malay_pad=false
+		pivot_weight=0.
 	# Retarget from the current feet without replaying a completed split.
 	if age>=split_time:
 		china_entry=age
@@ -1557,16 +1582,21 @@ func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO):
 	if china_entry>=0.:
 		china_brake=minf(.09/braking,(lift_at-age)*.6)
 		china_speed=clampf(velocity.dot(route),0.,length/china_brake)
-	air_speed=(length-.5*china_speed*china_brake)/(rise+push_time*.5)
+	var remaining:=length-.5*china_speed*china_brake
+	# Keep the shoes anchored while loading the takeoff leg on a high
+	# clear. Only the final push sets the horizontal velocity in flight.
+	var spare:=lift_at-maxf(age,split_time)-push_time
+	gather_distance=minf(.17,remaining*.34)*smoothstep(0.,.24,spare) if manual else 0.
+	air_speed=(remaining-gather_distance)/(rise+push_time*.5)
 	air_brake=landing_brake(air_speed,braking)
 	lead_time=land_at+air_brake-split_time
 
 func china_distance(time:float)->float:
 	var t:=time-lift_at
-	var carry:=0.
+	var carry:=gather_distance*smoothstep(maxf(split_time,china_entry),lift_at,time)
 	if china_brake>0.:
 		var elapsed:=clampf(time-china_entry,0.,china_brake)
-		carry=china_speed*elapsed*(1.-.5*elapsed/china_brake)
+		carry+=china_speed*elapsed*(1.-.5*elapsed/china_brake)
 	if t<0.:
 		var u:=maxf(0.,1.+t/push_time)
 		return carry+air_speed*push_time*.5*u*u
@@ -1631,6 +1661,13 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	var hop_scale:=minf(1.,split_time/.068)**2 if defense or split_only else 1.
 	var sink:=.019 if diagonal_front else .083
 	bounce=((.009 if replant else .034)*rise*hop_scale-sink*absorb)
+	if malay_jump and pivot_load_time>0.:
+		# Release the split over the right leg, then transfer the weight
+		# to the pivot foot. Both ankles remain on their split marks.
+		var u:=smoothstep(drive_start-pivot_load_time,drive_start,age)
+		var shift:=smoothstep(0.,.24,pivot_load_time)*u*(1.-smoothstep(0.,pivot_end*.55,distance))
+		load*=1.-shift
+		bounce+=.055*shift
 	# An interrupted recovery already starts at the captured ankles.
 	# Blending in a second running pose here would move them twice.
 	if recovery==0.: amount=1. if defense or a.strike_age<.515 else maxf(amount,smoothstep(0.,.26,p))
@@ -1650,8 +1687,9 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 		turn=move_toward(turn,toward*engage,dt*7.)
 	if rear_forehand and not split_only:
 		var elapsed:=age-drive_start
-		hip_turn=smoothstep(.0,.137,elapsed)
-		shoulder_turn=smoothstep(.039,.185,elapsed)
+		var load_time:=maxf(0.,lift_at-drive_start-.22) if gather_distance>0. else 0.
+		hip_turn=smoothstep(.0,.137+load_time,elapsed)
+		shoulder_turn=smoothstep(.039,.185+load_time,elapsed)
 		if left_pivot:
 			if left_cross: crossing_drive()
 			else: pivot_motion()

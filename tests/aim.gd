@@ -149,7 +149,7 @@ func check_swing_time():
 		else:
 			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>pitch,"late contact did not follow the falling shuttle")
 
-func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.)->Dictionary:
+func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.,charge:=.62)->Dictionary:
 	g.split_only=mode!=0
 	if mode:
 		g.multi=g.MultiBall.new()
@@ -168,20 +168,22 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.)->Diction
 	a.pose(0.)
 	g.plan(F.CLEAR)
 	var start:=KEY_A if side<0 else KEY_D
-	if side==0:
+	if side==0 and radius>0.:
+		key(KEY_S)
+	elif side==0:
 		tap(KEY_SPACE)
 	else:
 		key(start)
 		key(KEY_S)
 	tap(KEY_K if mode==g.MultiBall.DROPS else KEY_I)
-	g.power=.62
+	g.power=charge
 	for frame in 240:
 		g.tick(DT,DT)
 		if a.position.y>.03 or g.rally: break
 	var tag:=" side %d mode %d keys %d %d radius %.2f"%[side,mode,horizontal,vertical,radius]
 	check(g.jump_order and a.position.y>.03 and g.aim==0. and g.depth_aim==0.,"launch changed aim"+tag)
-	if side!=0:
-		key(start,false)
+	if side!=0 or radius>0.:
+		if side!=0: key(start,false)
 		key(KEY_S,false)
 	if horizontal: key(horizontal)
 	if vertical: key(vertical)
@@ -195,8 +197,12 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.)->Diction
 	for i in 80:
 		if g.rally: break
 		g.tick(DT,DT)
-	check(g.rally==1 and g.last_jump and is_equal_approx(g.last_power,.62),"jump or power changed"+tag)
+	check(g.rally==1 and g.last_jump and is_equal_approx(g.last_power,charge),"jump or power changed"+tag)
 	check(preview.is_equal_approx(g.ball.v),"jump preview mismatch"+tag)
+	if charge==0.:
+		var flight=F.new(g.start,g.ball.v)
+		while not flight.landed and not flight.hit_net: flight.step()
+		check(flight.landed and flight.p.z<0.,"tapped jump did not cross"+tag)
 	check(g.aim==0. and g.depth_aim==0. and g.steer_keys.is_empty(),"air aim leaked into recovery"+tag)
 	var result:={"contact":g.start,"velocity":g.ball.v,"pitch":g.pitch}
 	for i in 75:
@@ -207,6 +213,11 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.)->Diction
 	return result
 
 func check_air_aim():
+	for mode in [0,g.MultiBall.DROPS]:
+		var back:=jump_shot(0,mode,0,0,1.8,0.)
+		var angled:=jump_shot(0,mode,KEY_A,KEY_UP,1.8,0.)
+		check(is_zero_approx(back.velocity.x) and angled.velocity.x<0. and angled.pitch>back.pitch,"straight rear jump aim")
+		check(back.contact==angled.contact and back.plant==angled.plant,"steering displaced rear jump")
 	var net:=Vector3(1.,2.8,1.)
 	check(F.bearing(net,F.CROSS,0.)<0. and F.bearing(net,F.CROSS,0.,true)==0.,"jump changed ground cross")
 	for side in [-1,0,1]:

@@ -753,7 +753,8 @@ func draw_jump(y:int):
 	if g.phase==g.PLAY:
 		if g.jump_order:
 			title="腾空击球" if g.players[0].position.y>0 else "已安排起跳"
-			if g.players[0].footwork.china_jump: title="中国跳"
+			if g.players[0].footwork.straight_jump: title="后跳击球"
+			elif g.players[0].footwork.china_jump: title="中国跳"
 			elif g.players[0].footwork.malay_jump: title="马来步头顶截击"
 		elif incoming and g.close_ball:
 			title="空格起跳" if not g.close_jump else "已请求起跳"

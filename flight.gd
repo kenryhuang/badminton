@@ -127,6 +127,16 @@ static func drop_factor(distance:float,rate:=2.*K)->float:
 	var drag:=rate*distance
 	return -GRAV.y*(exp(drag)-1.-drag)/(rate*rate)
 
+# For a very deep or diagonal drop a tap can be too slow to cross even
+# with an open face. Limit the estimated fall to 1.65 m at the tape and
+# blend back into the normal charge curve by half power.
+static func rear_drop_speed(origin:Vector3,steer:float,speed:float)->float:
+	var distance:=absf(origin.z)/cos(deg_to_rad(bearing(origin,DROP,steer,true)))
+	var tap:=launch_speed(DROP,0.)
+	var half:=launch_speed(DROP,.5)
+	var minimum:=clampf(sqrt(drop_factor(distance)/1.65),tap,half)
+	return speed+(minimum-tap)*clampf((half-speed)/(half-tap),0.,1.)
+
 # A low drive must leave the strings going up. Solve for the speed
 # that clears the tape and lands short of the baseline on a straight
 # shot. Aiming still changes the angle and can send the shuttle out.
@@ -236,7 +246,7 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		DRIVE: return angle+.4*open_face
 		_: return minf(84.,angle+8.*open_face)
 
-static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5)->Vector3:
+static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5,rear_jump:=false)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer,jump))
 	var angle:float
 	if kind==SLICE:
@@ -254,6 +264,11 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 	var pitch:=deg_to_rad(angle)
 	# Project the down-court slope onto the longer diagonal to the net.
 	if kind in [SMASH,KILL]: pitch=atan(tan(pitch)*cos(yaw))
+	# A tapped rear attack can lose most of its speed before reaching the
+	# net. Open the face only as far as needed at the actual launch speed.
+	if rear_jump and jump and speed>0. and kind in [SMASH,DROP]:
+		var margin:=(.095 if kind==SMASH else .145)+.065*clampf(depth,-1.,1.)
+		pitch=maxf(pitch,deg_to_rad(net_pitch(origin,yaw,speed,margin)))
 	return Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
 
 static func shot(origin:Vector3,kind:int,side:int,steer:float,depth:float,power:=.5,jump:=false,offset:=Vector2.ZERO):
