@@ -27,6 +27,48 @@ func tap(k:int,shift:=false):
 	e.pressed=false
 	g._input(e)
 
+func long_rally():
+	g.server=0
+	g.reset()
+	g.random.seed=343
+	g.events.clear()
+	var r=g.replay
+	var hits:=[]
+	var points:=[]
+	var dt:=F.DT
+	tap(KEY_SPACE)
+	for i in 12000:
+		if g.phase==g.OVER: break
+		if g.phase==g.PLAY and g.receiver==0 and g.slot<0 and g.rally<9:
+			tap(KEY_J)
+			g.power=.50
+		var before:int=g.rally
+		g.tick(dt,dt)
+		if g.rally>before:
+			hits.append(g.last_impact)
+			points.append(g.ball.p)
+	check(g.phase==g.OVER and g.winner==1 and hits.size()>6,"expected a long rally won by the opponent")
+	if hits.size()<=6: return
+	g.events.clear()
+	tap(KEY_R)
+	check(r.active and r.markers.size()==6 and r.frames.size()<=r.LIMIT,"last three exchanges")
+	if not r.active or r.markers.size()!=6: return
+	var first:float=r.frames[0].time
+	check(r.frames[r.markers[0]].time-first<=r.LEAD_IN+.001,"kept earlier strokes")
+	for i in 6:
+		var frame=r.frames[r.markers[i]]
+		check(frame.point==points[-6+i] and frame.clip==hits[-6+i],"wrong recorded hit "+str(i))
+		check(frame.player==((hits.size()-6+i)%2==0),"wrong recorded hitter")
+		g._process((frame.time-first-r.time)/r.RATE+.000001)
+		check(r.point.distance_to(frame.point)<.001 and r.player==frame.player,"lost contact in replay")
+		check(g.events==hits.slice(-6,hits.size()-5+i),"missing or duplicate replay cue")
+	tap(KEY_ENTER)
+	tap(KEY_R)
+	check(r.active and not r.paused and r.time==0.,"restart a paused replay")
+	tap(KEY_ENTER)
+	tap(KEY_ESCAPE)
+	check(not r.active and not r.paused and not g.pause,"exit a paused replay")
+
 func run():
 	g=Probe.new()
 	root.add_child(g)
@@ -64,9 +106,10 @@ func run():
 	tap(KEY_B)
 	check(not g.show_rig and r.active,"hide rig in replay")
 	check(g.arena.cam.global_basis.z.x>.9 and g.arena.cam.global_basis.x.z<-.99,"wrong direction")
-	check(r.markers.size()==1 and r.duration>.6 and r.duration<1.5,"clip bounds")
+	check(r.markers.size()==3 and r.frames[0].time==0. and r.duration>4.,"short rally should include serve and reply")
 	if errors: quit(1); return
-	var hit=r.frames[r.markers[0]]
+	var cues:=[r.frames[r.markers[0]].clip,r.frames[r.markers[1]].clip,live_hit]
+	var hit=r.frames[r.markers.back()]
 	var stamp:float=hit.time-r.frames[0].time
 	check(hit.clip==live_hit,"wrong recorded smash sample")
 	check(is_equal_approx(hit.volume_db,live_db),"wrong recorded smash volume")
@@ -74,9 +117,17 @@ func run():
 	g._process(.4)
 	check(is_equal_approx(r.time,.10),"expected quarter-speed replay")
 	g._process((stamp-.025-r.time)/r.RATE)
-	check(g.events.is_empty() and g.players[0].position.y>.1,"jump preparation")
+	check(g.events==cues.slice(0,2) and g.players[0].position.y>.1,"jump preparation")
+	tap(KEY_ENTER)
+	var frozen:=[r.time,r.cursor,r.point,r.sound_cursor,g.players[0].position,g.arena.bird.position]
+	g._process(30.)
+	g._physics_process(DT)
+	check(r.active and r.paused and not g.pause and g.events==cues.slice(0,2),"pause advanced sounds")
+	check(frozen==[r.time,r.cursor,r.point,r.sound_cursor,g.players[0].position,g.arena.bird.position],"pause advanced frames")
+	tap(KEY_KP_ENTER)
+	check(not r.paused and r.active,"keypad Enter did not resume")
 	g._process(.025/r.RATE+.000001)
-	check(g.events==[live_hit] and r.shot==g.last,"hit cue")
+	check(g.events==cues and r.shot==g.last,"hit cue")
 	check(g.sounds[live_hit].stream==g.HIT_SAMPLES[live_hit],"replay changed the sample")
 	check(is_equal_approx(g.sounds[live_hit].volume_db,live_db),"replay changed the volume")
 	var a=g.players[0]
@@ -89,7 +140,7 @@ func run():
 	check(g.arena.cam.basis.z.y>.95,"overhead replay")
 	tap(KEY_C)
 	check(g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.cam.position.z>a.position.z,"follow replay")
-	check(r.time==time and g.events==[live_hit] and g.arena.bird.position==r.point,"switch restarted clip")
+	check(r.time==time and g.events==cues and g.arena.bird.position==r.point,"switch restarted clip")
 	tap(KEY_HOME)
 	check(g.arena.cam.projection==Camera3D.PROJECTION_ORTHOGONAL,"replay default")
 	tap(KEY_I)
@@ -99,7 +150,11 @@ func run():
 	tap(KEY_R)
 	check(r.active and r.time==0 and r.cursor==0,"restart")
 	g._process(r.duration/r.RATE+.01)
-	check(r.point.is_equal_approx(g.ball.p) and g.events==[live_hit,live_hit],"last frame or repeated audio")
+	check(r.point.is_equal_approx(g.ball.p) and g.events==cues+cues,"last frame or repeated audio")
+	tap(KEY_ENTER)
+	g._process(3.)
+	check(r.paused and r.active,"pause on the last frame")
+	tap(KEY_ENTER)
 	g._process(r.HOLD+.01)
 	check(not r.active and g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.ring.visible,"camera restore")
 	check(g.panels_hidden(),"replay exit lost score only mode")
@@ -153,8 +208,11 @@ func run():
 	check(g.phase==g.OVER and g.winner==1,"missed short serve")
 	var score:Array=g.scores.duplicate()
 	tap(KEY_R)
-	check(not r.active and g.scores==score,"R after loss")
+	check(r.active and r.markers.size()==1 and g.scores==score,"R after loss")
+	g._process(r.duration/r.RATE+r.HOLD+.01)
+	check(not r.active and g.scores==score and g.server==1,"replay changed opponent point")
 	tap(KEY_R,true)
 	check(g.phase==g.READY and g.scores==[0,0] and r.frames.is_empty(),"explicit reset")
+	long_rally()
 	print("Replay tests failed: ",errors)
 	quit(mini(1,errors))

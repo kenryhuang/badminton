@@ -3,6 +3,7 @@ extends RefCounted
 const RATE:=.25
 const LEAD_IN:=.55
 const HOLD:=.65
+const MAX_HITS:=6
 const LIMIT:=2400
 
 class Pose:
@@ -41,6 +42,8 @@ class Frame:
 
 var frames:Array[Frame]=[]
 var active:=false
+var paused:=false
+var recorded:=0.
 var cursor:=0
 var time:=0.
 var duration:=0.
@@ -58,49 +61,76 @@ func clear():
 	markers.clear()
 	saved=null
 	active=false
+	paused=false
+	recorded=0.
+
+func available()->bool:
+	return not markers.is_empty() and frames.size()>1 and frames.back().time>frames.front().time
+
+# Discard the oldest strike, keeping up to half a second of approach
+# before the next. A rapid exchange must never show a seventh contact.
+func trim_oldest():
+	var first:int=markers.pop_front()+1
+	var start:=frames[markers[0]].time-LEAD_IN
+	while first<markers[0] and frames[first].time<start: first+=1
+	frames=frames.slice(first)
+	for i in markers.size(): markers[i]-=first
+
+# Long clears can exceed the frame budget. Thin only intermediate
+# poses, preserving all strikes and the original simulation timestamps.
+func compact():
+	var kept:Array[Frame]=[]
+	var hit:=0
+	for i in frames.size():
+		if hit<markers.size() and markers[hit]==i:
+			markers[hit]=kept.size()
+			hit+=1
+		elif i%2 and i!=frames.size()-1:
+			continue
+		kept.append(frames[i])
+	frames=kept
 
 func capture(game,dt:float,hit:bool):
-	var stamp:float=0. if frames.is_empty() else frames.back().time+dt
-	var frame:=Frame.new(game,stamp)
+	if not frames.is_empty():
+		recorded+=dt
+		# Slow motion adds wall ticks without extending the rally.
+		if not hit and game.phase!=game.OVER and recorded-frames.back().time<1./240.-.000001: return
+	if hit and markers.size()==MAX_HITS: trim_oldest()
+	if frames.size()>=LIMIT: compact()
+	var frame:=Frame.new(game,recorded)
 	if hit:
+		markers.append(frames.size())
 		frame.player=game.receiver==1
 		frame.shot=game.last
 		frame.clip=game.last_impact
 		frame.volume_db=game.last_impact_db
-		if frame.player:
-			# Retain the approach to the last player stroke and any CPU reply.
-			var first:=0
-			while first<frames.size() and frames[first].time<stamp-LEAD_IN: first+=1
-			if first>0: frames=frames.slice(first)
-	if frames.size()>=LIMIT: frames=frames.slice(LIMIT/4)
 	frames.append(frame)
 
 func begin(game):
-	if frames.size()<2 or game.phase!=game.OVER or game.winner!=0: return
+	if game.phase!=game.OVER or not available(): return
 	if not active:
 		saved=Frame.new(game,0)
 	active=true
+	paused=false
 	time=0.
 	cursor=0
 	sound_cursor=0
 	shot=""
 	duration=frames.back().time-frames.front().time
-	markers.clear()
-	for i in frames.size():
-		var f:=frames[i]
-		if f.clip>=0: markers.append(i)
 	game.arena.prepare_replay(frames)
 	advance(game,0.)
 
 func stop(game):
 	if not active: return
 	active=false
+	paused=false
 	for i in 2: saved.players[i].apply(game.players[i],saved.players[i],0.)
 	saved=null
 	game.arena.end_replay(game)
 	game.hud.queue_redraw()
 
 func advance(game,dt:float):
+	if paused: return
 	time+=dt*RATE
 	if time>=duration+HOLD*RATE:
 		stop(game)
@@ -112,7 +142,7 @@ func advance(game,dt:float):
 	while sound_cursor<markers.size():
 		var cue:=frames[markers[sound_cursor]]
 		if cue.time>stamp+game.audio_lead_ms*.001*RATE: break
-		game.play_sound(cue.clip,cue.volume_db)
+		if cue.clip>=0: game.play_sound(cue.clip,cue.volume_db)
 		sound_cursor+=1
 	var a:=frames[cursor]
 	var b:=frames[mini(cursor+1,frames.size()-1)]

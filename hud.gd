@@ -234,15 +234,16 @@ func compact_heading()->bool:
 	var label:="玩家得分" if g.winner==0 else "对手得分"
 	var hint:="空格继续"
 	if g.replay.active:
-		label="得分回放"
-		hint="空格返回"
+		label="回放暂停" if g.replay.paused else "本分回放"
+		hint="回车继续" if g.replay.paused else "回车暂停"
 	elif g.tour and g.tour.d.pause_kind=="match":
 		label="赢得比赛" if g.winner==0 else "比赛失利"
 		hint="空格看赛程"
 	elif g.tour and g.tour.d.pause_kind!="":
 		label="休息 %d 秒"%ceili(g.rest_clock)
-	txt(82,57,label,17)
-	txt(187,57,hint,15,CYAN)
+	if not g.replay.active and g.replay.available(): hint="R回放  "+hint
+	txt(82,57,label,15 if label.length()>4 else 17)
+	txt(170 if g.tour else 158,57,hint,14,CYAN)
 	return true
 
 # Keep both stamina readouts inside the existing score box. Compact mode
@@ -316,12 +317,12 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 	elif g.phase==g.OVER and g.tour and g.tour.d.pause_kind!="":
 		event_break()
 	elif g.phase==g.OVER:
-		var can_watch:bool=g.winner==0 and g.replay.frames.size()>1
+		var can_watch:bool=g.replay.available()
 		panel(520,250,400,177 if can_watch else 129,INK,16)
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
 		if can_watch:
 			key(605,327,"R",true,38)
-			txt(660,349,"多视角慢放",21,WHITE)
+			txt(660,349,"回放最后 %d 拍"%g.replay.markers.size(),21,WHITE)
 		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
 
 func cadence_text(w)->String:
@@ -857,9 +858,9 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
 		txt(356,534+j*32,["W A S D","左 Shift","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招。接远球时重新按方向启动。","辅助跑位、轨迹、对打速度。V 慢放。","得分回放 / 练习清零。Alt + Enter 全屏，Q 设置。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招。接远球时重新按方向启动。","辅助跑位、轨迹、对打速度。V 慢放。","本分回放 / 练习清零。回放中按回车暂停或继续。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
 	txt(356,695,"U 调试面板    B 骨骼    空格发高球。近球可空格起跳，远球按方向启动后选招。",17,LIME)
-	txt(356,723,"比分下方显示当前体力 / 上限。冲刺和跳杀更耗体力，疲劳会降低跑速和球速。",16,PALE)
+	txt(356,723,"Alt + Enter 全屏，Q 设置。比分下方显示体力 / 上限，疲劳会降低跑速和球速。",16,PALE)
 
 func profile(p:Vector3)->Vector2:
 	return Vector2(1291-p.z*14.7,335-p.y*minf(11,75/maxf(1,game.apex)))
@@ -903,8 +904,9 @@ func draw_replay():
 		return
 	panel(36,30,289,64,NAVY,10)
 	stripe(56,71,LIME)
-	txt(101,71,"得分回放",25,WHITE)
-	txt(228,71,"%.2f×"%r.RATE,25,LIME,true)
+	txt(101,71,"本分回放",25,WHITE)
+	if r.paused: txt(222,71,"已暂停",23,LIME)
+	else: txt(228,71,"%.2f×"%r.RATE,25,LIME,true)
 	panel(562,30,316,64,NAVY,10)
 	txt(591,70,"玩家",21,CYAN)
 	txt(720,72,"%d    :    %d"%game.scores,29,WHITE,true,true)
@@ -916,7 +918,7 @@ func draw_replay():
 	panel(36,700,1368,83,NAVY,12)
 	var done:bool=r.time>=r.duration
 	if done:
-		txt(60,737,"玩家得分  ·  "+game.result,21,LIME)
+		txt(60,737,("玩家得分" if game.winner==0 else "对手得分")+"  ·  "+game.result,21,LIME if game.winner==0 else RED)
 	elif r.shot!="":
 		txt(60,737,"玩家" if r.player else "对手",20,CYAN if r.player else RED)
 		txt(120,737,r.shot,21)
@@ -924,6 +926,8 @@ func draw_replay():
 	else:
 		txt(60,737,"击球准备",20,PALE)
 	txt(720,737,"%.2f  /  %.2f s"%[minf(r.time,r.duration),r.duration],20,WHITE,true,true)
+	key(903,714,"ENTER",r.paused,76)
+	txt(988,736,"继续" if r.paused else "暂停",18)
 	key(1058,714,"R")
 	txt(1100,736,"重播",18)
 	key(1171,714,"SPACE",false,76)
@@ -980,5 +984,5 @@ func event_break():
 		var change:bool=not rest or d.sets.size()==2
 		hint=("交换场地   ·   " if change else "")+"休息 %d 秒   ·   空格继续"%ceili(g.rest_clock)
 	txt(720,437,hint,21,WHITE,false,true)
-	if g.winner==0 and g.replay.frames.size()>1: txt(720,495,"R   回放得分",18,PALE,false,true)
+	if g.replay.available(): txt(720,495,"R   回放最后 %d 拍"%g.replay.markers.size(),18,PALE,false,true)
 	else: txt(720,495,g.result,18,PALE,false,true)

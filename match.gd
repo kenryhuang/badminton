@@ -1280,10 +1280,13 @@ func _input(event):
 		return
 	if replay.active:
 		if key in [KEY_SPACE,KEY_ESCAPE]: replay.stop(self)
+		elif key in [KEY_ENTER,KEY_KP_ENTER]:
+			replay.paused=not replay.paused
+			hud.queue_redraw()
 		elif key==KEY_R: replay.begin(self)
 		return
 	if phase==OVER and key==KEY_R and not event.shift_pressed:
-		if not pause and winner==0: replay.begin(self)
+		if not pause: replay.begin(self)
 		return
 	if pause and key==KEY_H and menu:
 		menu.open_home()
@@ -2759,10 +2762,11 @@ func tick(dt:float,wall_dt:float=-1):
 				players[0].pose(dt)
 			return
 	var capture:=not multi and (phase==PLAY or (phase==READY and serve_clock>=0))
-	# A winning smash can reach the floor before the player's second
-	# foot lands. Save the remaining live poses with the shuttle at rest.
-	if phase==OVER and winner==0 and (players[0].landing_span>0. or players[0].footwork.defense) and players[0].strike_age<maxf(.51,players[0].footwork.landing_ready):
-		capture=true
+	# Either player's landing can outlast the point, including a fault.
+	if phase==OVER and not multi:
+		for a in players:
+			if (a.landing_span>0. or a.footwork.defense) and a.strike_age<maxf(.51,a.footwork.landing_ready):
+				capture=true
 	var before:=rally
 	timer+=dt
 	var before_player:Vector3=players[0].position

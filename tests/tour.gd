@@ -95,6 +95,9 @@ func test_game():
 	for side in [0,1,0]:
 		for i in 21:
 			g.receiver=1-side
+			if i in [10,20]:
+				g.replay.capture(g,.01,true)
+				g.replay.capture(g,.01,false)
 			g.finish(false,"落地")
 			g.timer=.4
 			check(g.panels_hidden(),"tour point restored panels")
@@ -105,6 +108,15 @@ func test_game():
 				check(copy.load_progress() and copy.d==t.d,"saved progress")
 			if i==20:
 				check(t.d.pause_kind==("match" if t.d.sets.size()==3 else "game"),"game")
+			if i in [10,20]:
+				var rest:float=g.rest_clock
+				tap(KEY_R)
+				tap(KEY_ENTER)
+				g._physics_process(2.)
+				g._process(2.)
+				check(g.replay.active and g.replay.paused and g.rest_clock==rest,"replay skipped tournament break")
+				tap(KEY_SPACE)
+				check(not g.replay.active and g.phase==g.OVER and g.winner==side,"replay advanced tournament")
 			tap(KEY_SPACE)
 			if i<20: check(g.server==side and g.scores[side]==i+1,"serve")
 			if i==10 and t.d.sets.size()==2: check(t.d.end!=first_end,"decider ends")
