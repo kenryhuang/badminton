@@ -729,7 +729,7 @@ func aim_overlay(y:int,valid:bool,tint:Color):
 	if valid:
 		var turn:=rad_to_deg(atan2(g.aim_velocity.x,-g.aim_velocity.z))
 		var angle:=rad_to_deg(asin(g.aim_velocity.normalized().y))
-		var side:="左" if turn<-.05 else ("右" if turn>.05 else "中")
+		var side:="左" if turn<-.05 else ("右" if turn>.05 else "直线")
 		txt(48,y+50,side+" %.1f°"%absf(turn),18,CYAN)
 		txt(147,y+50,"仰角 %+.1f°"%angle,16,CYAN)
 		txt(48,y+75,"初速 %.0f km/h"%(g.aim_velocity.length()*3.6),16,WHITE)
@@ -776,6 +776,7 @@ func draw_jump(y:int):
 		txt(48,y+79,"快球蹬跨   %.2f m"%g.players[0].footwork.length,15,LIME)
 		return
 	var tip:="近球可直接选招" if g.close_ball else "方向启动 · 自动选步"
+	if incoming and g.jump_order: tip="默认直线 · 方向键调整球路"
 	if not incoming: tip="方向键回中 · 出球后重新按"
 	txt(42,y+79,tip,15,WHITE)
 

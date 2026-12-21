@@ -110,10 +110,10 @@ static func contact_speed(origin:Vector3,kind:int,power:float)->float:
 	return lerpf(speed,launch_speed(NET,1.),.50*distance+.17*low)
 
 # Signed world-space bearing, measured from the forward direction of each side.
-static func bearing(origin:Vector3,kind:int,steer:float)->float:
+static func bearing(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 	var center:=0.
 	var across:=-1. if origin.x>=0 else 1.
-	if kind==CROSS: center=across*39.
+	if kind==CROSS and not jump: center=across*39.
 	if kind==SERVE: center=across*14.
 	if kind==SHORT: center=across*24.
 	return lerpf(center,signf(steer)*float(DATA[kind][4]),minf(absf(steer),1.))
@@ -237,7 +237,7 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		_: return minf(84.,angle+8.*open_face)
 
 static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5)->Vector3:
-	var yaw:=deg_to_rad(bearing(origin,kind,steer))
+	var yaw:=deg_to_rad(bearing(origin,kind,steer,jump))
 	var angle:float
 	if kind==SLICE:
 		var cut:=clampf(charge,0.,1.)

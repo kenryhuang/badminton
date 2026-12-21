@@ -149,6 +149,76 @@ func check_swing_time():
 		else:
 			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>pitch,"late contact did not follow the falling shuttle")
 
+func jump_shot(side:int,mode:int,horizontal:int,vertical:=0)->Dictionary:
+	g.split_only=mode!=0
+	if mode:
+		g.multi=g.MultiBall.new()
+		g.multi.mode=mode
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=false
+	var a=g.players[0]
+	a.serving=false
+	var lane:=1 if side==0 else side
+	g.ball=F.shot(Vector3(1.14*lane,2.42,-4.85),F.CLEAR,-1,.11*lane,1.,.20)
+	g.plan(F.CLEAR)
+	a.position=g.landing.slide(Vector3.UP)-Vector3(side*1.22,0,1.06)
+	a.pose(0.)
+	g.plan(F.CLEAR)
+	var start:=KEY_A if side<0 else KEY_D
+	if side==0:
+		tap(KEY_SPACE)
+	else:
+		key(start)
+		key(KEY_S)
+	tap(KEY_K if mode==g.MultiBall.DROPS else KEY_I)
+	g.power=.62
+	for frame in 240:
+		g.tick(DT,DT)
+		if a.position.y>.03 or g.rally: break
+	var tag:=" side %d mode %d keys %d %d"%[side,mode,horizontal,vertical]
+	check(g.jump_order and a.position.y>.03 and g.aim==0. and g.depth_aim==0.,"launch changed aim"+tag)
+	if side!=0:
+		key(start,false)
+		key(KEY_S,false)
+	if horizontal: key(horizontal)
+	if vertical: key(vertical)
+	for i in 9: g.tick(DT,DT)
+	if horizontal: key(horizontal,false)
+	if vertical: key(vertical,false)
+	if horizontal: check(absf(g.aim)>.25,"air steering delayed"+tag)
+	if vertical: check(absf(g.depth_aim)>.25,"air depth delayed"+tag)
+	g.update_aim_preview(1.)
+	var preview:Vector3=g.aim_velocity
+	for i in 80:
+		if g.rally: break
+		g.tick(DT,DT)
+	check(g.rally==1 and g.last_jump and is_equal_approx(g.last_power,.62),"jump or power changed"+tag)
+	check(preview.is_equal_approx(g.ball.v),"jump preview mismatch"+tag)
+	check(g.aim==0. and g.depth_aim==0. and g.steer_keys.is_empty(),"air aim leaked into recovery"+tag)
+	var result:={"contact":g.start,"velocity":g.ball.v,"pitch":g.pitch}
+	for i in 75:
+		g.tick(DT,DT)
+		if a.position.y<.001: break
+	result.plant=a.position
+	g.split_only=false
+	return result
+
+func check_air_aim():
+	var net:=Vector3(1.,2.8,1.)
+	check(F.bearing(net,F.CROSS,0.)<0. and F.bearing(net,F.CROSS,0.,true)==0.,"jump changed ground cross")
+	for side in [-1,0,1]:
+		for mode in [0,g.MultiBall.ATTACK,g.MultiBall.DROPS]:
+			var straight:=jump_shot(side,mode,0)
+			var left:=jump_shot(side,mode,KEY_A,KEY_UP)
+			var right:=jump_shot(side,mode,KEY_RIGHT,KEY_S)
+			check(is_zero_approx(straight.velocity.x),"jump did not go straight")
+			check(left.velocity.x<0. and right.velocity.x>0.,"air steering lost")
+			check(left.pitch>straight.pitch and right.pitch<straight.pitch,"air depth reversed")
+			for shot in [left,right]:
+				check(shot.contact==straight.contact and shot.plant==straight.plant,"steering moved the jump")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -255,5 +325,6 @@ func run():
 	check_geometry()
 	check_rear_contact()
 	check_swing_time()
+	check_air_aim()
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))

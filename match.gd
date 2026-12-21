@@ -556,6 +556,9 @@ func start_aim():
 	if aiming(): return
 	# An incorrect start still owns its movement keys until braking.
 	if wrong_step!=null or queued_wrong_key!=0: return
+	# Both components of a diagonal launch belong to the feet. Only a
+	# fresh press after selecting the stroke should turn the return.
+	if rear_chord: steer_keys.clear()
 	# Finish the current shuffle, but never turn its held keys into aim.
 	if receiver==0 and close_ball and not assist:
 		steer_keys.clear()
@@ -1084,6 +1087,7 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 		remember_start(key)
 		return true
 	if key in STEER_KEYS or ARROW_AIM.has(key):
+		if jump_order and receiver==0: return false
 		if foot_phase==FootPhase.WAIT:
 			steer_keys[key]=0.
 			var stroke:=start_key
@@ -1418,7 +1422,7 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 	var a=players[index]
 	if multi:
 		if index==1: return multi.feed_velocity(p).normalized()
-		if multi.guided(kind): return multi.control_velocity(p,steer,strength,kind).normalized()
+		if not jump_order and multi.guided(kind): return multi.control_velocity(p,steer,strength,kind).normalized()
 	var jump:bool=jump_order if index==0 else a.footwork.china_jump
 	var offset:=contact_offset(index,p,preview) if kind<F.SERVE else Vector2.ZERO
 	return F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength)
@@ -1426,7 +1430,7 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 func stroke_flight(index:int,origin:Vector3,kind:int,strength:float,steer:float,depth:float,preview:bool,hand:=0):
 	if multi:
 		if index==1: return F.new(origin,multi.feed_velocity(origin))
-		if multi.guided(kind): return F.new(origin,multi.control_velocity(origin,steer,strength,kind),multi.control_cut(kind,strength))
+		if not jump_order and multi.guided(kind): return F.new(origin,multi.control_velocity(origin,steer,strength,kind),multi.control_cut(kind,strength))
 	if hand==0: hand=locked_hand if index==0 and locked_hand!=0 else planned_hand
 	var speed:=stroke_speed(index,kind,strength,hand,origin)
 	var axis:=shot_direction(index,origin,kind,steer,depth,preview,speed,strength)
@@ -2666,9 +2670,12 @@ func tick(dt:float,wall_dt:float=-1):
 			if a.footwork.china_jump and a.footwork.active: advance_china(a,dt)
 			elif a.landing_span>0.: a.step_balance(dt,false,intercept,landing,0.)
 	if aiming() and wrong_step==null and queued_wrong_key==0:
+		# The short takeoff-to-contact interval needs immediate steering.
+		# This changes the racket's target only, never the jump trajectory.
+		var airborne:bool=jump_order and receiver==0 and players[0].position.y>0.
 		for key in steer_keys:
 			steer_keys[key]+=held
-			if steer_keys[key]>HOLD_DELAY: adjust_angle(key,held)
+			if airborne or steer_keys[key]>HOLD_DELAY: adjust_angle(key,held)
 	if phase==READY:
 		var a=players[server]
 		if serve_clock>=0:
