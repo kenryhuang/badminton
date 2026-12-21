@@ -6,6 +6,7 @@ const Stroke=preload("res://stroke.gd")
 const RECOVERY:=1.08
 const REACH:=1.51
 const RAMP:=.085
+const SOLE:=[Vector3(0,-W.FLOOR,W.HEEL_BACK),Vector3(0,-W.FLOOR,-.16),Vector3(0,-.095,-.218)]
 var origin:Vector3
 var axis:Vector3
 var target:Vector3
@@ -98,6 +99,12 @@ func advance(a,dt:float):
 	if age>=impact+RECOVERY:
 		a.dive=null
 
+static func shoe_height(rotation:Basis)->float:
+	var height:=0.
+	for point:Vector3 in SOLE:
+		height=maxf(height,-(rotation*point).y)
+	return height
+
 func can_hit(point:Vector3)->bool:
 	return not struck and absf(age-impact)<=.012 and point.distance_to(target)<.055
 
@@ -137,16 +144,30 @@ func apply(a):
 		var top:=hip+side*.109*s
 		var trail:=lerpf(.42,.79,extend)-(.98 if s==1 else .54)*tuck
 		var ankle:=side*(.21*s)-axis*lerpf(trail,0.,stand)
-		ankle.y=.105+(.19 if s==1 else .11)*sin(PI*u)+.065*(1.-tuck)*extend
-		ankle=top+(ankle-top).limit_length(.837)
+		# The toe drops under the shin as the body goes horizontal.
+		# Keep enough room for the full shoe through the push and tuck.
+		var lift:=(.12 if s==1 else .08)*sin(PI*u)
+		ankle.y=W.FLOOR+.11*extend*(1.-tuck)+lift
 		var pole:=axis+side*s*(.25+.9*brace)
-		var knee:Vector3=a.joint(top,ankle,pole,.42,.42)
+		var knee:Vector3
+		var toe_down:=0.
+		# Solve the shin and the height of the rotating sole together.
+		for i in 5:
+			ankle=top+(ankle-top).limit_length(.837)
+			knee=a.joint(top,ankle,pole,.42,.42)
+			var calf_angle:=atan2((knee-ankle).dot(axis),knee.y-ankle.y)
+			# A relaxed ankle is perpendicular to the shin. Flex it to
+			# bring the sole down only when the knee comes underneath.
+			toe_down=clampf(calf_angle-deg_to_rad(24.)*tuck,0.,PI*.5)
+			var support:=shoe_height(Basis(Vector3.RIGHT,-toe_down))+lift
+			if absf(ankle.y-support)<.0001 or i==4: break
+			ankle.y=support
 		var thigh:Basis=a.down_axis(knee-top)*turn
 		var shin:Basis=a.down_axis(ankle-knee)*turn
 		a.orient("Thigh"+suffix,thigh)
 		a.orient("Knee"+suffix,a.bend_frame(thigh,shin))
 		a.orient("Calf"+suffix,shin)
-		var shoe:=turn*Basis(Vector3.RIGHT,-.26*(1.-tuck))
+		var shoe:=turn*Basis(Vector3.RIGHT,-toe_down)
 		a.orient("Shoe"+suffix,shoe)
 		a.orient("Toe"+suffix,shoe)
 	var left:=shoulders-side*.231
@@ -185,9 +206,11 @@ func apply(a):
 		# Interpolating the hip and knee rotations can otherwise arc a
 		# shoe below its support surface during toe-off or the last step.
 		var lift:=0.
-		for bone in ["ShoeL","ShoeR","ToeL","ToeR"]:
-			var floor_y:=W.FLOOR if bone.begins_with("Shoe") else .035
-			lift=maxf(lift,floor_y-rig.get_bone_global_pose(a.bones[bone]).origin.y)
+		for bone in ["ShoeL","ShoeR"]:
+			var shoe_index:int=a.bones[bone]
+			var pose:=rig.get_bone_global_pose(shoe_index)
+			var rotation:Basis=pose.basis*a.rest[shoe_index].transposed()
+			lift=maxf(lift,shoe_height(rotation)-pose.origin.y)
 		if lift>0.:
 			var index:int=a.bones["Hip"]
 			rig.set_bone_pose_position(index,rig.get_bone_pose_position(index)+Vector3.UP*lift)

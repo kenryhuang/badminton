@@ -294,6 +294,10 @@ func approach(i:int,radius:float,dt:float):
 			var idx:int=a.bones["ShoeR"]
 			var rot:Basis=a.rig.get_bone_global_pose(idx).basis*a.rest[idx].transposed()
 			var base:Vector3=a.to_global(bone("ShoeR")+rot*Vector3(0,-.11,.085))
+			var knee:=bone("CalfR")
+			var flex:=rad_to_deg((bone("ThighR")-knee).angle_to(bone("ShoeR")-knee))
+			check(flex>90. and flex<=140.1,"overextended or folded plant"+label)
+			check((bone("ShoeR")-knee).dot(w.reach)>0.,"ankle behind knee"+label)
 			if heel==Vector3.ZERO: heel=base
 			check(absf(base.y)<.003 and heel.distance_to(base)<.008,"heel slide or penetration"+label)
 			heel_first=heel_first or bone("ToeR").y>.066
@@ -379,6 +383,7 @@ func finish_drill(i:int,jump:bool,queued:bool):
 	if i<2:
 		var foot:Vector3=a.to_global(bone("ShoeR"))
 		var hip:=bone("Hip")
+		check((bone("ShoeR")-bone("CalfR")).dot(w.reach)>0.,"knee passed the ankle at contact")
 		# Check the heel and hip at push-off, after the loaded leg has
 		# absorbed the lunge. Even a long step must release promptly.
 		check(w.push_at()>.18 and w.push_at()<.55,"lunge recovery deadline")

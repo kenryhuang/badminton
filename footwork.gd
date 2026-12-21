@@ -359,6 +359,7 @@ var base_angle:Array[float]=[0.,0.]
 var closing:=false
 var recovery:=0.
 var end_offset:=Vector3.ZERO
+var net_extension:=0.
 var elapsed_close:=0.
 var close_at_hit:=-1.
 var duration:=0.
@@ -1491,7 +1492,7 @@ func defense_feet(t:float):
 	# Start from the split ankles. The right shoe sweeps in front of
 	# the supporting leg on a cross-body save, never through its shin.
 	var outside:=across(reach)
-	var right:=reach*lerpf(.44,.65,span)+outside*.075+Vector3.UP*FLOOR
+	var right:=reach*lerpf(.58,.70,span)+outside*.075+Vector3.UP*FLOOR
 	var left:=-reach*lerpf(.35,.49,span)-outside*.085+Vector3.UP*FLOOR
 	var arc:=outside*maxf(0.,-reach.x)
 	shoes[1]=swing_foot(1,split_foot(1),right,swing_phase,.158,reach)+arc*.32*sin(PI*land)
@@ -1780,10 +1781,14 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			entry_velocity.y=maxf(entry_velocity.y,-.15)
 			end_offset=remaining
 			reach=flat(a.to_local(point))-end_offset
+			# A fixed floor mark can leave the whole reach radius to
+			# cover after stopping. Carry both feet into that last plant.
+			if point.y<.05: net_extension=clampf(reach.length()-1.20,0.,.74)
 			reach.z=minf(reach.z,-.12)
 			reach=reach.normalized()
 			var travel_left:=lead_time-maxf(0.,age-drive_start)
 			duration=minf(maxf(.22,travel_left+.018),maxf(.12,eta-.006))
+			duration+=.13*net_extension
 			# Under pressure the strings lead the right heel. A comfortable
 			# pickup can still use a grounded lunge and wait for the shuttle.
 			var slack:=eta-travel_left
@@ -1831,6 +1836,7 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 	bounce=split_bounce+takeoff*(1.-smoothstep(.0,.36,t))+lift*sin(PI*smoothstep(.0,.78 if direct_front else .74,t))
 	# Set the support foot first. The right leg passes on the outside
 	# even on the backhand side; the heel lands before the sole settles.
+	var stride:=lerpf(.69,.805,smoothstep(.1,1.3,length+net_extension))
 	for i in 2:
 		anchors[i]-=delta
 		var right:=i==1
@@ -1839,7 +1845,7 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 		var trail_start:=0. if front_passes else (.205 if left_push else .15*carry)
 		var u:=inverse_lerp(start*(1.-carry),.77,t) if right else inverse_lerp(trail_start,.60,t)
 		u=clampf(u,0.,1.)
-		var step:=reach*(.675 if right else -.51)+across(reach)*(.063 if right else -.079)
+		var step:=reach*(net_extension+(stride if right else -.51))+across(reach)*(.063 if right else -.079)
 		var goal:=end_offset+step+Vector3.UP*FLOOR
 		# The left leg is already swinging after the final crossover.
 		# Carry its clearance through instead of lifting the knee twice.

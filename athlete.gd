@@ -1031,7 +1031,7 @@ func standing_pose(dt:float,jump_planned:bool):
 				lean=lerpf(lean,-.39-.20*low,forward)
 			# Avoid stacking the reach shift and the last stride in mid-air.
 			hip-=weight_offset*.65*footwork.lunge*(1.-footwork.lunge)*foot_mix
-			var center:=weight_offset*.39+footwork.reach*.066
+			var center:=weight_offset*.39+footwork.reach*(.066+footwork.net_extension)
 			# Let the shin reach forward before loading the front knee.
 			center-=footwork.reach*(.098*footwork.heel_roll)
 			center.y=.633-.11*low+.048*footwork.heel_roll-.033*footwork.cushion
@@ -1045,6 +1045,12 @@ func standing_pose(dt:float,jump_planned:bool):
 			center-=footwork.reach*(.112*push_back)
 			center.y+=.088*push_back
 			hip=hip.lerp(center,forward)
+			# Carry the hips with the last stride even without a selected
+			# shot. Otherwise a long plant pulls the heel off the floor.
+			var socket:=hip+Vector3.RIGHT.rotated(Vector3.UP,pelvis_yaw)*.109
+			var gap:=Footwork.flat(footwork.shoes[1]-socket)
+			var stride_limit:=.61 if footwork.defense else .575+.035*smoothstep(0.,.24,footwork.recovery)
+			hip+=(gap-gap.limit_length(stride_limit))*smoothstep(.45,.80,footwork.lunge)*foot_mix
 		# Flex at the hip to avoid pulling a planted ankle off the court.
 		for i in 2:
 			var socket:=hip+Vector3.RIGHT.rotated(Vector3.UP,pelvis_yaw)*(.109 if i==1 else -.109)
@@ -1056,7 +1062,12 @@ func standing_pose(dt:float,jump_planned:bool):
 				var limit:=sqrt(.834*.834-.21)
 				hip+=(span.limit_length(limit)-span)*foot_mix
 			var span2:=span.length_squared()
-			var ceiling:=ankle.y+sqrt(maxf(.21,.834*.834-span2))
+			# Two 42 cm segments at 140 degrees leave room to brake.
+			# Lower the pelvis into a long plant without moving the heel.
+			var limit:=.834
+			if i==1:
+				limit=lerpf(limit,.84*sin(deg_to_rad(70.)),smoothstep(.55,.85,footwork.lunge))
+			var ceiling:=ankle.y+sqrt(maxf(.21,limit*limit-span2))
 			# Ease into the extension limit without lifting a planted ankle.
 			var soften:=maxf(0.,.056-absf(hip.y-ceiling))
 			var height:=minf(hip.y,ceiling)-soften*soften/(4.*.056)

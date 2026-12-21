@@ -53,6 +53,11 @@ func knee_angle()->float:
 	var knee:=bone("CalfR")
 	return rad_to_deg((bone("ThighR")-knee).angle_to(bone("ShoeR")-knee))
 
+func check_plant(tag:String):
+	var front:=(bone("ToeR")-bone("ShoeR")).slide(Vector3.UP).normalized()
+	check((bone("ShoeR")-bone("CalfR")).dot(front)>0.,"knee ahead of ankle "+tag)
+	check(knee_angle()>90. and knee_angle()<=140.1,"plant angle "+tag)
+
 func take(kind:int,x:float,z:float,code:=KEY_J,team:=0,auto:=false,dt:=DT):
 	feed(kind,x,z,team,auto)
 	var start:Vector3=a.reach_center()
@@ -96,6 +101,7 @@ func take(kind:int,x:float,z:float,code:=KEY_J,team:=0,auto:=false,dt:=DT):
 		g.tick(dt,dt)
 		elapsed+=dt
 	check(elapsed>=.025 and elapsed<=.07,"heel timing "+tag)
+	check_plant(tag)
 	print(tag," step ",stride," heel delay ",elapsed)
 	trials+=1
 
@@ -173,10 +179,12 @@ func drill(number:int,code:int,auto:bool):
 	var knee:=knee_angle()
 	var hip:=bone("Hip")
 	check(absf(heel.y)<.004 and bone("ShoeR").y>.12,"heel first "+tag)
+	check(knee>=130. and knee<=140.1,"deep lunge angle "+tag)
 	check((bone("ShoeR")-bone("ShoeL")).dot(w.reach)>1. and (bone("ShoeR")-hip).dot(w.reach)>.50,"right lunge "+tag)
 	for i in 12:
 		g.tick(DT,DT)
 		check(heel.distance_to(heel_point())<.007,"heel slide "+tag)
+		check_plant(tag)
 	check(bone("ShoeR").y<.113 and knee_angle()<knee-12.,"knee braking "+tag)
 	check(hip.y-bone("Hip").y>.04 and (bone("Hip")-hip).dot(w.reach)>.045,"no weight transfer "+tag)
 	for i in 80: g.tick(DT,DT)
@@ -441,7 +449,15 @@ func front_pickup(side:int,code:int,practice:bool):
 		if route.closing and a.prep>.75: prepared=true
 	check(prepared and route.struck and g.rally==1,"net preparation"+tag)
 	check(heel_point().y>.005 and a.to_global(a.sweet_spot).distance_to(g.start)<.005,"net interception"+tag)
-	for i in 14: g.tick(F.DT,F.DT)
+	var landed:=false
+	for i in 30:
+		g.tick(F.DT,F.DT)
+		if not landed and heel_point().y<.001:
+			check(i<14 and bone("ShoeR").y>.12,"net heel first"+tag)
+			check(knee_angle()>=130.,"net lunge underextended"+tag)
+			landed=true
+		if landed: check_plant(tag)
+	check(landed,"net plant missing"+tag)
 	check(heel_point().y<.004,"net heel landing"+tag)
 	trials+=1
 
@@ -457,6 +473,18 @@ func low_feed(x:float,z:float,lag:float,kind:=F.SLICE):
 	g.ball=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.6)
 	g.plan(kind)
 	for i in roundi(lag/F.DT): g.tick(F.DT,F.DT)
+
+func check_dive_feet(t:float):
+	for side in ["L","R"]:
+		var index:int=a.bones["Shoe"+side]
+		var shoe:Transform3D=a.rig.get_bone_global_pose(index)
+		var rotation:Basis=shoe.basis*a.rest[index].transposed()
+		var shin:=bone("Calf"+side)-shoe.origin
+		var angle:=rad_to_deg(shin.angle_to(-rotation.z))
+		check(angle>=60.,"folded diving ankle "+side)
+		check((shoe.origin+rotation*Vector3(0,-.095,-.218)).y>-.001,"toe under court "+side)
+		if t>=0. and t<=.29:
+			check(rotation.z.y>.98 and absf(angle-90.)<5.,"prone shoe angle "+side)
 
 func diving_saves():
 	for shot in [KEY_K,KEY_L,KEY_J]:
@@ -480,6 +508,8 @@ func diving_saves():
 				check(a.to_global(a.sweet_spot).distance_to(g.start)<.008,"dive missed the strings")
 				check(a.struck_kind==(F.BLOCK if shot==KEY_K else F.DRIVE),"illegal diving return")
 			if dive.age<dive.opening: check(a.position==dive.origin,"slid before pushing off")
+			if dive.age>dive.opening and dive.age<=dive.impact+.83:
+				check_dive_feet(dive.age-dive.impact)
 			if dive.age>dive.impact+.20 and dive.age<dive.impact+.29:
 				landed=true
 				check(bone("Hip").y<.23 and bone("Head").y<.38,"body did not land")
