@@ -104,6 +104,7 @@ var candidates:Array=[]
 var drive_samples:Array=[]
 var defense_samples:Array=[]
 var incoming_smash:=false
+var low_rescue:=false
 var ai_drive:=false
 var timing_points:Array=[]
 var timing_choice:=-1
@@ -393,6 +394,7 @@ func jump_base(i:int)->float:
 	return 2.37+height_delta(i)
 
 func one_step_return(i:int)->bool:
+	if i==0 and players[0].dive!=null and not players[0].dive.struck: return true
 	var w=players[i].footwork
 	return w.defense and w.active and not w.struck
 
@@ -417,6 +419,11 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,st
 			base=sqrt(base*base+rebound*rebound)
 		base=minf(base,F.defense_speed_limit(origin,kind,strength))
 	if hand==BACKHAND and kind<F.SERVE: base*=BACKHAND_SPEED
+	if i==0 and players[0].dive!=null and not players[0].dive.struck:
+		# A prone pickup must clear the tape even on a tap. Limit its
+		# carry to a defensive block or a short drive.
+		var limit:=F.defense_speed_limit(origin,kind,1.)
+		return limit*lerpf(.68,.92,strength)
 	return base*Stamina.power_factor(stamina_ratio(i),kind)
 
 func reset(keep_stamina:=false):
@@ -534,6 +541,9 @@ func clear_choice(keep_route:=false,keep_directions:=false):
 	drill_charge_key=0
 
 func cancel_shot(resume_movement:bool):
+	if receiver==0 and players[0].dive!=null:
+		clear_choice(true)
+		return
 	# Outgoing shots can return to walking. When receiving, consume the
 	# old aim so that only a new direction can initiate another approach.
 	if phase==PLAY and receiver==0: sound_sent=false
@@ -585,6 +595,8 @@ func start_aim():
 		adjust_angle(key,0.0)
 
 func begin_charge(which:int):
+	if phase==PLAY and players[0].dive!=null:
+		if players[0].dive.age>=players[0].dive.impact or which not in [2,3]: return
 	# Re-selecting a control stroke before push-off restores the ground
 	# trajectory without replaying the start or moving a planted foot.
 	if jump_order and slot!=which and not close_ball and receiver==0:
@@ -613,7 +625,7 @@ func begin_charge(which:int):
 				set_contact(timing_default)
 			manual_intercept()
 			plan_timing()
-		selected=F.choose(slot,intercept,expected_velocity)
+		selected=player_shot(intercept,expected_velocity)
 		resolve_jump()
 
 func _notification(what):
@@ -711,6 +723,7 @@ func ai_split_delay()->float:
 
 func needs_support(index:int)->bool:
 	var a=players[index]
+	if a.dive!=null: return true
 	if landing_jump(a): return true
 	var w=a.footwork
 	if index==0 and inspecting_split(): return false
@@ -989,11 +1002,35 @@ func try_defense(index:int)->bool:
 		foot_phase=FootPhase.SPLIT
 	return true
 
+func try_dive()->bool:
+	if not low_rescue or close_ball or jump_order or inspecting_split(): return false
+	var a=players[0]
+	if a.dive!=null or landing_jump(a) or waiting_to_land: return false
+	var pick:=Athlete.Dive.pick(self)
+	if pick.is_empty(): return false
+	if slot>=0 and slot not in [2,3]: clear_choice(true)
+	set_contact(pick)
+	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,defense_opening(0))
+	route_start=a.position
+	destination=a.position+a.dive.axis*a.dive.travel
+	route_name="鱼跃 · K / L"
+	round_head=false
+	planned_hand=BACKHAND if a.dive.axis.x<-.2 else FOREHAND
+	a.hand=planned_hand
+	foot_phase=FootPhase.SPLIT
+	return true
+
+func player_shot(p:Vector3,v:Vector3)->int:
+	if players[0].dive!=null and not players[0].dive.struck:
+		return F.DRIVE if slot==3 else F.BLOCK
+	return F.choose(maxi(0,slot),p,v)
+
 func begin_route(index:int,landing_target:=false):
 	if multi and index==1:
 		multi.plan_coach(self)
 		return
 	var a=players[index]
+	if index==0 and not landing_target and try_dive(): return
 	if not landing_target and try_defense(index): return
 	var delta:Vector3=Athlete.Footwork.flat(landing-a.reach_center())*a.side
 	var jumping:=delta.x>0.
@@ -1342,6 +1379,7 @@ func _input(event):
 					read_direction(key)
 					if wrong_step==null and queued_wrong_key==0: steer_keys.erase(key)
 					begin_charge(SLOTS.find(pending))
+					if slot<0: return
 					power=held/CHARGE_SECONDS
 					charging=not released
 					return
@@ -1490,7 +1528,7 @@ func update_aim_preview(dt:float):
 	preview_wait=1.0/30
 	var serving:=phase==READY
 	var origin:Vector3=ball.p if serving else intercept
-	var kind:=F.choose(slot,intercept,expected_velocity)
+	var kind:=player_shot(intercept,expected_velocity)
 	var strength:=power
 	if serving:
 		kind=F.SHORT if (serve_short if serve_clock>=0 else slot==2) else F.SERVE
@@ -1538,6 +1576,7 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	last_jump=(jump_order if index==0 else a.footwork.china_jump) and a.position.y>.12
 	if index==0: jump_order=false
 	a.strike(origin,h,kind,force_ratio,vector)
+	if a.dive!=null: a.dive.struck=true
 	if not sound_sent: play_impact(kind,force_ratio,last_jump)
 	sound_sent=false
 	phase=PLAY
@@ -1859,6 +1898,7 @@ func start_approach(hold_split:=false):
 
 func plan(incoming_kind:=-1):
 	incoming_smash=incoming_kind==F.SMASH
+	low_rescue=receiver==0 and incoming_kind in [-1,F.SMASH,F.KILL,F.DROP,F.SLICE,F.BLOCK,F.NET,F.CROSS,F.DRIVE]
 	rear_key_age=INF
 	rear_chord=false
 	return_requested=false
@@ -1966,7 +2006,7 @@ func plan(incoming_kind:=-1):
 			if close_ball and needs_support(0) and not waiting_to_land: wait_for_standing_shot()
 			lock_stance()
 		resolve_jump()
-	selected=F.choose(maxi(0,slot),intercept,expected_velocity)
+	selected=player_shot(intercept,expected_velocity) if receiver==0 else F.choose(maxi(0,slot),intercept,expected_velocity)
 	if receiver==1:
 		waiting_to_land=needs_support(1)
 		if not waiting_to_land: begin_route(1)
@@ -2320,6 +2360,7 @@ func plan_stance(hand:int):
 # a forecast of the feet or a hand-dependent horizontal cutoff.
 func in_reach(index:int,p:Vector3,rise:float)->bool:
 	var a=players[index]
+	if a.dive!=null: return a.dive.can_hit(p)
 	if p.z*a.side<.22 or p.y<.19 or p.y-rise>(NORMAL_REACH if index==0 else 2.67)+height_delta(index): return false
 	return a.covers(p)
 
@@ -2354,6 +2395,7 @@ func lock_stance():
 	if not on_route(): round_head=wants_round_head(players[0],locked_hand)
 	# Late key-down still requires an actual forward swing.
 	earliest_hit=ball.elapsed+delay+FORWARD_SWING
+	if players[0].dive!=null: return
 	if earliest_hit>meet:
 		for sample in candidates:
 			if sample[2]>=earliest_hit:
@@ -2421,6 +2463,7 @@ func plan_timing():
 	timing_points.clear()
 	timing_choice=-1
 	timing_default=[]
+	if players[0].dive!=null: return
 	if slot<0 or jump_order or waiting_to_land or (split_only and not multi) or sound_sent: return
 	if on_route() and players[0].footwork.defense: return
 	timing_default=[intercept,expected_velocity,meet]
@@ -2518,9 +2561,10 @@ func movement(dt:float):
 	if receiver==0:
 		if slot>=0:
 			lock_stance()
-		selected=F.choose(maxi(0,slot),intercept,expected_velocity)
+		selected=player_shot(intercept,expected_velocity)
 	for i in 2:
 		var a=players[i]
+		if a.dive!=null: continue
 		var mark:Vector3=a.position
 		var rate:=run_speed(i)
 		# update_jump owns the root through touchdown and braking. Keep
@@ -2638,7 +2682,8 @@ func return_ball():
 	var h:=locked_hand if receiver==0 else planned_hand
 	if not in_reach(receiver,p,a.position.y): return
 	if receiver==0:
-		fire(0,F.choose(slot,p,ball.v),h,power)
+		if a.dive!=null and slot not in [2,3]: return
+		fire(0,player_shot(p,ball.v),h,power)
 		return
 	var choice:=ai_stroke(p,ball.v)
 	fire(1,choice[0],h,choice[1],choice[2],choice[3])
@@ -2667,6 +2712,9 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 
 func finish(fault:bool,reason:String):
 	# Scoring ends immediately. A late defensive push still needs to land.
+	var player=players[0]
+	if receiver==0 and player.approaching and player.dive==null and player.footwork.active and not player.footwork.china_jump:
+		player.missed_reach=player.time_to<.30 and player.target.y<1.95
 	if receiver==0 and not assist and (not split_only or multi!=null):
 		var w=players[0].footwork
 		var step=players[0].adjustment
@@ -2725,6 +2773,11 @@ func seconds_to_contact()->float:
 	return maxf(0.,maxf(earliest_hit,meet)-ball.elapsed-delay)/playback_rate()
 
 func tick(dt:float,wall_dt:float=-1):
+	var dive=players[0].dive
+	if dive!=null:
+		dive.advance(players[0],dt)
+		if receiver==0 and phase==PLAY and not dive.struck and dive.age>=dive.opening:
+			foot_phase=FootPhase.TRAVEL
 	if multi and phase==READY:
 		multi.prepare_feed(self,dt)
 		return
@@ -2764,6 +2817,7 @@ func tick(dt:float,wall_dt:float=-1):
 	var capture:=not multi and (phase==PLAY or (phase==READY and serve_clock>=0))
 	# Either player's landing can outlast the point, including a fault.
 	if phase==OVER and not multi:
+		if dive!=null or players[0].missed_reach: capture=true
 		for a in players:
 			if (a.landing_span>0. or a.footwork.defense) and a.strike_age<maxf(.51,a.footwork.landing_ready):
 				capture=true
@@ -2907,7 +2961,7 @@ func cue_impact(dt:float,wall_dt:float):
 	var receiving=players[receiver]
 	var rise:float=jump_height if receiver==0 and jump_order else receiving.position.y
 	if waiting_to_land or receiving.recovering_backhand() or wrong_step!=null or not in_reach(receiver,intercept,rise): return
-	var kind:int=receiving.kind if receiver==1 else F.choose(slot,intercept,expected_velocity)
+	var kind:int=receiving.kind if receiver==1 else player_shot(intercept,expected_velocity)
 	var strength:float=receiving.effort if receiver==1 else power
 	if receiver==0 and charging: strength=minf(1.,power+eta/CHARGE_SECONDS)
 	var jumping:bool=jump_order if receiver==0 else receiving.footwork.china_jump

@@ -263,6 +263,9 @@ func feed_mark()->Vector3:
 
 func prepare_feed(g,dt:float):
 	if mode==MENU: return
+	if g.players[0].dive!=null:
+		g.players[0].pose(dt)
+		return
 	delay=maxf(0.,delay-dt)
 	g.update_jump(dt)
 	var coach=g.players[1]

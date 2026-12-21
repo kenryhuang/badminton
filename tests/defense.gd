@@ -445,12 +445,107 @@ func front_pickup(side:int,code:int,practice:bool):
 	check(heel_point().y<.004,"net heel landing"+tag)
 	trials+=1
 
+func low_feed(x:float,z:float,lag:float,kind:=F.SLICE):
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=false
+	a=g.players[0]
+	a.position=Vector3(-x,0.,z)
+	a.serving=false
+	a.pose(0.)
+	g.ball=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.6)
+	g.plan(kind)
+	for i in roundi(lag/F.DT): g.tick(F.DT,F.DT)
+
+func diving_saves():
+	for shot in [KEY_K,KEY_L,KEY_J]:
+		low_feed(-2.4 if shot==KEY_L else 2.4,3.4,.22)
+		check(a.dive==null,"manual dive without direction")
+		tap(KEY_A if shot==KEY_L else KEY_D)
+		var dive=a.dive
+		check(dive!=null and g.intercept.y<.88,"no low diving rescue")
+		if dive==null: return
+		tap(KEY_O)
+		tap(KEY_I)
+		tap(KEY_SPACE)
+		check(g.slot<0 and not g.jump_order,"overhead or jump during a dive")
+		tap(shot)
+		var landed:=false
+		var dt:=DT if shot==KEY_L else F.DT
+		for i in 420:
+			var before:bool=dive.struck
+			g.tick(dt,dt)
+			if not before and dive.struck:
+				check(a.to_global(a.sweet_spot).distance_to(g.start)<.008,"dive missed the strings")
+				check(a.struck_kind==(F.BLOCK if shot==KEY_K else F.DRIVE),"illegal diving return")
+			if dive.age<dive.opening: check(a.position==dive.origin,"slid before pushing off")
+			if dive.age>dive.impact+.20 and dive.age<dive.impact+.29:
+				landed=true
+				check(bone("Hip").y<.23 and bone("Head").y<.38,"body did not land")
+				check(g.needs_support(0) and not g.in_reach(0,a.position+Vector3.UP,0.),"prone second hit")
+			if a.dive==null: break
+			check(bone("WristR").y>.035 and bone("Grip").y>.035,"arm below court")
+		check(landed and a.dive==null and bone("Hip").y>.7,"failed to stand up")
+		check(dive.struck==(shot!=KEY_J),"missed K/L or allowed a diving clear")
+	low_feed(2.4,4.,.14)
+	var height:float=a.height_m
+	a.height_m=1.60
+	tap(KEY_D)
+	check(a.dive==null,"ignored height limit")
+	a.height_m=height
+	low_feed(2.4,4.,.14)
+	tap(KEY_D)
+	check(a.dive!=null,"taller player lost reachable dive")
+	low_feed(2.4,5.8,.29)
+	tap(KEY_D)
+	tap(KEY_K)
+	check(a.dive==null and g.on_route(),"unbounded dive")
+	var first_step:=false
+	var origin:Vector3=a.position
+	var previous:Vector3=a.to_global(bone("Hip"))
+	for i in 150:
+		g.tick(F.DT,F.DT)
+		var hip:Vector3=a.to_global(bone("Hip"))
+		if a.Footwork.flat(a.to_global(bone("ShoeR"))-origin).length()>.46: first_step=true
+		if not first_step: check(a.Footwork.flat(hip-origin).length()<.35,"trunk led a distant reach")
+		check(hip.distance_to(previous)<.065,"hips snapped during a missed pickup")
+		previous=hip
+	check(first_step and g.rally==0,"missed step reached an impossible ball")
+	low_feed(2.4,3.4,.22,F.CLEAR)
+	tap(KEY_D)
+	check(a.dive==null,"dove at a high clear")
+	low_feed(2.4,3.4,.22)
+	tap(KEY_A)
+	check(a.dive==null and g.wrong_step!=null,"wrong key granted a dive")
+	# Four-line practice, straight smash to the right with the player off base.
+	g.start_multi(6)
+	g.multi.bag.assign([1])
+	g.multi.choose_feed()
+	a.position=Vector3(-1.6,0.,3.45)
+	g.ball.p=g.multi.source
+	g.fire(1,F.SMASH,1,.6)
+	tap(KEY_RIGHT)
+	tap(KEY_L)
+	var rescue=a.dive
+	check(rescue!=null,"four-line smash did not trigger a dive")
+	if rescue!=null:
+		for i in 410:
+			g.tick(F.DT,F.DT)
+			if a.dive==null: break
+			check(g.multi.feeds==1,"new feed during recovery")
+		check(rescue.struck and a.struck_kind==F.DRIVE and a.dive==null,"practice dive failed")
+	g.multi=null
+	g.split_only=false
+	g.reset()
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
+	diving_saves()
 	for x in [-2.3,2.3]:
 		take(F.DRIVE,x,3.5)
 		take(F.SMASH,x,3.5,KEY_K,0,false,F.DT)

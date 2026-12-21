@@ -171,11 +171,12 @@ func draw_training(live:bool,incoming:bool):
 	else:
 		panel(494,26,452,62)
 		var top:String=m.label+"    "+("自动跑位" if g.assist else "方向键启动") if incoming else "回动准备"
-		if not live: top=(m.feedback+"    " if m.feedback!="" else "")+"下球  %.1f s"%m.delay
+		if g.players[0].dive!=null: top="鱼跃救球" if incoming else g.last
+		elif not live: top=(m.feedback+"    " if m.feedback!="" else "")+"下球  %.1f s"%m.delay
 		elif not incoming: top=g.last+"    "+(m.feedback if not m.valid else "回动准备")
 		txt(720,65,top,22,LIME if live or m.feedback in ["","回球成功"] else RED,false,true)
 	panel(494,96,452,40)
-	txt(720,123,m.hint(),18,CYAN,false,true)
+	txt(720,123,dive_hint() if g.players[0].dive!=null else m.hint(),18,CYAN,false,true)
 	panel(30,680,294,100)
 	txt(47,708,"1–8 切换项目     R 重新开始",16)
 	txt(47,735,("N 左右换点     " if m.fixed() else "V 慢放     ")+"M "+("自动跑位" if g.assist else "手动跑位"),16,PALE)
@@ -280,6 +281,11 @@ func draw_score():
 			txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)
 			stamina_bar(i,y+10,186)
 
+func dive_hint()->String:
+	var d=game.players[0].dive
+	if d.age<d.impact: return "鱼跃救球    K 挡网    L 平抽"
+	return "落地起身    %.1f 秒"%maxf(0.,d.impact+d.RECOVERY-d.age)
+
 func draw_match_panels(ready:bool,live:bool,incoming:bool):
 	var g=game
 	if g.split_only and ready and g.serve_clock<0:
@@ -298,6 +304,9 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 	elif ready:
 		panel(514,26,412,60)
 		txt(720,64,"我方发球中" if g.server==0 else "对手发球中",20,CYAN,false,true)
+	elif live and g.players[0].dive!=null:
+		panel(514,26,412,60)
+		txt(720,64,dive_hint(),20,LIME,false,true)
 	elif live and g.slot>0:
 		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O"][g.slot]+"  预备"
 		charge_meter(shot,"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
@@ -367,6 +376,14 @@ func draw_footwork(incoming:bool,y:int):
 		label="本分结束"
 		stage="玩家得分" if g.winner==0 else "对手得分"
 		detail=g.result
+	elif a.dive!=null:
+		var d=a.dive
+		label="鱼跃救球"
+		stage="开合蹬地" if d.age<d.opening else "伸拍前扑"
+		detail="预计触球高度   %.2f m"%d.target.y
+		if d.age>=d.impact:
+			stage="落地缓冲" if d.age-d.impact<.28 else "撑地起身"
+			detail="距站稳   %.2f s"%(d.impact+d.RECOVERY-d.age)
 	elif incoming:
 		var waiting:bool=g.foot_phase in [g.FootPhase.WAIT,g.FootPhase.FREE]
 		var delta:Vector3=g.landing-(a.reach_center() if waiting else g.route_start)
@@ -636,18 +653,27 @@ func corner_controls(incoming:bool):
 		if locked: hand_label+="锁定" if g.round_head else "已锁定"
 		names=(FRONT if front else MID).duplicate()
 		for i in names.size(): names[i]=F.NAMES[F.choose(i+1,g.intercept,g.expected_velocity)]
+	var diving:bool=g.players[0].dive!=null
+	if diving:
+		label="鱼跃"
+		hand_label="仅限下手球"
+		names=["","挡网","平抽","",""]
 	panel(30,661,242,120)
 	txt(42,683,label,15,CYAN)
 	txt(96,683,hand_label,14,LIME if locked else PALE)
-	if g.phase==g.PLAY and g.slot>0:
+	if g.phase==g.PLAY and g.slot>0 and not diving:
 		txt(200,683,"近球 空格跳",14,LIME if g.jump_order or g.close_jump else PALE)
 	for j in names.size():
-		var x:=42+113*(j%2)
-		var y:=693+26*floori(j/2.0)
+		if names[j]=="": continue
+		var cell:=j-1 if diving else j
+		var x:=42+113*(cell%2)
+		var y:=693+26*floori(cell/2.0)
 		var active:bool=(incoming or g.charging) and g.slot==j+1
 		small_key(x,y,["J","K","L","I","O"][j],active)
 		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
-	if g.slot>=0 and g.serve_clock<0.:
+	if diving:
+		txt(42,761,"WASD 瞄准" if g.aiming() else "伸拍救球" if g.players[0].dive.age<g.players[0].dive.impact else "起身后可再次移动",14,PALE)
+	elif g.slot>=0 and g.serve_clock<0.:
 		txt(155,761,"左 Shift 取消",14,LIME)
 	else:
 		txt(155,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位",14,PALE)
@@ -748,6 +774,7 @@ func aim_overlay(y:int,valid:bool,tint:Color):
 
 func draw_jump(y:int):
 	var g=game
+	if g.players[0].dive!=null: return
 	var incoming:bool=g.phase==g.PLAY and g.receiver==0
 	var title:="等待来球"
 	var available:=false

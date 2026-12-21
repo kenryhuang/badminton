@@ -1,5 +1,8 @@
 extends Node3D
 const Footwork=preload("res://footwork.gd")
+const Dive=preload("res://dive.gd")
+var dive:Dive
+var missed_reach:=false
 var footwork:=Footwork.new()
 var adjustment:Footwork.Adjustment
 var adjustment_weight:=0.
@@ -208,6 +211,8 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	dive=null
+	missed_reach=false
 	adjustment=null
 	recovery=Recovery.new()
 	net_reach_time=0.
@@ -328,6 +333,7 @@ func lateral_drive(p:Vector3)->bool:
 	return p.x>.38 and p.y>=1.18 and absf(p.z)<.66
 
 func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool,outgoing:=Vector3.ZERO):
+	missed_reach=false
 	var choose_drive:=not approaching or time_to>=.19 or kind!=shot or hand!=h
 	planned_direction=global_basis.inverse()*outgoing.normalized()
 	hand=h
@@ -343,6 +349,13 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 	effort=strength
 	high=target.y>1.80
 	time_to=maxf(0,until) if committed else maxf(.2,until)
+	if footwork.active and not footwork.struck and not jump_active and not footwork.china_jump:
+		# A late contact cannot drag the trunk past the split. Prepare the
+		# arm, but only release the stroke as the legs close the distance.
+		var gap:=Footwork.flat(to_local(point)-weight_offset)
+		if gap.length()>reach_radius:
+			var remaining:float=(gap.length()-reach_radius)/STEP_SPEED
+			time_to=maxf(time_to,remaining+maxf(0.,footwork.drive_start-footwork.age))
 	# The guard may start during the split. A loaded overhead needs
 	# more preparation than a compact interception; preserve the final
 	# 100 ms release and shorten the setup on a late, moving contact.
@@ -664,11 +677,21 @@ func recovering_backhand()->bool:
 	return footwork.back_turn_at>0. and strike_age<footwork.landing_ready
 
 func pose(dt:float,jump_planned:=false):
+	standing_pose(dt,jump_planned)
+	if dive!=null: dive.apply(self)
+
+func standing_pose(dt:float,jump_planned:bool):
 	clock+=dt
 	# Preserve the exact contact pose for the physics step which hit the ball.
 	var back_landing:=recovering_backhand()
 	var follow:=back_landing or (strike_age<.515 and not (approaching and time_to<.22))
 	var t:float=strike_age if follow else (-time_to if approaching else -1.0)
+	if missed_reach and not follow:
+		# A miss still has momentum. Unload the reaching arm and hips
+		# while the final step settles, even after scoring has stopped.
+		t=-time_to
+		time_to+=dt*1.6
+		if time_to>=.4: missed_reach=false
 	# The first frame of a second split still belongs to the balanced
 	# plant. Blend into a late pickup instead of snapping the hips forward.
 	if approaching and not follow and footwork.replant and footwork.age<footwork.split_time:
@@ -677,6 +700,10 @@ func pose(dt:float,jump_planned:=false):
 	stroke_time=t
 	stroke_hand=h
 	var point:=hit if follow else target
+	if (approaching or missed_reach) and not follow and footwork.active and not footwork.china_jump:
+		var bounded:=Footwork.flat(point-weight_offset).limit_length(reach_radius)+weight_offset
+		point.x=bounded.x
+		point.z=bounded.z
 	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
 	var power:=struck_power if follow else effort
 	var style:=Stroke.family(point,shot)
@@ -1170,6 +1197,11 @@ func pose(dt:float,jump_planned:=false):
 		var extension:=maxf(0.,extra.length()-(Stroke.ARM+Stroke.LENGTH-.012))
 		var limit:=maxf(.23+.65*reach_weight,minf(.26,extension))
 		var shift:=extra.normalized()*clampf(extension,0.,limit)*drive
+		if (approaching or missed_reach) and not follow and footwork.active and not footwork.china_jump:
+			# Keep the pelvis between the supports during a missed reach.
+			var support:=Footwork.flat(footwork.shoes[1]-footwork.shoes[0])
+			var allowance:=.065+.12*footwork.lunge
+			shift=shift.limit_length(allowance*minf(1.,support.length()/.55))
 		lunge+=Vector3(shift.x,0,shift.z)*reach_weight
 		hip+=shift
 		shoulders+=shift
