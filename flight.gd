@@ -38,13 +38,13 @@ var peak := 0.0
 # A gameplay approximation of the extra downward bend from a cut.
 # Apply it continuously, including before the tape and in predictions.
 var cut:=0.
-var slice_brake:=0.
+var slice_lane:=0.
 
 func _init(origin:Vector3, velocity:Vector3, slice_force:=0.):
 	cut=clampf(slice_force,0.,1.)
-	# Horizontal damping in 1/s. Match the steeper launch speed curve
-	# above half charge without slowing the initial flight to the tape.
-	slice_brake=11.*cut+3.4*maxf(0.,cut-.5)
+	# Signed distance along the lane, also for cross-court slices.
+	if cut>0. and absf(velocity.z)>.001:
+		slice_lane=Vector2(velocity.x,velocity.z).length()/velocity.z
 	p=origin
 	v=velocity
 	peak=p.y
@@ -52,21 +52,22 @@ func _init(origin:Vector3, velocity:Vector3, slice_force:=0.):
 static func tape(x:float)->float:
 	return Court.height(x)
 
-# Ease in over the first 12 cm beyond the tape, in either court.
-# Only the horizontal motion is braked. The shuttle keeps dropping.
+# Spread the cut over the approach and descent. Quadratic resistance
+# eases off as the shuttle slows, leaving forward carry through landing.
 func slice_drag(z:float,velocity:Vector3)->Vector3:
-	var gain:=smoothstep(0.,.12,z*signf(velocity.z))
-	return Vector3(velocity.x,0.,velocity.z)*(slice_brake*gain)
+	var gain:=smoothstep(-2.8,.6,z*slice_lane)
+	var horizontal:=Vector3(velocity.x,0.,velocity.z)
+	return horizontal*(.71*cut*gain*horizontal.length())
 
 func step()->void:
 	if landed or hit_net: return
 	var start:=p
 	var acceleration:=GRAV*(1.+cut)
 	var first:=acceleration-K*v.length()*v
-	if slice_brake>0.: first-=slice_drag(p.z,v)
+	if cut>0.: first-=slice_drag(p.z,v)
 	var mid:=v+first*(.5*DT)
 	var change:=acceleration-K*mid.length()*mid
-	if slice_brake>0.: change-=slice_drag(p.z+mid.z*.5*DT,mid)
+	if cut>0.: change-=slice_drag(p.z+mid.z*.5*DT,mid)
 	p+=mid*DT
 	v+=change*DT
 	elapsed+=DT
@@ -184,6 +185,22 @@ static func net_pitch(origin:Vector3,yaw:float,speed:float,clearance:float,cut:=
 			slope=distance/(2.*drop)
 			break
 		slope=2.*(rise+drop)/(distance+sqrt(disc))
+	if cut>0.:
+		# The extra drag now starts before the tape. Refine the launch
+		# slope against the same flight model, keeping speed and yaw fixed.
+		var previous:=slope
+		var previous_height:=0.
+		for i in 2:
+			var probe=new(origin,Vector3(sin(yaw),slope,-signf(origin.z)*cos(yaw)).normalized()*speed,cut)
+			while probe.net_height<0. and not probe.landed and probe.elapsed<3.: probe.step()
+			if probe.net_height<0.: break
+			var error:float=rise+origin.y-probe.net_height
+			if absf(error)<.002: break
+			var response:=distance
+			if i>0: response=(probe.net_height-previous_height)/(slope-previous)
+			previous=slope
+			previous_height=probe.net_height
+			slope+=error/maxf(.5*distance,response)
 	return rad_to_deg(atan(slope))
 
 static func defense_pitch(origin:Vector3,kind:int,yaw:float,speed:float,depth:float)->float:

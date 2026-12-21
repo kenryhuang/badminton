@@ -57,13 +57,20 @@ func check_slice():
 					var f=F.shot(origin,F.SLICE,1,steer,0.,q)
 					check(f.v.length()>previous_launch,"stronger cut lost launch speed")
 					previous_launch=f.v.length()
+					while f.p.z>1. and f.elapsed<3. and not f.landed: f.step()
+					var approach:float=Vector2(f.v.x,f.v.z).length()
 					while f.net_height<0. and f.elapsed<3. and not f.landed: f.step()
 					var at:float=f.elapsed
+					var crossing:float=Vector2(f.v.x,f.v.z).length()
 					finish(f)
 					var tag:=" y %.2f z %.1f aim %.2f charge %.2f"%[y,z,steer,q]
 					check(f.landed and f.net_height>1.55 and f.net_height<1.8,"slice clearance"+tag)
 					check(-f.p.z<last_depth and -f.p.z>.35,"slice depth"+tag)
 					check(f.elapsed-at<last_time and -f.v.y>last_speed,"slice drop rate"+tag)
+					if q>=.5:
+						var forward:float=Vector2(f.v.x,f.v.z).length()
+						check(crossing<approach*.70,"slice braking started too late"+tag)
+						check(forward<crossing*.65 and forward>-.20*f.v.y,"slice stalled or carried through"+tag)
 					last_depth=-f.p.z
 					last_time=f.elapsed-at
 					last_speed=-f.v.y

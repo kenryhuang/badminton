@@ -48,8 +48,7 @@ func slice_targets():
 	var m=g.multi
 	for mode in [M.DROPS,M.FOUR,M.SIX]:
 		m.mode=mode
-		for side in [-1.,1.]:
-			var origin:=Vector3(side*1.97,2.4,5.45)
+		for origin in [Vector3(-1.97,2.4,5.45),Vector3(1.97,2.4,5.45),Vector3(2.,3.1,2.2)]:
 			var previous_speed:=0.
 			var previous_depth:=INF
 			for q in [0.,.25,.5,.75,1.]:
@@ -59,16 +58,23 @@ func slice_targets():
 				previous_speed=f.v.length()
 				while not f.landed and not f.hit_net and f.elapsed<3.: f.step()
 				check(f.landed and f.p.distance_to(target)<.05,"slice missed training marker")
+				check(Vector2(f.v.x,f.v.z).length()>-.20*f.v.y,"guided slice stalled before landing")
 				if mode==M.DROPS: check(-f.p.z<previous_depth,"heavy slice must finish closer to the net")
 				else: check(absf(f.p.z+1.36)<.05,"slice moved fixed training target")
 				previous_depth=-f.p.z
 	m.mode=M.MENU
 
-func session(i:int):
+func session(i:int,first_lane:=-1):
 	tap(KEY_1+i-1)
 	var m=g.multi
 	check(m.mode==i and g.phase==g.READY,"select "+str(i))
 	m.rng.seed=873
+	if first_lane>=0:
+		# The first feed is drawn before the seed is set. Exercise both
+		# the straight and cross-court O, then check the following K.
+		m.bag.assign([first_lane])
+		m.choose_feed()
+		m.bag.append(1-first_lane)
 	var net:=false
 	var returns:=0
 	var prev:=0
@@ -283,7 +289,10 @@ func run():
 	g.assist=true
 	for i in range(1,9):
 		feed_set(i)
-		session(i)
+		if i==M.DROPS:
+			session(i,0)
+			session(i,1)
+		else: session(i)
 	smash_follow(-1,false)
 	smash_follow(1,true)
 	tap(KEY_3)

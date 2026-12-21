@@ -168,19 +168,22 @@ func control_cut(shot:int,strength:float)->float:
 	if shot!=F.SLICE: return 0.
 	return strength*(.70 if fixed() else 1.)
 
-# The post-tape brake changes the shape of the flight. Fit the launch
-# speed along the chosen lane using the same integrator as live play.
+# Fit the launch speed along the chosen lane with the live flight model.
+# A steep diagonal can run out of carry. Give it a little more height
+# instead of driving the launch speed up to the smash limit.
 static func guided_slice(p:Vector3,goal:Vector3,strength:float)->Vector3:
 	var yaw:=atan2(goal.x-p.x,p.z-goal.z)
 	var line:=Vector3(sin(yaw),0.,-cos(yaw))
 	var speed:=minf(F.MAX_KMH/3.6,F.launch_speed(F.SLICE,strength,p.z/cos(yaw)))
 	var velocity:=Vector3.ZERO
-	for i in 6:
-		var pitch:=deg_to_rad(F.net_pitch(p,yaw,speed,lerpf(.185,.09,strength),strength))
+	var gap:=lerpf(.185,.09,strength)
+	for i in 7:
+		var pitch:=deg_to_rad(F.net_pitch(p,yaw,speed,gap,strength))
 		velocity=(line*cos(pitch)+Vector3.UP*sin(pitch))*speed
 		var probe=F.new(p,velocity,strength)
 		while not probe.landed and not probe.hit_net and probe.elapsed<3.: probe.step()
 		if absf(probe.p.z-goal.z)<.006: break
+		gap+=.6*maxf(0.,probe.p.z-goal.z-.04)
 		speed=clampf(speed*pow(-goal.z/maxf(.1,-probe.p.z),.72),1.,F.MAX_KMH/3.6)
 	return velocity
 
@@ -317,6 +320,9 @@ func plan_coach(g)->bool:
 		var gap:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
 		if fixed() and gap>1.12: continue
 		var height:=2.37 if mode==CLEARS else (1.62 if mode==DRIVES else 1.12)
+		# Let the slice travel a little farther from the tape before
+		# the coach lifts it, leaving room for the next overhead shot.
+		if mode==DROPS and g.ball.cut>0.: height=.95
 		if fixed() and kind==F.BLOCK: height=1.52
 		var need:float=maxf(0.,gap-1.18)/g.run_speed(1)+g.ai_split_delay()
 		var cost:=absf(p.y-height)+maxf(0.,need-eta)*10.+gap*.06+eta*.025
