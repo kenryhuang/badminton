@@ -117,7 +117,7 @@ func shuffle_controls():
 	check(first!=null and first==player.adjustment,"redirected a foot in mid-air")
 	for i in 112: game.tick(DT,DT)
 	var shift:Vector3=player.position-origin
-	check(shift.distance_to(Vector3(-.65,0.,.78))<.005,"lost buffered direction or crossover")
+	check(shift.x<-.50 and shift.z>.78 and shift.length()<1.4,"lost buffered turn or rear stride")
 	# A held outward direction should shorten the last stride and stop
 	# with the shuttle still covered, including the weight transfer.
 	incoming(.2,.2)
@@ -131,7 +131,8 @@ func shuffle_controls():
 		check(player.covers(game.landing),"stride exceeded the reach circle")
 		if i==52: check(player.approach_velocity.length()<.25,"braked too late at rim")
 	key(KEY_LEFT,false)
-	check(absf(origin.x-player.position.x-.27)<.002,"held direction pushed past rim")
+	var gap:=Vector2(game.landing.x-player.position.x,game.landing.z-player.position.z)
+	check(origin.x-player.position.x>.2 and absf(gap.length()-1.47)<.002,"held direction pushed past rim")
 
 func continuous_steps():
 	for code in [KEY_D,KEY_A,KEY_S,KEY_W]:
@@ -170,7 +171,48 @@ func continuous_steps():
 		check(minimum>.3 and absf(speed)<.001,"stop between strides or drift after release")
 		check(heights.y-heights.x>.022,"missing leg compression")
 		check(slowest_hip>.35 and turn>.07,"stalled pelvis or rigid chest")
-		check(crossed==(code in [KEY_S,KEY_W]),"unexpected passing step")
+		check(crossed==(code==KEY_S),"unexpected passing step")
+
+func close_stances():
+	for code in [KEY_A,KEY_S,KEY_D,KEY_W]:
+		for chord in [false,true]:
+			incoming(.1,.1)
+			player.serving=false
+			player.position=Vector3(game.landing.x,0.,game.landing.z+(1.1 if code==KEY_W else 0.))
+			player.pose(0.)
+			game.plan()
+			var origin:Vector3=player.position
+			key(code)
+			key(code,false)
+			var step=player.adjustment
+			if step==null:
+				check(false,"no close step "+char(code))
+				continue
+			var hand:int=game.BACKHAND if code==KEY_D else game.FOREHAND
+			var planted:=0
+			for frame in 450:
+				if frame==(0 if chord else 68):
+					key(KEY_J)
+					key(KEY_J,false)
+					check(game.locked_hand==hand,"incorrect hand on "+char(code))
+				game.tick(DT,DT)
+				if game.phase!=game.PLAY or game.receiver!=0: break
+				if step.age<step.duration:
+					check(player.covers(game.landing),"lost coverage during "+char(code))
+					if step.path.left_pivot and step.path.distance>step.path.pad_end and step.path.distance<step.path.pivot_end:
+						var toe:Vector3=player.Footwork.BALL_OF_FOOT.rotated(Vector3.RIGHT,-step.path.heel_lift[0])
+						toe=shoe("L")+toe.rotated(Vector3.UP,step.heading(-1))
+						check(toe.distance_to(origin+step.path.pivot_toe)<.004,"sliding left forefoot")
+						planted+=1
+			var relative:Vector3=game.start-player.position
+			check(game.receiver==1 and player.hand==hand,"missed adjusted shot "+char(code))
+			if code in [KEY_A,KEY_S]:
+				check(planted>3 and step.path.hip_turn>.99 and step.path.shoulder_turn>.99,"missing Malay pivot")
+				check(relative.x>.25 and relative.z<-.2,"ball not in front of racket shoulder")
+			elif code==KEY_D:
+				check(player.position.x>origin.x+.5 and relative.x<-.25,"right step did not clear the backhand")
+			else:
+				check(step.forward!=null and step.forward.progress>.99 and player.position.z<origin.z-.5,"missing forward recovery stride")
 
 func exercise():
 	game=load("res://main.tscn").instantiate()
@@ -180,6 +222,7 @@ func exercise():
 	close_adjustments()
 	shuffle_controls()
 	continuous_steps()
+	close_stances()
 	for h in [-1,1]:
 		incoming(h*1.32,h*1.32)
 		player.position.z=game.landing.z

@@ -417,6 +417,9 @@ func draw_footwork(incoming:bool,y:int):
 				detail="直接选招 · 方向键调整站位"
 				if a.adjustment!=null and a.adjustment.age<a.adjustment.duration:
 					stage=["收短步幅","并步","交叉步"][a.adjustment.pattern]
+					if a.adjustment.path.left_pivot: stage="马来步转身"
+					elif a.adjustment.forward!=null: stage="向前回动"
+					elif a.adjustment.right_step: stage="向右让位"
 					detail="长按连续移动 · 松开收步"
 	elif w.defense and w.struck and a.strike_age<w.DEFENSE_PLANT:
 		stage="右脚落地"

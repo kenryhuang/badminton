@@ -1488,6 +1488,12 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	plan(kind)
 
 func stance_for(a)->int:
+	# An intentional right step can take a close ball on the backhand.
+	# Use the planned support for a direction + stroke chord too.
+	if a.side>0 and not assist and close_ball and a.adjustment!=null:
+		var step=a.adjustment
+		if step.right_step and landing.x<step.origin.x+step.offset.x-.08:
+			return BACKHAND
 	var dx:float=(landing.x-a.reach_center().x)*a.side
 	if dx>=0.: return FOREHAND
 	if dx < -ROUND_HEAD_LIMIT: return BACKHAND
@@ -1675,7 +1681,17 @@ func on_route()->bool:
 
 func close_stride(a,origin:Vector3,direction:Vector3)->Vector3:
 	var stride:=Athlete.Footwork.Adjustment.manual_stride(a,absf(direction.z)>.55)
-	var step:=manual_mark(origin,direction*stride)-origin
+	var travel:=direction*stride
+	# Use the contact, not the floor projection, for forehand clearance.
+	# Keep the requested axis dominant and never steer against it.
+	if direction.x<=0. and direction.z>=0. and meet<9.:
+		var target:=contact_stance(intercept,FOREHAND,1)-origin
+		if direction.z==0.:
+			travel.z=clampf(target.z,0.,stride*.70)
+		elif direction.x==0.:
+			travel.x=clampf(target.x,-stride*.72,0.)
+		travel=travel.limit_length(stride)
+	var step:=manual_mark(origin,travel)-origin
 	# Leave a margin for weight transfer. At the rim a diagonal can
 	# follow the circle, but a straight outward press must not reverse.
 	var gap:=Athlete.Footwork.flat(landing-origin)
@@ -1702,7 +1718,7 @@ func adjust_close(a,from_brake:bool):
 	if quick: budget=FORWARD_SWING if meet>=9. else maxf(FORWARD_SWING,meet-ball.elapsed-delay)
 	# Even without time for a step, keep the planted feet after braking.
 	if budget>.06 or from_brake:
-		var stride:=Athlete.Footwork.Adjustment.new(a,step,budget,run_speed(0),quick)
+		var stride:=Athlete.Footwork.Adjustment.new(a,step,direction,budget,run_speed(0),quick)
 		# Brake into the last plant instead of carrying speed into a blocked step.
 		stride.can_continue=budget>stride.duration+.06 and not close_stride(a,a.position+stride.offset,direction).is_zero_approx()
 		a.adjustment=stride
@@ -1873,15 +1889,19 @@ func plan(incoming_kind:=-1):
 		return_mark.z=striker.side*(BASE_MARK.z+depth-.14*rush)
 		striker.recovery.target=return_mark
 
+func contact_stance(p:Vector3,hand:int,team:int)->Vector3:
+	var space:=lerpf(.92,.51,smoothstep(1.33,2.12,p.y))
+	return Vector3(p.x-STANCE_GAP*hand*team,0.,team*(absf(p.z)+space))
+
 func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
 	var side:=hand*team
-	var body_x:=p.x-STANCE_GAP*side
+	var stance:=contact_stance(p,hand,team)
+	var body_x:=stance.x
 	body_x=minf(body_x,landing.x) if side>0 else maxf(body_x,landing.x)
 	if team==1 and round_head and p.y>1.80:
 		# Stay just to the right of the shuttle instead of running under it.
 		body_x=p.x+clampf(players[0].position.x-landing.x,.0,.43)
-	var space:=lerpf(.92,.51,smoothstep(1.33,2.12,p.y))
-	return Vector3(clampf(body_x,-2.76,2.76),0,team*clampf(absf(p.z)+space,.62,6.93))
+	return Vector3(clampf(body_x,-2.76,2.76),0,team*clampf(stance.z*team,.62,6.93))
 
 # Select a real earlier point on the incoming shuttle's descending path.
 # The launch must leave enough time to reach the apex and the correct side.

@@ -94,6 +94,10 @@ func swing(from:Vector3,to:Vector3,u:float,height:float)->Vector3:
 	p.y+=height*sin(PI*u)
 	return p
 
+func spring_height()->float:
+	var spring:=sin(PI*progress)
+	return (.043*spring*spring-.012*sin(TAU*progress))*(1.-settle)
+
 func advance(a,dt:float):
 	var travel:Vector3=W.flat(a.position-origin)*a.side
 	var previous:=axis*(progress*span)

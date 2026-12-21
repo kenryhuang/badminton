@@ -53,6 +53,13 @@ class Adjustment:
 	var transfer:=Vector3.ZERO
 	var bounce:=0.
 	var twist:=0.
+	var turn:=0.
+	var from_hip:=0.
+	var from_chest:=0.
+	var right_step:=false
+	var malay:=false
+	var forward
+	var path
 	var drive:=Vector3.ZERO
 	var counter:=0.
 
@@ -61,14 +68,14 @@ class Adjustment:
 		var stride:float=CROSS_BEAT*scale*a.crossover_length if crossing else CHASSE_BEAT*scale/a.chasse_frequency
 		return minf(a.step_limit(),stride)
 
-	func _init(a,step:Vector3,budget:float,rate:float,defending:=false):
+	func _init(a,step:Vector3,request:Vector3,budget:float,rate:float,defending:=false):
 		origin=a.position
-		for bone in ["ShoeL","ShoeR"]:
-			var index:int=a.bones[bone]
-			var pose:Transform3D=a.rig.get_bone_global_pose(index)
-			shoes.append(pose.origin)
-			var back:Vector3=(pose.basis*a.rest[index].transposed()).z
-			yaw_from.append(atan2(back.x,back.z))
+		# Take the same support and heading sample as a full start, without
+		# inserting a second split-step before a nearby contact.
+		path=a.Footwork.new()
+		path.begin_split(a,a.reach_center()+request)
+		shoes=path.initial
+		yaw_from=path.start_angle
 		if budget<=.06 or step.is_zero_approx(): return
 		quick=defending or budget<.16
 		var axis:=step.normalized()
@@ -79,9 +86,11 @@ class Adjustment:
 		if previous!=null and previous.age>=previous.duration:
 			entry_speed=previous.exit_speed*maxf(0.,axis.dot(previous.offset.normalized()))
 			drive=previous.drive
+			from_hip=previous.twist
+			from_chest=previous.turn
 		# Leave time to land before the stroke. The peak of a smooth
 		# start and stop is 1.5 times the average travel speed.
-		var passing:=absf(axis.z)>.55 and (span-axis*along).length()>.29
+		var passing:=absf(request.z)>.55 and (span-axis*along).length()>.29
 		var stride:=manual_stride(a,passing)
 		var limit:=minf(rate*.73,a.max_step_hz*stride)
 		offset=step.limit_length(minf(stride,limit*budget/1.5))
@@ -97,15 +106,33 @@ class Adjustment:
 		var span_time:=sqrt(6.*travel/acceleration)
 		if entry_speed>.1: span_time*=.85
 		duration=minf(budget,maxf(1.5*travel/limit,span_time))
+		right_step=request.x>0. and request.z==0. and offset.x>.04
+		malay=request.x<=0. and request.z>=0. and duration>=.26 and travel>.22 and not quick
+		# Once turned, continue in that stance instead of pivoting a
+		# second time on an already turned support foot.
+		if malay and from_hip>-.7:
+			path.begin_close_pivot(offset)
+			lead=-1
+			return
+		if request.z<0. and request.x==0. and not quick:
+			# Borrow the recovery footprints only. Possession and the actual
+			# post-hit recovery clock remain with the match.
+			forward=a.Recovery.new()
+			forward.begin(a,rate,origin+offset)
+			lead=forward.lead
+			return
 		# Narrow the tracks to pass, then open back out on a side shuffle.
 		# Keep the existing stance for a quick defensive catch.
 		var stance:=Vector3(.163,0.,.084) if pattern==CROSSOVER else Vector3(.214,0.,.118)
+		if malay: stance=Vector3(.21,0.,.218)
 		var change:=0. if quick else smoothstep(.10,.26,travel)
 		for i in 2:
 			var side:=2*i-1
 			var plant:=stance*side+Vector3.UP*FLOOR
 			plants.append(offset+shoes[i].lerp(plant,change))
 			var facing:float=-side*(.11 if pattern==CROSSOVER else .21)-axis.x*.13
+			if malay: facing=-1.46 if side>0 else -.82
+			if right_step: facing=path.parallel_heading(side,travel,travel,1.)
 			yaw_to.append(lerp_angle(yaw_from[i],facing,change))
 
 	# Cubic endpoint tangent with no change in speed at the splice.
@@ -118,8 +145,10 @@ class Adjustment:
 		if age>=duration:
 			exit_speed=0.
 			drive=drive.move_toward(Vector3.ZERO,dt*8.)
-			bounce=-.046*drive.length()
-			twist=-.23*drive.x
+			if not malay and forward==null:
+				bounce=-.046*drive.length()
+				twist=-.23*drive.x
+				turn=-.14*drive.x
 			a.move_to(a.position,0.,dt)
 			return
 		# Resolve a whole contact on a simulation tick, so even a fraction
@@ -153,7 +182,25 @@ class Adjustment:
 		support.y=0.
 		transfer=support.slide(axis).limit_length(.4)*(-.072*lead*sin(TAU*u)*spring)
 		bounce=.053*spring-.046*drive.length()
-		twist=-.23*drive.x+.21*counter*axis.z
+		var blend:=smoothstep(0.,.45,u)
+		twist=lerp_angle(from_hip,-.23*drive.x+.21*counter*axis.z,blend)
+		turn=lerp_angle(from_chest,-.14*drive.x-.12*counter,blend)
+		if path.left_pivot:
+			path.advance_close_pivot(a.position-origin)
+			twist=lerp_angle(from_hip,-1.02,path.hip_turn)
+			turn=lerp_angle(from_chest,-1.16,path.shoulder_turn)
+			bounce-=.042*path.pivot_weight
+			# Root travel already contains the forward component of the turn.
+			var support_shift:Vector3=path.pivot_hip*Vector3(1.,0.,1.)
+			transfer=transfer.lerp(support_shift.slide(axis),.24*path.pivot_weight)
+		elif malay:
+			twist=from_hip+.12*counter
+			turn=from_chest-.09*counter
+		elif forward!=null:
+			forward.advance(a,dt)
+			bounce=forward.spring_height()
+			twist=lerp_angle(from_hip,.10*counter,blend)
+			turn=lerp_angle(from_chest,-.11*counter,blend)
 
 	func swing_phase(s:int)->float:
 		# A chasse has a brief flight phase. Keep a late block grounded.
@@ -164,11 +211,15 @@ class Adjustment:
 
 	func heading(s:int)->float:
 		var i:=(s+1)/2
+		if path.left_pivot: return path.angles[i]
+		if forward!=null: return forward.headings[i]
 		if duration<=0.: return yaw_from[i]
 		return lerp_angle(yaw_from[i],yaw_to[i],smoothstep(.06,.90,swing_phase(s)))
 
 	func ankle(s:int,position:Vector3)->Vector3:
 		var index:=(s+1)/2
+		if path.left_pivot: return path.shoes[index]
+		if forward!=null: return forward.shoes[index]
 		var moved:=position-origin
 		if duration<=0.: return shoes[index]-moved
 		var lift:=.167 if pattern==CROSSOVER else (.115 if s==lead else .105)
@@ -1114,6 +1165,40 @@ func pivot_ankle()->Vector3:
 	var offset:=BALL_OF_FOOT.rotated(Vector3.UP,PIVOT_YAW)
 	return pivot_toe-offset
 
+# A nearby Malay turn starts on the live left forefoot. Use the rear
+# approach's pad, pivot and ankle arc, without assuming a split landing.
+func begin_close_pivot(offset:Vector3):
+	entry=MALAY
+	route=offset.normalized()
+	length=offset.length()
+	left_pivot=true
+	pad_end=length*.23
+	pivot_end=length*.50
+	pivot_release=length*.59
+	pivot_toe=initial[0]+BALL_OF_FOOT+route*minf(.22,length*.33)
+	shoes.assign(initial)
+	angles.assign(start_angle)
+
+func advance_close_pivot(delta:Vector3):
+	travelled=flat(delta)
+	distance=minf(length,travelled.length())
+	pivot_motion()
+	for i in 2:
+		var s:=2*i-1
+		var goal:=route*length+Vector3(s*.21,FLOOR,s*.218)
+		if s>0:
+			shoes[i]=pivot_right(initial[i],goal,length*.84,.14,true)
+		elif distance<pivot_release:
+			shoes[i]=pivot_start_foot(initial[i])
+		else:
+			shoes[i]=rear_swing(s,pivot_ankle(),goal,pivot_release,length,.09)
+		retreat_heading(i,0.,1.)
+
+func parallel_heading(s:int,d:float,span:float,reach:float)->float:
+	if s==push: return 0.
+	if reach>0.: return push*lerpf(.52,.96,reach)*smoothstep(.0,span*.74,d)
+	return push*.52*smoothstep(.0,.36,d)
+
 func pivot_start_foot(first:Vector3)->Vector3:
 	if fixed_left: return first-travelled
 	if distance>=pad_end: return pivot_ankle()-travelled
@@ -1122,11 +1207,11 @@ func pivot_start_foot(first:Vector3)->Vector3:
 
 # Ankle and pelvis sweep around the same point. Gather the heel under
 # the hip on release, then open the shin into the passing stride.
-func pivot_right(first:Vector3,plant:Vector3,stop:float,lift:float)->Vector3:
+func pivot_right(first:Vector3,plant:Vector3,stop:float,lift:float,compact:=false)->Vector3:
 	var start:=pad_end*.82
 	var u:=clampf(inverse_lerp(start,stop,distance),0.,1.)
 	var foot:=swing_foot(1,first,plant,u,lift,Vector3.ZERO)
-	if fixed_left:
+	if fixed_left or compact:
 		var arm:=flat(first-pivot_toe)
 		var target:=flat(plant-pivot_toe)
 		var arc:=arm.slerp(target,smoothstep(0.,1.,u))
@@ -1552,9 +1637,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			if parallel:
 				# Leave the loaded shoe facing the net. Open the other shoe
 				# only as it lifts away from the parallel landing.
-				toe=0. if s==push else push*.52*smoothstep(.0,.36,distance)
-				if side_reach>0. and s!=push:
-					toe=push*lerpf(.52,.96,side_reach)*smoothstep(.0,length*.74,distance)
+				toe=parallel_heading(s,distance,length,side_reach)
 			angles[i]=lerp_angle(start_angle[i],toe,opening)
 			if rear:
 				var bearing:=(-1.46 if s>0 else -.82) if a.hand>0 else (1.15 if s>0 else 1.60)

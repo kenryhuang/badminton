@@ -598,6 +598,8 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		# Do not rotate the shoe twice as the legs fold and the ankle rises.
 		elevation*=1.-jump_legs
 	var heel:=maxf(point_toes,minf(.57,elevation*5.2))
+	if adjustment_weight>0. and adjustment.malay:
+		heel=maxf(heel,adjustment.path.heel_lift[1 if s>0 else 0]*adjustment_weight)
 	if footwork.left_pivot and foot_mix>0.:
 		var lift:=footwork.heel_lift[1 if s>0 else 0]
 		if footwork.exchange: lift*=1.-smoothstep(0.,.052,strike_age)
@@ -906,8 +908,7 @@ func pose(dt:float,jump_planned:=false):
 	elif high_back and not footwork.net and not footwork.turn_step and not (approaching and follow): foot_mix*=1.-smoothstep(.05,.83,pivot)
 	if not footwork.struck or approaching: recovery.active=false
 	if recovery.active:
-		var spring:=sin(PI*recovery.progress)
-		hip.y+=(.043*spring*spring-.012*sin(TAU*recovery.progress))*(1.-recovery.settle)
+		hip.y+=recovery.spring_height()
 	elif adjustment==null and not (footwork.active and approaching):
 		hip.y+=run*(.007+.027*cos(2.*gait-.39))*(1.-foot_mix)
 	if foot_mix>0.:
@@ -1043,7 +1044,7 @@ func pose(dt:float,jump_planned:=false):
 		step_drive=adjustment.drive*balance_mix
 		step_swing=adjustment.counter*balance_mix
 		pelvis_yaw+=adjustment.twist*balance_mix
-		yaw-=.14*step_drive.x+.12*step_swing
+		yaw+=adjustment.turn*balance_mix
 		roll-=.10*step_drive.x-.045*step_swing
 		lean-=.09*step_drive.length()-.05*step_drive.z
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
