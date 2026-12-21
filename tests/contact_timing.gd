@@ -136,6 +136,36 @@ func drive_return(guided:bool,late:=false):
 	check(gap>.05 and gap<.12 and absf(g.pitch)<2.,"drive passed too high or hit tape")
 	print("Drive guided ",guided," late ",late," height %.3f pitch %.2f clearance %.3f"%[g.start.y,g.pitch,gap])
 
+func low_net_return(side:int,key:int,frames:int)->float:
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=false
+	var a=g.players[0]
+	a.serving=false
+	a.position=Vector3(-.57*side,0.,4.9)
+	g.ball=F.shot(Vector3(1.42*side,1.13,-1.26),F.NET,-1,.18*side,0.,.34)
+	g.plan(F.NET)
+	for i in 43: g.tick(DT,DT)
+	press(KEY_W)
+	press(KEY_W,false)
+	press(key)
+	for i in frames: g.tick(DT,DT)
+	press(key,false)
+	g.update_aim_preview(1.)
+	var preview:Vector3=g.aim_velocity
+	play_to_contact()
+	var tag:=" %s hand %d held %d frames"%[char(key),side,frames]
+	check(g.rally==1 and g.start.y<.65 and a.struck_hand==side,"wrong low contact"+tag)
+	check(a.struck_kind==(F.NET if key==KEY_K else F.CROSS),"wrong touch"+tag)
+	check(is_equal_approx(g.last_power,frames*DT/g.CHARGE_SECONDS),"lost charge"+tag)
+	check(preview.distance_to(g.ball.v)<.005,"touch preview changed"+tag)
+	var f=F.new(g.start,g.ball.v)
+	while not (f.landed or f.hit_net) and f.elapsed<4.: f.step()
+	check(f.landed and f.p.z<0. and not F.Court.singles_out(f.p),"missed low return"+tag)
+	if key==KEY_O: check(f.p.x*side<0.,"cross failed to change sides"+tag)
+	return -f.p.z
+
 func switch_drive():
 	feed(true)
 	var original:Vector3=g.intercept
@@ -176,6 +206,11 @@ func run():
 	switch_drive()
 	net_approach(1.1)
 	net_approach(3.92)
+	for side in [-1,1]:
+		for k in [KEY_K,KEY_O]:
+			var short_touch:=low_net_return(side,k,22)
+			var firm_touch:=low_net_return(side,k,36)
+			check(firm_touch>short_touch,"holding a net shot did not increase depth")
 	change_during_step()
 	feed()
 	for i in 252: g.tick(DT,DT)

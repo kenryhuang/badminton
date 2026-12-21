@@ -94,20 +94,35 @@ static func launch_speed(kind:int,power:float,contact_z:=4.5)->float:
 	if kind==SLICE: kmh*=exp(K*(clampf(absf(contact_z),2.18,7.)-4.5))
 	return kmh/3.6
 
-# A net shot from farther back or below the tape needs a longer stroke
-# even on a light tap. Keep the same full-power limit and leave the
-# angle, hand, fatigue and actual net crossing to the normal shot model.
+# Estimate the minimum launch speed to reach the tape. The drag-free
+# solution is sqrt(g * (rise + range)). Account for drag along the chord
+# and the longer default diagonal of a cross-court net shot.
+static func touch_speed(origin:Vector3,kind:int,power:float,speed:float)->float:
+	var yaw:=deg_to_rad(bearing(origin,kind,0.))
+	var distance:=absf(origin.z)/cos(yaw)
+	var rise:=tape(origin.x+distance*sin(yaw))+.10-origin.y
+	var span:=maxf(.15,Vector2(distance,rise).length())
+	var needed:=sqrt(2.*drop_factor(span)*(span+rise))/span
+	var full:=launch_speed(kind,1.)
+	# A tight touch needs very little key time at tape height. From
+	# below the tape, reserve more of the first 130 ms for lifting.
+	var low:=smoothstep(.15,1.40,rise)
+	var near:=1.-smoothstep(.55,1.65,distance)
+	var tap:=minf(full*.90,needed*lerpf(1.09,.95+.11*near,low))
+	var light:=minf(full*.98,needed*1.26)
+	var hold:=lerpf(.10,.215,low)
+	var q:=clampf(power,0.,1.)
+	# After lifting the low contact, hand back to the original power
+	# curve as soon as it supplies enough speed on its own.
+	var slope:=(full-light)/(1.-hold)
+	slope=lerpf(minf(.9,slope),slope,smoothstep(.55,1.10,rise))
+	var curve:=lerpf(tap,light,q/hold) if q<hold else light+slope*(q-hold)
+	return maxf(speed,curve)
+
 static func contact_speed(origin:Vector3,kind:int,power:float)->float:
 	if origin==Vector3.ZERO: return launch_speed(kind,power)
 	var speed:=launch_speed(kind,power,origin.z)
-	if kind!=NET: return speed
-	var z:=absf(origin.z)
-	# Fade the extra tap speed out by one-third charge so a controlled
-	# short stroke near the tape keeps its usual landing point.
-	speed+=.9*smoothstep(.5,1.25,z)*clampf(1.-3.*power,0.,1.)
-	var distance:=clampf(z-1.30,0.,.88)
-	var low:=smoothstep(0.,.75,1.10-origin.y)
-	return lerpf(speed,launch_speed(NET,1.),.50*distance+.17*low)
+	return touch_speed(origin,kind,power,speed) if kind in [NET,CROSS] else speed
 
 # Signed world-space bearing, measured from the forward direction of each side.
 static func bearing(origin:Vector3,kind:int,steer:float,jump:=false)->float:
@@ -261,6 +276,14 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 		angle=defense_pitch(origin,kind,yaw,speed,depth)
 	else:
 		angle=contact_pitch(elevation(origin,kind,depth,jump,yaw,speed),kind,offset)
+		if kind in [NET,CROSS] and speed>0.:
+			# Evaluate the actual lane and speed after hand and fatigue
+			# modifiers. A faster touch should go deeper, not balloon up.
+			var q:=clampf(charge,0.,1.)
+			var gap:=.10+.06*q+.12*clampf(depth,-1.,1.)
+			var lower:=net_pitch(origin,yaw,speed,gap)
+			var upper:=net_pitch(origin,yaw,speed,gap+.02+.09*q)
+			angle=clampf(angle,lower,maxf(lower,upper))
 	var pitch:=deg_to_rad(angle)
 	# Project the down-court slope onto the longer diagonal to the net.
 	if kind in [SMASH,KILL]: pitch=atan(tan(pitch)*cos(yaw))

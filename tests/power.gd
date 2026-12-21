@@ -18,18 +18,27 @@ func check_net_touch():
 	var gap:float=touch.net_height-F.tape(p.x)-.014
 	check(touch.landed and gap>.02 and gap<.15,"light net shot clearance")
 	check(-touch.p.z>.5 and -touch.p.z<2.1,"light net shot landed too short or deep")
-	check(finish(F.shot(p,F.NET,1,0.,0.,0.)).hit_net,"underhit net shot should still fail")
+	check(finish(F.shot(p,F.NET,1,0.,0.,0.)).landed,"tap at a normal contact hit the net")
 	var near:=Vector3(.5,1.3,.5)
 	check(is_equal_approx(F.contact_speed(near,F.NET,.1),F.launch_speed(F.NET,.1)),"close touch changed")
-	for z in [.5,1.25,1.5,2.15]:
-		for y in [.35,1.05,1.5]:
-			var origin:=Vector3(.5,y,z)
-			var previous:=0.
-			for q in [0.,.1,.25,.33,.34,.5,.75,1.]:
-				var speed:=F.contact_speed(origin,F.NET,q)
-				check(speed>previous,"stronger net shot lost speed")
-				previous=speed
-			check(is_equal_approx(previous,10.),"net shot exceeded or lost full power")
+	for kind in [F.NET,F.CROSS]:
+		var low:=Vector3(1.45,.30,2.10)
+		check(finish(F.shot(low,kind,1,0.,0.,0.)).hit_net,"underhit low touch should still fail")
+		for z in [.45,.80,1.10,1.40,1.70,2.10]:
+			for y in [.30,.50,.75,1.05,1.25,1.45,1.65,1.90]:
+				var origin:=Vector3(1.45,y,z)
+				var previous:=0.
+				var last_depth:=0.
+				for q in [0.,.1,.2,.3,.5,.75,1.]:
+					var f=F.shot(origin,kind,1,0.,0.,q)
+					var speed:float=f.v.length()
+					check(speed>previous,"stronger net shot lost speed")
+					previous=speed
+					finish(f)
+					if q>=.1:
+						check(f.landed and -f.p.z>last_depth,"net shot stalled or lost depth")
+						last_depth=-f.p.z
+				check(is_equal_approx(previous,F.launch_speed(kind,1.)),"net shot changed full power")
 
 func check_slice():
 	var high:=Vector3(.3,2.4,4.5)
@@ -85,7 +94,7 @@ func _init():
 					check(is_equal_approx(v.length(),F.contact_speed(p,k,level)),"aim changed speed")
 					check(v.length()*3.6<=350.001,"launch cap "+F.NAMES[k])
 					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
-					if k in [F.DRIVE,F.SLICE]:
+					if k in [F.DRIVE,F.SLICE,F.NET,F.CROSS]:
 						check(is_equal_approx(atan2(v.x,-v.z),atan2(unit.x,-unit.z)),"charge changed yaw")
 						if k==F.DRIVE and d==0: check(v.y<0.,"high drive should angle down")
 					else: check(v.normalized().distance_to(unit)<.00001,"power changed direction")
