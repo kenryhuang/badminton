@@ -46,7 +46,7 @@ func close_adjustments():
 		var handoff:=0.
 		key(KEY_D)
 		key(KEY_D,false)
-		for i in 45:
+		for i in 64:
 			game.tick(DT,DT)
 			if gap>1.5: continue
 			var step=player.adjustment
@@ -62,9 +62,9 @@ func close_adjustments():
 			continue
 		check(not game.on_route() and game.close_ball,"inside reach forced split")
 		var travel:Vector3=player.position-origin
-		check(travel.x>.15 and travel.x<.35,"missing adjustment "+str(gap))
-		check(lift.x>.14 and lift.y>.14 and slip<.005,"shuffle failed to plant")
-		check(handoff>.004 and handoff<.025,"missing or exaggerated chasse push")
+		check(absf(travel.x-.65)<.002,"wrong standard chasse length "+str(gap))
+		check(lift.x>.20 and lift.y>.21 and slip<.005,"shuffle failed to plant")
+		check(handoff>.01 and handoff<.045,"missing or exaggerated chasse push")
 		check(shoe("L").distance_to(feet[0]+travel)<.025,"trailing foot did not close")
 		check(shoe("R").distance_to(feet[1]+travel)<.025,"outside foot did not reopen")
 		key(KEY_J)
@@ -88,13 +88,15 @@ func shuffle_controls():
 			game.tick(DT,DT)
 			check(player.covers(game.landing) and game.wrong_step==null,"shuffle left reach")
 		var delta:Vector3=player.position-start
-		if gap<1.:
-			check(delta.x<-.3 and is_equal_approx(-delta.x,delta.z),"held diagonal shuffle")
+		if gap==0.:
+			check(delta.x<-.50 and is_equal_approx(-delta.x,delta.z),"held diagonal stride")
+		elif gap<1.:
+			check(delta.x<-.35 and delta.z>.45,"lost diagonal travel at rim")
 		else:
 			check(delta.z>.1 and delta.x>=0.,"no tangential movement on rim")
 		key(KEY_J)
 		key(KEY_J,false)
-		for i in 48: game.tick(DT,DT)
+		for i in 60: game.tick(DT,DT)
 		var stop:Vector3=player.position
 		for i in 12: game.tick(DT,DT)
 		check(stop.is_equal_approx(player.position) and game.aim==0 and game.depth_aim==0,"shuffle leaked into aim")
@@ -113,9 +115,23 @@ func shuffle_controls():
 	key(KEY_S)
 	key(KEY_S,false)
 	check(first!=null and first==player.adjustment,"redirected a foot in mid-air")
-	for i in 84: game.tick(DT,DT)
+	for i in 112: game.tick(DT,DT)
 	var shift:Vector3=player.position-origin
-	check(shift.x<-.2 and shift.z>.2 and shift.length()<.45,"lost buffered shuffle")
+	check(shift.distance_to(Vector3(-.65,0.,.78))<.005,"lost buffered direction or crossover")
+	# A held outward direction should shorten the last stride and stop
+	# with the shuttle still covered, including the weight transfer.
+	incoming(.2,.2)
+	player.position=Vector3(game.landing.x-1.2,0.,game.landing.z)
+	player.pose(0.)
+	game.plan()
+	origin=player.position
+	key(KEY_LEFT)
+	for i in 90:
+		game.tick(DT,DT)
+		check(player.covers(game.landing),"stride exceeded the reach circle")
+		if i==52: check(player.approach_velocity.length()<.25,"braked too late at rim")
+	key(KEY_LEFT,false)
+	check(absf(origin.x-player.position.x-.27)<.002,"held direction pushed past rim")
 
 func continuous_steps():
 	for code in [KEY_D,KEY_A,KEY_S,KEY_W]:
@@ -132,7 +148,7 @@ func continuous_steps():
 		var previous_hip:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones.Hip).origin)
 		var slowest_hip:=INF
 		var turn:=0.
-		for i in 132:
+		for i in 150:
 			if i==86: key(code,false)
 			game.tick(DT,DT)
 			var step=player.adjustment

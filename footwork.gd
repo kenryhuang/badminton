@@ -15,11 +15,25 @@ const BALL_OF_FOOT:=Vector3(0.,-.069,-.116)
 const PIVOT_YAW:=-.58
 const DIRECT_RANGE:=1.04
 const CROSS_RANGE:=2.08
+const CHASSE_BEAT:=.65
+const CROSS_BEAT:=.78
 
-# Two short contacts inside reach. Plan from the planted ankles, not a
-# fixed left/right sequence. The match clips the travel to court and reach.
+# Manual travel and in-reach steps share the stride and foot swing.
+class FootSwing:
+	static func tuck(u:float)->float:
+		return smoothstep(.0,.36,u)*(1.-smoothstep(.36,.89,u))
+
+	static func sample(first:Vector3,target:Vector3,u:float,lift:float,axis:Vector3)->Vector3:
+		var clearance:=smoothstep(.0,.39,u)*(1.-smoothstep(.39,1.,u))
+		var travel:=Vector2(target.x-first.x,target.z-first.z).length()
+		var foot:=first.lerp(target,smoothstep(.0,1.,u))
+		foot-=axis*(minf(.085,travel*.12)*tuck(u))
+		foot.y+=lift*clearance
+		return foot
+
+# One manual stride from the current support. The match clips its endpoint
+# to the court and landing circle before we plan the two contacts.
 class Adjustment:
-	const MAX_TRAVEL:=.36
 	const HANDOFF:=.30
 	var origin:Vector3
 	var offset:=Vector3.ZERO
@@ -34,6 +48,7 @@ class Adjustment:
 	var yaw_to:Array[float]=[]
 	var entry_speed:=0.
 	var exit_speed:=0.
+	var can_continue:=false
 	var braking_at:=1.
 	var transfer:=Vector3.ZERO
 	var bounce:=0.
@@ -41,7 +56,12 @@ class Adjustment:
 	var drive:=Vector3.ZERO
 	var counter:=0.
 
-	func _init(a,step:Vector3,budget:float,defending:=false):
+	static func manual_stride(a,crossing:bool)->float:
+		var scale:float=a.height_m/1.80
+		var stride:float=CROSS_BEAT*scale*a.crossover_length if crossing else CHASSE_BEAT*scale/a.chasse_frequency
+		return minf(a.step_limit(),stride)
+
+	func _init(a,step:Vector3,budget:float,rate:float,defending:=false):
 		origin=a.position
 		for bone in ["ShoeL","ShoeR"]:
 			var index:int=a.bones[bone]
@@ -59,13 +79,12 @@ class Adjustment:
 		if previous!=null and previous.age>=previous.duration:
 			entry_speed=previous.exit_speed*maxf(0.,axis.dot(previous.offset.normalized()))
 			drive=previous.drive
-		var running:=entry_speed>.1
-		var length:float=(.30 if running else .24)*a.height_m/1.80
-		# A passing step needs separate tracks. Otherwise push off the
-		# inside leg and let the outside foot open the stance first.
-		var passing:=running and absf(axis.z)>.55 and (span-axis*along).length()>.29
-		if passing: length=.34*a.crossover_length
-		offset=step.limit_length(minf(length,1.16*budget))
+		# Leave time to land before the stroke. The peak of a smooth
+		# start and stop is 1.5 times the average travel speed.
+		var passing:=absf(axis.z)>.55 and (span-axis*along).length()>.29
+		var stride:=manual_stride(a,passing)
+		var limit:=minf(rate*.73,a.max_step_hz*stride)
+		offset=step.limit_length(minf(stride,limit*budget/1.5))
 		var travel:=offset.length()
 		lead=ahead
 		if not quick and travel>.14:
@@ -74,9 +93,10 @@ class Adjustment:
 				lead=-ahead
 			else:
 				pattern=CHASSE
-		var cadence:float=a.chasse_frequency if pattern==CHASSE else 1.
-		var span_time:float=(.16+travel*.48)/cadence
-		duration=minf(budget,span_time*lerpf(.85,1.04,smoothstep(.2,1.2,budget)))
+		var acceleration:float=21.*minf(a.push_strength,a.braking_strength)
+		var span_time:=sqrt(6.*travel/acceleration)
+		if entry_speed>.1: span_time*=.85
+		duration=minf(budget,maxf(1.5*travel/limit,span_time))
 		# Narrow the tracks to pass, then open back out on a side shuffle.
 		# Keep the existing stance for a quick defensive catch.
 		var stance:=Vector3(.163,0.,.084) if pattern==CROSSOVER else Vector3(.214,0.,.118)
@@ -111,7 +131,7 @@ class Adjustment:
 		var u:=age/duration
 		var axis:=offset.normalized()
 		var speed:=offset.length()/duration
-		if start<HANDOFF and u>=HANDOFF and held.dot(axis)>.84:
+		if can_continue and start<HANDOFF and u>=HANDOFF and held.dot(axis)>.84:
 			exit_speed=speed
 		if exit_speed>0. and held.dot(axis)<=.84 and braking_at==1.:
 			braking_at=start
@@ -136,11 +156,10 @@ class Adjustment:
 		twist=-.23*drive.x+.21*counter*axis.z
 
 	func swing_phase(s:int)->float:
-		# The pushing foot leaves just before the lead shoe lands in a
-		# chasse. A passing step or a late block keeps ground support.
-		var overlap:=.075 if pattern==CHASSE else -.008
-		var start:=.055 if s==lead else .5-overlap
-		var end:=.5+overlap if s==lead else .975
+		# A chasse has a brief flight phase. Keep a late block grounded.
+		var overlap:=.10 if pattern==CHASSE else (.025 if pattern==CROSSOVER else -.008)
+		var start:=.02 if s==lead else .5-overlap
+		var end:=.5+overlap if s==lead else .99
 		return clampf(inverse_lerp(start,end,age/duration),0.,1.)
 
 	func heading(s:int)->float:
@@ -150,17 +169,11 @@ class Adjustment:
 
 	func ankle(s:int,position:Vector3)->Vector3:
 		var index:=(s+1)/2
-		var foot:=shoes[index]-(position-origin)
-		if duration<=0.: return foot
-		var u:=swing_phase(s)
-		var lift:=.083 if pattern==CROSSOVER else (.059 if s==lead else .074)
-		var arc:=smoothstep(0.,.42,u)*(1.-smoothstep(.42,1.,u))
-		foot+=(plants[index]-shoes[index])*smoothstep(.035,.98,u)
-		foot.y+=minf(lift,offset.length()*.29)*arc
-		# Fold the heel under the knee before reaching for the new plant.
-		foot.z+=arc*(.034 if s==lead else .056)*smoothstep(.06,.26,offset.length())
-		foot.x+=s*arc*(.018 if pattern==CROSSOVER else .008)
-		return foot
+		var moved:=position-origin
+		if duration<=0.: return shoes[index]-moved
+		var lift:=.167 if pattern==CROSSOVER else (.115 if s==lead else .105)
+		lift*=smoothstep(0.,.44,offset.length())
+		return FootSwing.sample(shoes[index],plants[index],swing_phase(s),lift,offset.normalized())-moved
 
 var active:=false
 var net:=false
@@ -631,7 +644,7 @@ func begin_wrong_step(a,axis:Vector3,room:=-1.):
 		pattern=CROSSOVER if not parallel and room>CROSS_RANGE*stride_scale else CHASSE
 		lane_sign=-1. if route.z>0. else 1.
 		chasse_scale=stride_scale/a.chasse_frequency
-		cross_stride=.78*stride_scale
+		cross_stride=CROSS_BEAT*stride_scale
 	if axis==Vector3.BACK:
 		opening_yaw=-.42
 		opening_pelvis=-.36
@@ -735,7 +748,7 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 	if stop_span==0.:
 		var limit:=rate*.73
 		if pattern!=DIRECT:
-			limit=minf(limit,a.max_step_hz*(cross_stride if pattern==CROSSOVER else .65*chasse_scale))
+			limit=minf(limit,a.max_step_hz*(cross_stride if pattern==CROSSOVER else CHASSE_BEAT*chasse_scale))
 		var next:=minf(limit,wrong_speed+21.*a.push_strength*dt)
 		distance+=.5*(next+wrong_speed)*dt
 		wrong_speed=next
@@ -754,7 +767,7 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 	side_load=lerpf(.50,1.,smoothstep(.8,4.,wrong_speed))*smoothstep(.12,.96,stop)*(1.-settle)
 	bounce=-.083*load+.018*sin(PI*drive)*(1.-stop)
 	if pattern!=DIRECT:
-		var beat:=cross_stride if pattern==CROSSOVER else .65*chasse_scale
+		var beat:=cross_stride if pattern==CROSSOVER else CHASSE_BEAT*chasse_scale
 		bounce+=.034*sin(PI*distance/beat)*(1.-stop)
 	for i in 2:
 		var s:=2*i-1
@@ -957,14 +970,8 @@ func split_foot(s:int)->Vector3:
 # the plant later, with the ankle already descending at full reach.
 func swing_foot(s:int,first:Vector3,target:Vector3,u:float,lift:float,axis:Vector3)->Vector3:
 	var i:=1 if s>0 else 0
-	var tuck:=smoothstep(.0,.36,u)*(1.-smoothstep(.36,.89,u))
-	var clearance:=smoothstep(.0,.39,u)*(1.-smoothstep(.39,1.,u))
-	var travel:=flat(target-first).length()
-	swing[i]=tuck
-	var foot:=first.lerp(target,smoothstep(.0,1.,u))
-	foot-=axis*(minf(.085,travel*.12)*tuck)
-	foot.y+=lift*clearance
-	return foot
+	swing[i]=FootSwing.tuck(u)
+	return FootSwing.sample(first,target,u,lift,axis)
 
 # Plan the last footfalls from the distance actually needed. A short
 # push uses one swing per shoe. A chasse adds just one lead-foot plant.

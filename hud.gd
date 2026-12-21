@@ -414,9 +414,9 @@ func draw_footwork(incoming:bool,y:int):
 			stage="近身接球" if not g.jump_order else "起跳击球"
 			detail="直接选招 · 空格请求起跳"
 			if not g.assist and not g.aiming() and not g.jump_order:
-				detail="直接选招 · 方向键小步调整"
+				detail="直接选招 · 方向键调整站位"
 				if a.adjustment!=null and a.adjustment.age<a.adjustment.duration:
-					stage=["小碎步","小并步","小交叉步"][a.adjustment.pattern]
+					stage=["收短步幅","并步","交叉步"][a.adjustment.pattern]
 					detail="长按连续移动 · 松开收步"
 	elif w.defense and w.struck and a.strike_age<w.DEFENSE_PLANT:
 		stage="右脚落地"

@@ -1673,6 +1673,16 @@ func unstarted_ball()->bool:
 func on_route()->bool:
 	return foot_phase in [FootPhase.SPLIT,FootPhase.TRAVEL,FootPhase.PLANTED]
 
+func close_stride(a,origin:Vector3,direction:Vector3)->Vector3:
+	var stride:=Athlete.Footwork.Adjustment.manual_stride(a,absf(direction.z)>.55)
+	var step:=manual_mark(origin,direction*stride)-origin
+	# Leave a margin for weight transfer. At the rim a diagonal can
+	# follow the circle, but a straight outward press must not reverse.
+	var gap:=Athlete.Footwork.flat(landing-origin)
+	step=gap+(step-gap).limit_length(a.reach_radius-.03)
+	step=manual_mark(origin,step)-origin
+	return step if step.dot(direction)>=.02 else Vector3.ZERO
+
 func adjust_close(a,from_brake:bool):
 	if assist or jump_order: return
 	var previous=a.adjustment
@@ -1683,15 +1693,8 @@ func adjust_close(a,from_brake:bool):
 	if direction.is_zero_approx():
 		if previous!=null and previous.age==0. and previous.duration>0.: a.adjustment=null
 		return
-	var step:Vector3=manual_mark(a.position,direction*Athlete.Footwork.Adjustment.MAX_TRAVEL)-a.position
-	# Project onto the reachable disk at rest. A tangential input may go
-	# around the rim, but pushing straight out must never move us inward.
-	var gap:=Athlete.Footwork.flat(landing-a.position)
-	step=gap+(step-gap).limit_length(a.reach_radius-.03)
-	step=manual_mark(a.position,step)-a.position
-	if step.dot(direction)<.02:
-		if not from_brake: return
-		step=Vector3.ZERO
+	var step:=close_stride(a,a.position,direction)
+	if step.is_zero_approx() and not from_brake: return
 	var budget:float=meet-ball.elapsed-delay-.08
 	# A short block and the receiving step can happen together. The
 	# forward swing already sets a lower bound on time to contact.
@@ -1699,7 +1702,10 @@ func adjust_close(a,from_brake:bool):
 	if quick: budget=FORWARD_SWING if meet>=9. else maxf(FORWARD_SWING,meet-ball.elapsed-delay)
 	# Even without time for a step, keep the planted feet after braking.
 	if budget>.06 or from_brake:
-		a.adjustment=Athlete.Footwork.Adjustment.new(a,step,budget,quick)
+		var stride:=Athlete.Footwork.Adjustment.new(a,step,budget,run_speed(0),quick)
+		# Brake into the last plant instead of carrying speed into a blocked step.
+		stride.can_continue=budget>stride.duration+.06 and not close_stride(a,a.position+stride.offset,direction).is_zero_approx()
+		a.adjustment=stride
 
 # Assistance supplies the start signal only. A manual tap or drill uses
 # the same split, hand selection and stride plan from the current feet.
