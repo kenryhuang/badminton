@@ -10,6 +10,7 @@ const CHOICES:=["左前","右前","左后","右后","左腰","右腰"]
 const SMASH_LINES:=["左路直线","左路斜线","右路直线","右路斜线"]
 var mode:=MENU
 var energy:=1. # Separate from the suspended practice match.
+var coach_energy:=1.
 var fixed_side:=-1
 var target:=Vector3.ZERO
 var source:=Vector3.ZERO
@@ -236,6 +237,9 @@ func queue_feed(g,first:=false):
 	g.foot_phase=g.FootPhase.RECOVER
 	g.wrong_step=null
 	g.waiting_to_land=false
+	g.reading_return=false
+	g.fast_return=false
+	g.ai_choice=[]
 	g.clear_choice(false,returning)
 	g.jump_order=false
 	g.sound_sent=false
@@ -253,7 +257,7 @@ func queue_feed(g,first:=false):
 		g.players[0].position=g.BASE_MARK
 		coach.position=mark
 		for a in g.players: a.pose(0.)
-	delay=maxf(1.12 if first else 1.00,coach.position.distance_to(mark)/4.6+.48)
+	delay=maxf(1.12 if first else 1.00,coach.position.distance_to(mark)/g.run_speed(1)+.48)
 	if not first: delay=maxf(delay,g.players[0].position.distance_to(g.BASE_MARK)/3.6+.66)
 	g.ball=F.new(coach.position+Vector3(-.3,1.18,.4),Vector3.ZERO)
 	g.arena.update_view(g,0.)
@@ -272,7 +276,7 @@ func prepare_feed(g,dt:float):
 	var coach=g.players[1]
 	for b in g.players:
 		if b.footwork.china_jump and b.footwork.active: g.advance_china(b,dt)
-		elif b==coach: b.move_to(feed_mark(),4.8,dt)
+		elif b==coach: b.move_to(feed_mark(),g.run_speed(1),dt)
 		elif b.footwork.finishing_step: g.finish_missed_step(dt)
 		else: g.move_return(0,g.movement_keys(),dt)
 		b.step_balance(dt,false,source,source,0.)
@@ -306,7 +310,6 @@ func after_stroke(g,index:int,shot:int):
 	valid=expected(shot)
 	feedback="" if valid else "请按本项球路回球"
 	if mode==COMBO and valid: net_follow=not net_follow
-	if valid and not single(): choose_feed()
 
 # The coach must meet a real point on the return trajectory. In the
 # control drills both feet remain at the chosen station for every ball.
@@ -315,36 +318,39 @@ func plan_coach(g)->bool:
 	g.destination=a.position
 	g.meet=10.
 	if not valid or single(): return false
+	choose_feed()
 	var best:=INF
 	var pick:=[]
+	var mark:Vector3=a.position
 	for sample in g.candidates:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-g.ball.elapsed-g.delay
-		if eta<.095 or p.y<.35: continue
+		if sample[2]<g.earliest_hit or p.y<.35: continue
 		var gap:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
-		if fixed() and gap>1.12: continue
-		var height:=2.37 if mode==CLEARS else (1.62 if mode==DRIVES else 1.12)
+		if fixed() and not a.covers(p): continue
+		var base:Vector3=a.position if fixed() else g.reach_mark(a,p)
+		var height:float=g.jump_base(1) if mode==CLEARS else (1.62 if mode==DRIVES else 1.12)
 		# Let the slice travel a little farther from the tape before
 		# the coach lifts it, leaving room for the next overhead shot.
 		if mode==DROPS and g.ball.cut>0.: height=.95
 		if fixed() and kind==F.BLOCK: height=1.52
-		var need:float=maxf(0.,gap-1.18)/g.run_speed(1)+g.ai_split_delay()
-		var cost:=absf(p.y-height)+maxf(0.,need-eta)*10.+gap*.06+eta*.025
+		var run:float=g.approach_time(a,a.position.distance_to(base),g.run_speed(1))
+		var split:float=g.Athlete.Footwork.split_duration(eta,run,g.Athlete.Footwork.net_pickup(p,a.to_local(p)))*a.reaction_scale()
+		if not g.front_reachable(p,base,eta-split): continue
+		var need:float=run+split
+		var cost:float=absf(p.y-height)+maxf(0.,need-eta)*10.+gap*.06+eta*.025+g.return_penalty(p,base)
 		if mode==CLEARS and sample[1].y>0.: continue
 		if mode==DRIVES: cost+=.4*absf(p.z+3.35)
 		if cost<best:
 			best=cost
 			pick=sample
+			mark=base
 	if pick.is_empty(): return false
 	g.set_contact(pick)
 	g.planned_hand=g.FOREHAND if g.intercept.x<=a.position.x else g.BACKHAND
 	g.round_head=false
 	a.hand=g.planned_hand
-	if not fixed():
-		var offset:=Vector3(g.intercept.x-a.position.x,0.,g.intercept.z-a.position.z)
-		g.destination=a.position+offset-offset.limit_length(.80)
-		g.destination.z=clampf(g.destination.z,-6.4,-.65)
-		g.destination.x=clampf(g.destination.x,-2.75,2.75)
-	a.plan_footwork(g.landing,g.intercept,g.destination,g.ai_split_delay(),g.meet-g.ball.elapsed-g.delay,g.run_speed(1),g.expected_velocity.length())
+	g.destination=mark
+	a.plan_footwork(g.landing,g.intercept,mark,g.reaction,g.meet-g.ball.elapsed-g.delay,g.run_speed(1),g.expected_velocity.length(),false,a.footwork.struck)
 	return true
 

@@ -160,67 +160,52 @@ func recover(auto_move:bool):
 	advance(24)
 	check(g.on_route() and player.footwork==route,"release cancelled running split")
 
-# A fast drive catches the stationary opponent behind the shoulder.
-# Both replies use the normal swing, flight, interception and scoring path.
+# Start with weight still on the back foot after a late overhead. Reading
+# the reply overlaps recovery, but the new split must wait for both.
 func pressured_reply(fast:bool,dt:float,wide:=false):
 	g.reset()
 	g.random.seed=4
 	g.phase=g.PLAY
-	g.assist=false
 	g.receiver=1
 	var a=g.players[1]
 	a.position=Vector3(0,0,-2.50)
+	a.serving=false
 	a.pose(0.)
-	player.position=Vector3(0,0,3.75)
-	player.serving=false
-	player.pose(0.)
-	# Fixed horizontal feed, just within reach behind the opponent.
-	# A normal drive now aims down towards the tape from this height.
-	var incoming:=Vector3.FORWARD.rotated(Vector3.UP,-deg_to_rad(5.76))*52.
-	g.ball=F.new(Vector3(.4,1.95,3.),incoming)
-	g.plan()
-	for i in 350:
-		g.tick(dt,dt)
-		if g.rally or g.phase!=g.PLAY: break
+	a.strike(a.to_global(Vector3(.35,2.20,1.02)),1,F.CLEAR,.45,Vector3.BACK)
 	var old=a.footwork
-	check(g.rally==1 and a.hit.z>1. and old.balance_extra>.25,"late contact needs balance even without a run")
+	a.strike_age=.15
+	a.step_balance(dt,false,Vector3.ZERO,Vector3.ZERO,0.)
 	var base:Vector3=a.position
-	if not g.close_ball:
-		var code:=KEY_W if g.landing.z<player.reach_center().z else KEY_S
-		key(code)
-		key(code,false)
-	g.begin_charge(3 if fast else 1)
-	g.charging=false
-	g.power=.32 if fast else .25
-	g.aim=-1. if wide else (-.80 if fast else -.62)
-	g.depth_aim=.01
-	for i in 480:
-		g.tick(dt,dt)
-		if g.rally>1 or g.phase!=g.PLAY: break
-	check(g.rally==2 and g.waiting_to_land and a.footwork==old,"reply replaced the loaded feet")
-	var wait:float=old.restart_at-a.strike_age
+	check(old.balance_extra>.25 and a.reach_center().distance_to(base)>.02,"missing rear load")
+	var from:=Vector3(0.,2.42,4.50)
+	var kind:=F.SMASH if fast else F.CLEAR
+	g.ball=F.shot(from,kind,1,0.,0.,.60)
+	if wide: g.ball=F.new(from,Vector3(28.,-7.,-55.))
+	g.plan(kind)
 	var read:float=g.reaction
-	var center:Vector3=a.reach_center()
+	check(g.reading_return and g.ai_choice.is_empty(),"planned a reply at contact")
 	var restarted:=false
-	for i in 560:
+	for i in ceili(3./dt):
 		var t:float=a.strike_age
-		# Sample before the new approach can start transferring weight.
+		var elapsed:float=g.ball.elapsed+g.delay
 		var support:Vector3=a.reach_center()
 		g.tick(dt,dt)
-		if g.rally>2 or g.phase!=g.PLAY: break
-		if t<old.restart_at:
+		if g.rally or g.phase!=g.PLAY: break
+		if elapsed<read or t<old.restart_at:
 			check(a.footwork==old and base.is_equal_approx(a.position) and not a.approaching,"started before regaining support")
+			check(g.ai_choice.is_empty(),"selected a shot before recovery")
 		elif not restarted:
 			restarted=true
-			check(not g.waiting_to_land and a.footwork!=old,"lost the incoming shot")
-			check(support.distance_to(base)<.01 and center.distance_to(base)>.02,"weight failed to settle")
-			check(absf(g.reaction-maxf(wait+.075,read))<=dt+.001,"charged reaction twice")
-			check(absf(g.ball.elapsed-dt+a.footwork.drive_start-g.reaction)<.002,"split deadline counted twice")
-	check(restarted,"did not restart after recovery")
-	if wide: check(g.rally==2 and g.phase==g.OVER and g.winner==1 and g.result=="出界","wide drive was steered back in")
-	elif fast: check(g.rally==2 and g.phase==g.OVER and g.winner==0 and g.result=="落地","reached a passing drive too soon")
-	else: check(g.rally==3,"failed to use time on the high clear")
-	print("AI support %.3f s, remaining %.3f s, fast "%[old.restart_at,wait],fast," contacts ",g.rally)
+			check(not g.waiting_to_land and not g.reading_return,"still waiting after recovery")
+			check(support.distance_to(base)<.01,"weight failed to settle")
+			check(t-old.restart_at<dt+.001 and g.reaction==read,"charged reaction twice")
+			if fast:
+				check(g.ai_choice.is_empty() and not a.approaching,"chased a passing smash")
+			else:
+				check(a.footwork!=old and a.footwork.drive_start==a.footwork.split_time,"split deadline counted twice")
+	if wide: check(g.rally==0 and g.phase==g.OVER and g.winner==1 and g.result=="出界","wide smash was steered back in")
+	elif fast: check(g.rally==0 and g.phase==g.OVER and g.winner==0 and g.result=="落地","reached a passing smash too soon")
+	else: check(restarted and g.rally==1,"failed to use time on the high clear")
 
 func balance_load():
 	g.reset()
@@ -762,7 +747,7 @@ func run():
 			check(auto_run.root.is_equal_approx(manual_run.root),"assist and manual travel differ")
 			for i in 2:
 				check(auto_run.feet[i].is_equal_approx(manual_run.feet[i]),"assist and manual steps differ")
-		live_start(0,157,dt,true)
+		live_start(0,4,dt,true)
 	for side in [-1,1]:
 		for code in [KEY_K,KEY_L]:
 			for order in 3: net_chord(side,code,order)

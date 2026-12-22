@@ -11,6 +11,7 @@ class Pose:
 	var hip:Vector3
 	var wrist:Vector3
 	var dive_mix:=0.
+	var cross_pose
 	var rotations:Array[Quaternion]=[]
 
 	func _init(a):
@@ -18,6 +19,7 @@ class Pose:
 		hip=a.rig.get_bone_pose_position(a.bones["Hip"])
 		wrist=a.rig.get_bone_pose_position(a.bones.HandR)
 		if a.dive!=null: dive_mix=a.dive.pose_mix
+		cross_pose=a.shape.cross_pose
 		for i in a.rig.get_bone_count():
 			rotations.append(a.rig.get_bone_pose_rotation(i))
 
@@ -28,7 +30,11 @@ class Pose:
 		for i in rotations.size():
 			a.rig.set_bone_pose_rotation(i,rotations[i].slerp(other.rotations[i],t))
 		a.grip_socket.transform=a.rig.get_bone_global_pose(a.bones["Grip"])
-		a.shape.follow(true,lerpf(dive_mix,other.dive_mix,t))
+		var cross
+		if cross_pose!=null or other.cross_pose!=null:
+			var neutral=a.shape.Crossover.new()
+			cross=(cross_pose if cross_pose!=null else neutral).blend(other.cross_pose if other.cross_pose!=null else neutral,t)
+		a.shape.follow(true,lerpf(dive_mix,other.dive_mix,t),cross)
 
 class Frame:
 	var time:float

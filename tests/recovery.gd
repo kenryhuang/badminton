@@ -35,6 +35,41 @@ func send(from:Vector3,kind:int,auto_move:=true):
 func shoe(n:String)->Vector3:
 	return a.to_global(a.rig.get_bone_global_pose(a.bones[n]).origin)
 
+func visible_bone(n:String)->Vector3:
+	return a.to_global(a.shape.get_bone_global_pose(a.bones[n]).origin)
+
+func rear_pass(side:int):
+	send(g.BASE_MARK+Vector3(-side*2.42,0.,0.),F.CLEAR)
+	var snapshot
+	var feet:=[]
+	var hip:=Vector3.ZERO
+	var clearance:=INF
+	var spacing:=INF
+	for i in 420:
+		g.movement(DT)
+		a.pose(DT)
+		if not a.recovery.active: continue
+		if a.recovery.settle==0. and a.recovery.progress>.35 and a.recovery.progress<.75:
+			var pose=a.shape.cross_pose
+			check(pose!=null and pose.flex>0. and pose.chasse_flex==0. and pose.body==Vector3.ZERO and pose.roll==0.,"chasse balance leaked into rear pass")
+		var left:=visible_bone("ShoeL")
+		var right:=visible_bone("ShoeR")
+		spacing=minf(spacing,left.distance_to(right))
+		if left.x-right.x<.04: continue
+		# Moving right, the left shoe crosses behind. Moving left, the
+		# right shoe crosses behind. The near player faces negative Z.
+		clearance=minf(clearance,(left.z-right.z)*side)
+		if snapshot==null:
+			snapshot=g.Replay.Pose.new(a)
+			feet=[left,right]
+			hip=visible_bone("Hip")
+	check(clearance>.15 and clearance<INF,"missing rear pass "+str(side))
+	check(spacing>.21,"ankles collided during pass")
+	if snapshot!=null:
+		snapshot.apply(a,snapshot,0.)
+		check(visible_bone("Hip").distance_to(hip)<.001,"lost weight transfer in replay")
+		check(visible_bone("ShoeL").distance_to(feet[0])<.001 and visible_bone("ShoeR").distance_to(feet[1])<.001,"lost crossover in replay")
+
 func sample(x:int,z:int,kind:int)->float:
 	var start:Vector3=g.BASE_MARK+Vector3(2.*x,0.,2.*z)
 	send(start,kind)
@@ -87,6 +122,58 @@ func compare_return(from:Vector3,kind:int,code:int):
 		check(a.position.distance_to(g.return_mark)<.005,"missed ideal return "+str(from))
 	check(error<.0001,"manual return diverged by "+str(error)+" m from "+str(from))
 
+func diagonal_pass(side:int):
+	send(g.BASE_MARK+Vector3(-side*2.,0.,2.),F.CLEAR)
+	var clearance:=INF
+	for i in 450:
+		g.movement(DT)
+		a.pose(DT)
+		if not a.recovery.active: continue
+		var nearest:=Geometry3D.get_closest_points_between_segments(
+			visible_bone("ShoeL"),visible_bone("CalfL"),
+			visible_bone("ShoeR"),visible_bone("CalfR"))
+		clearance=minf(clearance,nearest[0].distance_to(nearest[1]))
+	check(clearance>.09 and clearance<INF,"shins too close on diagonal return")
+
+func chasse_balance(side:int,z:int,kind:int):
+	var x:=2.42 if z==0 else 2.
+	send(g.BASE_MARK+Vector3(-side*x,0.,z),kind)
+	var low:=INF
+	var high:=-INF
+	var stretch:=0.
+	var peak:=0.
+	var prev:=0.
+	var error:=0.
+	for i in 480:
+		g.movement(DT)
+		a.pose(DT)
+		var r=a.recovery
+		if not r.active: continue
+		for n in ["Grip","HandR"]:
+			error=maxf(error,visible_bone(n).distance_to(shoe(n)))
+		check(not r.crossing,"expected chasse return")
+		for n in ["ShoeL","ShoeR"]:
+			error=maxf(error,visible_bone(n).distance_to(shoe(n)))
+		var hip:=visible_bone("Hip")
+		var spine:=hip.distance_to(visible_bone("Chest"))
+		# Compare the exact same bent torso without the balance pass.
+		# The strike itself changes the distance from hip to chest.
+		var pose=a.shape.cross_pose
+		a.shape.follow(true)
+		var unshifted:=visible_bone("Hip").distance_to(visible_bone("Chest"))
+		stretch=maxf(stretch,absf(spine-unshifted))
+		a.shape.follow(true,0.,pose)
+		# Measure the transfer between the two strides, excluding the
+		# initial follow-through and the rise into the ready position.
+		if r.progress<.65 or r.progress>=r.pairs-.20: continue
+		low=minf(low,hip.y)
+		high=maxf(high,hip.y)
+		if prev!=0.: peak=maxf(peak,absf(hip.y-prev)/DT)
+		prev=hip.y
+	check(error<.0001,"return changed a pinned anchor")
+	check(stretch<.0001,"waist stretched across foot exchange")
+	check(high-low>.009 and high-low<.052 and peak<1.15,"uneven or rigid weight transfer "+str([side,z,kind,high-low,peak]))
+
 func interrupted_return(kind:int,phase:float,early:bool,dt:float):
 	send(Vector3(-2.,0.,5.6),kind,false)
 	key(KEY_D)
@@ -99,6 +186,7 @@ func interrupted_return(kind:int,phase:float,early:bool,dt:float):
 	var origin:Vector3=a.position
 	var feet:=[shoe("ShoeL"),shoe("ShoeR")]
 	var last:=feet.duplicate()
+	var shown:=[visible_bone("ShoeL"),visible_bone("ShoeR")]
 	g.receiver=0
 	g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
 	g.plan()
@@ -117,7 +205,9 @@ func interrupted_return(kind:int,phase:float,early:bool,dt:float):
 		for j in 2:
 			var foot:=shoe("ShoeL" if j==0 else "ShoeR")
 			peak=maxf(peak,foot.distance_to(last[j])/dt)
-			if feet[j].y<=.111: slip=maxf(slip,feet[j].distance_to(foot))
+			if feet[j].y<=.111:
+				slip=maxf(slip,feet[j].distance_to(foot))
+				slip=maxf(slip,shown[j].distance_to(visible_bone("ShoeL" if j==0 else "ShoeR")))
 			last[j]=foot
 	var travel:float=origin.distance_to(a.position)
 	check(age>=.03 and travel>.003 and travel<.55,"missing or excessive step completion")
@@ -162,6 +252,12 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	for side in [-1,1]:
+		rear_pass(side)
+		diagonal_pass(side)
+		for z in [0,2,-2]:
+			for kind in [F.DROP,F.SMASH]:
+				chasse_balance(side,z,kind)
 	left_rear_clear()
 	for dt in [DT,2.*DT]:
 		for kind in [F.CLEAR,F.SMASH]:
@@ -183,11 +279,16 @@ func run():
 			var depth:=KEY_DOWN if z<0 else KEY_UP
 			compare_return(from,F.CLEAR,across if x else depth)
 			compare_return(from,F.SMASH,depth if z else across)
+	# Keep the original receiving pace for the tempo comparison. A fast
+	# receiver can make even the drop require an urgent recovery.
+	var pace:float=g.players[1].pace
+	g.players[1].pace=3.7
 	var slow:=sample(-1,0,F.CLEAR)
 	var regular:=sample(-1,0,F.DROP)
 	check(regular>slow,"ordinary chasse did not speed up from clear")
 	for shot in [F.SMASH,F.SLICE]:
 		check(sample(-1,0,shot)>regular*1.1,"fast reply needs faster feet")
+	g.players[1].pace=pace
 	send(g.BASE_MARK+Vector3(-.12,0.,.15),F.SMASH)
 	check(a.position.is_equal_approx(g.return_mark),"stepped away inside ready stance")
 	var w=a.footwork

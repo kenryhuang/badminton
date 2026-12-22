@@ -351,13 +351,54 @@ def torso(base,accent,shade,variant):
         rod(surface(x,.356,-1),surface(x+.014,.381,-1),.005,white)
         rod(surface(-.037+i*.027,.394),surface(-.024+i*.027,.417),.006,accent)
     finish("Chest")
-    # Round the seat into the inseams so the pelvis clears a deep lunge.
-    loft((0,0,0),[(-.152,.042,.054,0,.012),(-.139,.097,.089,0,.019),
-        (-.117,.136,.107,0,.022),(-.088,.162,.118,0,.019),
-        (-.055,.174,.121,0,.013),(-.020,.174,.119,0,.008),
-        (.003,.169,.114,0,.004),(.014,.161,.107)],dark,36)
-    finish('Hip')
+    shorts_mesh(base,shade)
     return sleeve_blends
+
+def shorts_mesh(base,shade):
+    # One continuous shell. Both legs share the saddle from the centre
+    # front to the centre back, including normals and skin influences.
+    def vertex(x,y,z):
+        V.append((x,-z,y))
+        return len(V)-1
+    def strip(top,bottom,side=1,hem=False):
+        for i in range(len(top)):
+            j=(i+1)%len(top)
+            quad=(top[i],bottom[i],bottom[j],top[j])
+            F.append(quad if side>0 else quad[::-1])
+            C.append(shade if hem else base if len(top)==32 and i==8 else dark)
+    ring=[]
+    for drop,w,d,offset in [(-.012,.165,.111,.003),(.025,.178,.12,.006),
+                             (.052,.188,.127,.009),(.080,.197,.128,.010)]:
+        row=[]
+        for i in range(48):
+            a=i*pi/24
+            x=w*sin(a)
+            rear=max(0,cos(a))
+            z=offset+d*cos(a)+.014*rear*bulge(abs(x),.097,.055)
+            row.append(vertex(x,-drop-.026*rear**4*(drop/.08)**2,z))
+        if ring: strip(ring,row)
+        ring=row
+    bridge=[]
+    for i in range(1,8):
+        t=i/8
+        bridge.append(vertex(0,-.080-.026*t-.037*sin(pi*t),.010-.128*cos(pi*t)))
+    for s in (-1,1):
+        top=[ring[s*i] for i in range(25)]+bridge
+        for drop,w,d,offset in [(.121,.101,.121,.010),(.155,.103,.119,.006),
+                                 (.181,.104,.116,.002),(.205,.104,.115,0),
+                                 (.222,.105,.116,0)]:
+            row=[]
+            for i in range(32):
+                a=(i-4)*pi/16
+                x=.106+w*sin(a)
+                y=-drop+.016*max(0,sin(a))**3*bulge(drop,.22,.058)
+                # Follow the seat into the back of each thigh. Lower
+                # the inner seam gradually as it leaves the shared saddle.
+                y-=max(0,.174-drop)*(.30*max(0,cos(a))+.49*max(0,-sin(a)))
+                row.append(vertex(s*x,y,offset+d*cos(a)))
+            strip(top,row,s,drop>.21)
+            top=row
+    finish('Hip')
 
 def export(name):
     if '--court' not in sys.argv or name=='court':
@@ -435,7 +476,7 @@ for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','
                 +.005*outer*bulge(y,.512,.046))
             return x,y,z
         loft((0,0,0),[
-            (.146,.091,.099,-s*.010,0),(.187,.089,.098,-s*.009,.003),
+            (.175,.084,.092,-s*.010,0),(.191,.089,.098,-s*.009,.003),
             (.223,.087,.095,-s*.008,.005),(.258,.083,.091,-s*.006,.006),
             (.280,.079,.086,-s*.005,.006),(.304,.074,.080,-s*.004,.006),
             (.325,.069,.075,-s*.003,.005),(.342,.066,.070,-s*.003,.005),
@@ -448,20 +489,6 @@ for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','
             (.563,.055,.061,-s*.003,-.015),(.586,.051,.056,-s*.002,-.014),
             (.606,.047,.051,0,-.013),(.632,.042,.046,0,-.010),
             (.655,.039,.042,0,-.009),(.680,.036,.039,0,-.007)],skin,32,leg)
-        # Curve the inseam and lift the hem slightly at the outer thigh.
-        def shorts(x,y,z):
-            return x,y-.017*max(0,s*x/.1)**3*bulge(y,.21,.06),z
-        rows=[(.008,.064,.079,-s*.034,-.003),(.031,.078,.097,-s*.024,-.008),
-              (.061,.094,.111,-s*.017,-.009),(.091,.104,.122,-s*.012,-.012),
-              (.128,.105,.119,-s*.010,-.006),(.168,.102,.113,-s*.008,0),
-              (.193,.101,.111,-s*.007,.002),(.207,.102,.112,-s*.007,.003),
-              (.215,.103,.113,-s*.007,.003)]
-        loft((0,0,0),rows,dark,32,shorts)
-        loft((0,0,0),[(y,x+.001,z+.001,a,b) for y,x,z,a,b in rows[-3:]],shade,32,shorts)
-        def stripe(r):
-            return shorts(s*r[1]+r[3],r[0],r[4])
-        for a,b in zip(rows[2:6],rows[3:7]):
-            rod(stripe(a),stripe(b),.008,base)
         finish('Thigh'+side)
         # Taper the sock into the Achilles and flare over the ankle.
         loft((0,0,0),[(.229,.046,.051,0,-.010),(.249,.044,.047,0,-.009),

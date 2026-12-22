@@ -238,6 +238,10 @@ var opening_pelvis:=0.
 var diagonal_front:=false
 var orientation:=0.
 var parallel:=false
+var lateral_pass:=false
+var side_pad:=0.
+var side_beat:=0.
+var side_pairs:=0
 var side_reach:=0.
 var side_load:=0.
 var left_pivot:=false
@@ -307,6 +311,7 @@ var push_time:=0.
 var air_speed:=0.
 var air_brake:=.105
 var long_cross:=false
+var rear_transfer:=0.
 # Includes the left support and the final right heel.
 var front_passes:=0
 var front_stride:=0.
@@ -348,6 +353,9 @@ var jump_plant_age:=0.
 var lunge:=0.
 var reach_phase:=0.
 var bounce:=0.
+# Display-only leg pose captured for the handoff to a fresh split.
+var start_cross
+var opening_mix:=0.
 var initial:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO]
 var shoes:Array[Vector3]=[Vector3.ZERO,Vector3.ZERO]
 var angles:Array[float]=[0.,0.]
@@ -663,6 +671,8 @@ func travel_at(t:float)->float:
 # The landing alone chooses the split, in the player's court frame.
 # No path to the interception, racket hand or movement key is needed.
 func begin_split(a,landing:Vector3):
+	start_cross=a.shape.cross_pose
+	opening_mix=0.
 	last=flat(a.position)
 	if a.recovery.active: amount=1.
 	var aim:=flat(a.global_basis.inverse()*(landing-a.reach_center()))
@@ -865,7 +875,7 @@ func advance_wrong_step(a,dt:float,held:bool,turn_to:Vector3,rate:float,room:flo
 	planted=shoes[0].y<=FLOOR+.001 and shoes[1].y<=FLOOR+.001 and shoes[1].x-shoes[0].x>.35
 	return planted and centre.distance_to(flat(a.weight_offset))<.04
 
-func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,speed:float,incoming:=0.):
+func begin(a,landing:Vector3,point:Vector3,mark:Vector3,_delay:float,eta:float,speed:float,incoming:=0.):
 	if eta>=9.: return
 	begin_split(a,landing)
 	var contact:=flat(a.to_local(point))
@@ -881,8 +891,8 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	var path:=flat(a.to_local(mark))
 	route=path.normalized() if path.length()>.05 else direction
 	lane_sign=-1. if route.z>0. else 1.
-	split_time=split_duration(eta,path.length()/speed,net)*a.reaction_scale() if a.side>0 else clampf(delay,.075,.155)
-	drive_start=split_time if a.side>0 else delay
+	split_time=split_duration(eta,path.length()/speed,net)*a.reaction_scale()
+	drive_start=split_time
 	# A fresh running split can push immediately along the existing stride.
 	if entry_speed>0.: drive_start=0.
 	var available:=maxf(0.,eta-drive_start)
@@ -955,6 +965,12 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 		cadence=cruise/(speed*.86)*stride_scale/step_scale
 		if beat_span>0.: step_hz=cruise/beat_span
 	short_run=not net and length<=CROSS_RANGE*stride_scale and not planted
+	lateral_pass=parallel and not net and not short_run and pattern in [CROSSOVER,CHASSE_CROSS]
+	if lateral_pass:
+		# One outside plant and one pass per pair, then one beat to brake.
+		side_pad=.61*stride_scale if pattern==CHASSE_CROSS else 0.
+		side_pairs=maxi(1,roundi(((length-side_pad)/stride_scale-1.)*.5))
+		side_beat=(length-side_pad)/(2*side_pairs+1)
 
 # Work in court metres. A beat is one advancing step, not the distance
 # covered by the same shoe over a complete left/right cycle.
@@ -1091,15 +1107,54 @@ func short_stride(s:int,d:float,first:Vector3,lane:Vector3)->Vector3:
 	if entry==BACK_TURN and s==1: shoe.z-=.18*swing[1]
 	return shoe
 
+# Keep the outside foot on the net side and the passing foot behind it.
+# Both lanes stay fixed across the pass, even on a slightly oblique feed.
+func sideways_stride(s:int,first:Vector3)->Vector3:
+	var lead:=s!=push
+	var lane:=across(route)*(-push)
+	var side:=(-.184 if lead else .202)*lane
+	var start:=0. if lead else .11*stride_scale
+	if side_pad>0.:
+		var gather:=route*(side_pad+(.14 if lead else -.16))+side+Vector3.UP*FLOOR
+		var stop:=side_pad*(.65 if lead else 1.12)
+		var release:=side_pad*(.92 if lead else 1.37)
+		if distance<release: return rear_swing(s,first,gather,start,stop,.078)
+		first=gather
+		start=release
+	for k in side_pairs:
+		var beat:=side_pad+(2*k+1)*side_beat
+		var mark:=beat if lead else beat+minf(.64*side_beat,.67*stride_scale)
+		var plant:=route*mark+side+Vector3.UP*FLOOR
+		var stop:=mark-(.23 if lead else .025)*side_beat
+		var release:=mark+(.08 if lead else .16)*side_beat
+		if distance<release:
+			return side_swing(s,first,plant,start,stop,lead and k>0)
+		first=plant
+		start=release
+	var goal:=route*(length+(.22 if lead else -.22))+side+Vector3.UP*FLOOR
+	return side_swing(s,first,goal,start,length-(.16 if lead else .02)*side_beat,lead)
+
+func side_swing(s:int,first:Vector3,goal:Vector3,start:float,stop:float,reopen:bool)->Vector3:
+	var u:=clampf(inverse_lerp(start,stop,distance),0.,1.)
+	# As the trailing foot takes the load, the outside knee has already
+	# begun to open. Let the trailing heel settle a little earlier.
+	var trail:=s==push
+	var phase:=u
+	if reopen: phase+=.068*smoothstep(.0,.26,u)*(1.-smoothstep(.26,.80,u))
+	swing[1 if s>0 else 0]=FootSwing.tuck(u)
+	var vertical:=u+.085*sin(PI*u) if trail else u
+	return FootSwing.sample(first,goal,phase,.105,Vector3.ZERO,vertical)-route*distance
+
 # Each travel cycle contains a plant interval and a swing. Subtracting
 # the actual travel holds the support ankle still in court coordinates.
 func moving_foot(s:int,d:float)->Vector3:
 	swing[1 if s>0 else 0]=0.
 	var first:=split_foot(s)
 	if left_pivot and not left_cross: return overhead_foot(s,first)
-	if long_cross or turn_step: return clear_stride(s,first)
-	if left_cross: return left_stride(s,first)
+	if long_cross or left_cross: return rear_cross_stride(s,first)
+	if turn_step: return clear_stride(s,first)
 	if front_passes>0: return front_stride_foot(s,first,d)
+	if lateral_pass: return sideways_stride(s,first)
 	var lead:=s!=push
 	var mixed:=pattern==CHASSE_CROSS
 	var cross:=pattern==CROSSOVER or mixed
@@ -1264,71 +1319,103 @@ func passing_foot(first:Vector3,plant:Vector3,stop:float)->Vector3:
 	foot.y+=.169*smoothstep(.0,.33,u)*(1.-smoothstep(.33,1.,u))
 	return foot-travelled
 
-func left_stride(s:int,first:Vector3)->Vector3:
+# Both rear approaches pass from left support to right and back. Keep the
+# original footprints and clock. Fold the passing shin under the pelvis
+# until the right heel releases, then let the right foot open out early.
+func passing_swing(s:int,first:Vector3,plant:Vector3,start:float,stop:float,lift:float,closing_stride:=false)->Vector3:
+	var u:=clampf(inverse_lerp(start,stop,distance),0.,1.)
 	var lane:=-across(route)
-	var start:=pivot_release
+	var phase:=u
 	if s<0:
-		if distance<start: return pivot_start_foot(first)
-		first=pivot_ankle()
+		var fold:=smoothstep(.08,.64,u)*(1.-smoothstep(.64,1.,u))
+		var lag:=.091 if left_cross else lerpf(.066,.043,smoothstep(2.65,3.5,pass_length/stride_scale))
+		phase-=lag*fold
+	else:
+		# On a repeated pass the next right plant is a full stride
+		# away. Bring the heel through sooner than on the closing step.
+		var advance:=.047 if closing_stride else .174
+		phase+=advance*smoothstep(0.,.36,u)*(1.-smoothstep(.36,1.,u))
+	var i:=1 if s>0 else 0
+	swing[i]=FootSwing.tuck(u)
+	var foot:=FootSwing.sample(first,plant,phase,lift,route,u)
+	# Clear the support ankle behind it. Keep both endpoints stationary.
+	var arc:=sin(PI*u)
+	var clearance:=.115 if s>0 else -.082
+	if left_cross: clearance=s*.04
+	elif s>0: clearance+=.052*smoothstep(.50,.78,route.x)
+	foot+=lane*clearance*arc*arc
+	return foot-route*distance
+
+func rear_release(mark:float)->float:
+	return mark+minf((.045 if gather_finish else .14)*stride_scale,pass_length*.16)
+
+func rear_cross_stride(s:int,first:Vector3)->Vector3:
+	var lane:=-across(route)
+	var start:=pivot_release if left_cross else .23
+	if s<0:
+		if left_cross:
+			if distance<start: return pivot_start_foot(first)
+			first=pivot_ankle()
+		else:
+			var gather:=route*pad_mark-lane*.155+Vector3.UP*FLOOR
+			start=.54
+			if distance<start: return rear_swing(s,first,gather,.075,gather_end(),.09)
+			first=gather
 	for k in passes:
 		if s<0 and k==passes-1: break
 		var along:=(cross_mark if s>0 else pad_mark+pass_length)+k*pass_length
-		var plant:=route*along+lane*s*.19+Vector3.UP*FLOOR
-		var release:=along+minf((.045 if gather_finish else .24)*stride_scale,pass_length*.16)
+		var plant:=route*along+lane*s*(.19 if left_cross else .158)+Vector3.UP*FLOOR
+		var release:=along+minf(.24*stride_scale,pass_length*.16) if s<0 else rear_release(along)
 		if distance<release:
-			if s>0 and k==0: return passing_foot(first,plant,along-rear_lead())
-			return rear_swing(s,first,plant,start,along-rear_lead(),.169)
+			var touch:=along-rear_lead()*(.38 if s<0 else 1.)
+			if s>0 and k==0:
+				if left_cross: return passing_foot(first,plant,touch)
+				return rear_swing(s,first,plant,start,touch,.158)
+			return passing_swing(s,first,plant,start,touch,.15)
 		first=plant
 		start=release
 	var goal:=route*length+flat(REAR_STANCE)*s+Vector3.UP*FLOOR
 	if s<0:
-		var foot:=rear_swing(s,first,goal,start,length-.22*stride_scale,.125 if gather_finish else .18)
-		# Let the shin unfold late. Extending too early forces the hip
-		# down to keep the ankle within reach before the shoe has landed.
-		var through:=smoothstep(start,length-.22*stride_scale,distance)
-		var flex:=sin(PI*through)*smoothstep(.28,.75,through)
-		return foot-lane*.085*swing[0]-route*.16*stride_scale*flex
-	return rear_swing(s,first,goal,start,length-.015,.118 if gather_finish else .154)
+		var stop:=length-(.22*stride_scale if left_cross else .34)
+		return passing_swing(s,first,goal,start,stop,.118 if gather_finish else .148)
+	return passing_swing(s,first,goal,start,length-.015,.11 if gather_finish else .141,true)
 
-# Each supporting leg absorbs the landing before pushing off. The hips
-# rebound between plants, even while both legs are in different swing phases.
-func crossing_bounce()->float:
+# Open the racket foot during the first swing and hold its heading
+# throughout support. Roll the heel around the planted ball before lift.
+func crossing_heading():
+	var turn_in:=smoothstep(pivot_end if left_cross else .34,cross_mark-rear_lead(),distance)
+	var last:=cross_mark+(passes-1)*pass_length
+	var set_down:=smoothstep(rear_release(last),length-.015,distance)
+	var load:=turn_in*(1.-set_down)
+	var toe:=lerp_angle(angles[1],-1.14+.21*route.x,load)
+	knee_yaw[1]=lerp_angle(knee_yaw[1],toe+.09,load)
+	angles[1]=toe
+	var follow:=smoothstep(pivot_release if left_cross else .54,cross_mark,distance)
+	var fold:=follow*smoothstep(.0,.105,shoes[0].y-FLOOR)
+	angles[0]+=fold*.24
+	knee_yaw[0]+=fold*.13
+	var k:=clampi(roundi((distance-cross_mark)/pass_length),0,passes-1)
+	var plant:=cross_mark+k*pass_length
+	var release:=rear_release(plant)
+	var rise:=smoothstep(plant-minf(.13*stride_scale,rear_lead()),release,distance)
+	var heel:=.26*rise*(1.-smoothstep(release,release+minf(.34*stride_scale,.26*pass_length),distance))
+	heel_lift[1]=maxf(heel_lift[1],heel) if left_cross else heel
+	shoes[1]+=(BALL_OF_FOOT-BALL_OF_FOOT.rotated(Vector3.RIGHT,-heel)).rotated(Vector3.UP,toe)
+
+# A low point as the hips clear each support, a crest in flight.
+# The two half strides can have different lengths after the initial pad.
+func crossing_support()->float:
 	var offset:=clampf(distance-pad_mark,0.,length-pad_mark)
 	var k:=mini(passes-1,floori(offset/pass_length))
 	var d:=offset-k*pass_length
 	var mid:=cross_mark-pad_mark
-	var phase:=d/mid if d<mid else minf(1.,(d-mid)/(pass_length-mid))
-	var lift:=sin(PI*phase)
-	return lerpf(-.045,.046,lift*lift)
+	var phase:=d/mid if d<mid else 1.+minf(1.,(d-mid)/(pass_length-mid))
+	return -cos(PI*phase)
 
 func clear_stride(s:int,first:Vector3)->Vector3:
 	var lane:=-across(route)
 	var end:=route*length
 	var d:=distance
-	if long_cross:
-		# The left foot gathers under the right, then crosses behind it
-		# in one long swing. The two final plants ARE the hitting stance.
-		var start:=.23
-		if s<0:
-			var gather:=route*pad_mark-lane*.155+Vector3.UP*FLOOR
-			if d<.54: return rear_swing(s,first,gather,.075,gather_end(),.09)
-			first=gather
-			start=.54
-		for i in passes:
-			if s<0 and i==passes-1: break
-			var contact:=(cross_mark if s>0 else pad_mark+pass_length)+i*pass_length
-			var plant:=route*contact+lane*s*.158+Vector3.UP*FLOOR
-			var release:=contact+minf(.22,pass_length*.16)
-			if d<release: return rear_swing(s,first,plant,start,contact-rear_lead(),.165)
-			start=release
-			first=plant
-		if s<0:
-			var plant:=end-flat(REAR_STANCE)+Vector3.UP*FLOOR
-			var foot:=rear_swing(s,first,plant,start,length-.34,.178)
-			return foot-lane*.115*swing[0]
-		var u:=clampf(inverse_lerp(start,length-.015,d),0.,1.)
-		var foot:=rear_swing(s,first,end+REAR_STANCE,start,length-.015,.145)
-		return foot+lane*.21*sin(PI*u)*sin(PI*u)
 	# Backhand: push from the right, gather, and swing the right shoe
 	# around the front of the planted left leg into the rear corner.
 	var join:=length*.41
@@ -1654,6 +1741,7 @@ func china_feet():
 
 func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	if not active: return
+	rear_transfer=0.
 	if split_only and age>=split_time: return
 	age=minf(split_time,age+dt) if split_only else age+dt
 	var here:=flat(a.position)
@@ -1671,6 +1759,7 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	# A lateral hop lands square before the body pushes sideways.
 	var hop:=minf(1.,p/.86)
 	var opening:=smoothstep(.06,.94,hop)
+	opening_mix=opening
 	orientation=opening*(1.-smoothstep(.10,.69,distance))*(1.-smoothstep(.24,.48,age))*smoothstep(.08,.23,eta)
 	var traveling:=maxf(smoothstep(0.,.34,distance),smoothstep(drive_start,drive_start+.15,age))
 	var absorb:=smoothstep(.51,.99,p)*(1.-traveling)
@@ -1778,8 +1867,27 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 		var clearance:=maxf(shoes[0].y,shoes[1].y)-FLOOR
 		var spring:=smoothstep(0.,.135,clearance)
 		takeoff=traveling*lerpf(-.034,.044,spring)*(1.-finish)
-		if left_cross:
-			takeoff=traveling*crossing_bounce()*(1.-finish)
+		if long_cross or left_cross:
+			var support:=crossing_support()
+			rear_transfer=support*smoothstep(0.,pad_mark,distance)*(1.-finish)
+			takeoff=traveling*(.032-.071*support*support)*(1.-finish)
+			crossing_heading()
+		if lateral_pass:
+			# Absorb each landing with a soft knee. The opposite ankle can
+			# be high even as the pelvis sinks over the loaded shoe.
+			var phase:=maxf(0.,distance-side_pad)/side_beat
+			# The passing foot lands earlier than the outside foot.
+			var cycle:=fposmod(phase,2.)
+			var step:=fposmod(cycle+.26,2.)/1.26
+			if cycle>1. and cycle<1.74: step=inverse_lerp(1.,1.74,cycle)
+			var load_side:=cos(TAU*step)
+			takeoff=traveling*(-.041-.019*load_side)
+			var passing:=smoothstep(.52,1.15,cycle)*(1.-smoothstep(1.46,2.,cycle)) if phase<side_pairs*2 else 0.
+			for i in 2:
+				var lead:=2*i-1!=push
+				var open:=smoothstep(0. if lead else .11*stride_scale,.46*stride_scale,distance)
+				angles[i]=lerp_angle(angles[i],push*(.44 if lead else -.16),open)
+				knee_yaw[i]=angles[i]+(.06+.18*passing)*open*(1.-2*i)
 		if side_reach>0.:
 			var progress:=clampf(distance/length,0.,1.)
 			side_load=side_reach*smoothstep(.24,.97,progress)

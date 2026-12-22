@@ -51,7 +51,30 @@ func measure(a,label:String,verbose:=false):
 	samples+=1
 	if not ok: failures+=1
 
+func check_side_turn():
+	var previous:=-1.
+	for degrees in range(-20,86):
+		var pose:=Stroke.high_guard(Stroke.guard(Basis.IDENTITY,false,-.33,1.),.6,-.6)
+		var grip:=pose.upper*Stroke.UPPER+pose.fore*Stroke.FOREARM
+		var shaft:=pose.shaft
+		var back:=pose.hand_back()
+		var line:=Vector3.RIGHT.rotated(Vector3.UP,-deg_to_rad(degrees))
+		Stroke.turn_guard(pose,line,1.)
+		var after:=pose.upper*Stroke.UPPER+pose.fore*Stroke.FOREARM
+		var face:=pose.hand_back()
+		var ok:=grip.distance_to(after)<.00001 and shaft==pose.shaft
+		if degrees<=10: ok=ok and face.is_equal_approx(back)
+		if degrees<=70: ok=ok and face.z>=previous-.001
+		if degrees>=70: ok=ok and face.z>.80
+		ok=ok and pose.upper.dot(line)>=-.101
+		if not ok:
+			print("guard turn ",degrees," face ",face," grip shift ",after-grip)
+			failures+=1
+		previous=face.z
+		samples+=1
+
 func run():
+	check_side_turn()
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.set_physics_process(false)

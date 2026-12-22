@@ -40,6 +40,10 @@ func feed(kind:int,x:float,z:float,team:=0,auto:=false,preselect:=false):
 	var origin:=Vector3(0.,2.42 if kind==F.SMASH else 1.68,-4.5*a.side)
 	g.ball=F.shot(origin,kind,-a.side,0.,0.,.60)
 	g.plan(kind)
+	if team==1:
+		for tick in 60:
+			if not g.reading_return: break
+			g.tick(DT,DT)
 
 func bone(key:String)->Vector3:
 	return a.rig.get_bone_global_pose(a.bones[key]).origin
@@ -791,6 +795,15 @@ func run():
 		take(F.DRIVE,signf(x)*1.8,.8,KEY_L)
 		take(F.SMASH,x,5.8,KEY_K)
 	take(F.DRIVE,-2.,3.6,KEY_J,1)
+	# Too close to the net to read this smash in front. The low shuttle
+	# will pass through the circle, but must not cause a backwards swing.
+	for side in [-1,1]:
+		feed(F.SMASH,side*.55,1.,1)
+		for frame in 180:
+			g.tick(DT,DT)
+			if g.phase==g.OVER or g.rally: break
+			check(not a.approaching or a.target.z<=0.,"pulled the racket behind the hip")
+		check(g.phase==g.OVER and g.rally==0 and g.winner==0,"blocked a smash after it passed")
 	take(F.DRIVE,2.2,3.5,KEY_J,0,true)
 	feed(F.DRIVE,-2.,3.5,0,false,true)
 	check(not a.footwork.defense and not g.on_route() and not g.charging,"preselection started feet")

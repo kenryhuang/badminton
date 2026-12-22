@@ -41,7 +41,8 @@ func feed(team:int,s:int,k:int,wide:bool):
 	player.serving=false
 	var side:int=player.side
 	# Start outside standing reach so even the short feed requires a lunge.
-	var base:=Vector3(s*[.30 if team==0 else 1.02,.4,-.57,0.][k],0,[2.25 if team==0 else 2.5,2.98,3.92,3.12][k])
+	# Leave time for the far player to read the short feed before pushing.
+	var base:=Vector3(s*[.30 if team==0 else 1.02,.4,-.57,0.][k],0,[2.25 if team==0 else 2.38,2.98,3.92,3.12][k])
 	if wide: base.x-=.30*s
 	player.position=base*side
 	player.pose(0.)
@@ -51,6 +52,10 @@ func feed(team:int,s:int,k:int,wide:bool):
 	# Preserve the backhand turn test even when a forehand is also reachable.
 	if team==0 and k==3 and s<0: game.locked_hand=game.BACKHAND
 	game.plan()
+	if team==1:
+		for tick in 60:
+			if not game.reading_return: break
+			game.tick(F.DT,F.DT)
 	if team==0:
 		game.begin_charge(1)
 		game.charging=false

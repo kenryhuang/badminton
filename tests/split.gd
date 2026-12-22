@@ -195,6 +195,13 @@ func check_high_guard(b,label:String):
 	check(rim.x>skull.x+.125,"racket crossed head during approach"+label)
 	if b.time_to>=.44:
 		check(absf(rad_to_deg(asin(grip.basis.y.y))-60.)<1.,"moving guard elevation"+label)
+		var line:Vector3=b.shoulder_position-b.rig.get_bone_global_pose(b.bones.ArmL).origin
+		if b.footwork.age>.16 and atan2(line.z,line.x)>deg_to_rad(65.) and b.stroke_hand>0:
+			var id:int=b.bones.HandR
+			var hand:Basis=b.rig.get_bone_global_pose(id).basis*b.rest[id].transposed()
+			check(grip.basis.z.z>.68,"sideways guard did not turn to net"+label)
+			check(hand.x.dot(grip.basis.z)>.999,"palm separated from strings"+label)
+			check(hand.y.slide(grip.basis.y).normalized().dot(-grip.basis.x)>.999,"thumb web slipped"+label)
 	elif b.time_to>=.19 and b.time_to<=.22:
 		check(absf(rad_to_deg(atan2(-grip.basis.y.z,grip.basis.y.y))-15.)<.5,"late guard pitch"+label)
 
@@ -418,6 +425,10 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		game.receiver=team
 		game.ball=game.F.new(Vector3(p.x*side,p.y,p.z*side),Vector3(v.x*side,v.y,v.z*side))
 		game.plan()
+		if team==1:
+			for frame in ceili(game.reaction/dt)+2:
+				if not game.reading_return: break
+				game.tick(dt,dt)
 	else:
 		check(game.drill_number==number,"wrong practice feed")
 		if not china: check(game.landing.x>-.99 and game.landing.z<5.2,"Malay feed too deep")
@@ -666,6 +677,7 @@ func rally_clear(team:int):
 	var source:=Vector3(1.14*side,2.42,-4.85*side)
 	game.ball=game.F.shot(source,game.F.CLEAR,-side,.11*side,1.,.20)
 	game.plan()
+	if team==1: advance(ceili(game.reaction/DT)+1)
 	if team==0: key(KEY_RIGHT)
 	if team==0:
 		key(KEY_RIGHT,false)
@@ -687,7 +699,7 @@ func rally_clear(team:int):
 		key(KEY_RIGHT)
 		key(KEY_RIGHT,false)
 	var old=b.footwork
-	check(game.waiting_to_land,"overlapping approach")
+	check(game.waiting_to_land or (team==1 and game.reading_return and game.needs_support(1)),"overlapping approach")
 	advance(38)
 	check(b.position.y>.01 and b.footwork==old,"second feed interrupted flight")
 	advance(130)
@@ -706,7 +718,7 @@ func run():
 	key(KEY_G,true,true)
 	key(KEY_G,false)
 	check(game.inspecting_split() and not game.menu.visible,"home shortcut")
-	check(is_equal_approx(game.players[1].height_m,1.8) and a.push_strength==game.push_strength,"profile leaked into practice")
+	check(is_equal_approx(game.players[1].height_m,game.profiles[1].height*.01) and a.push_strength==game.push_strength,"profile leaked into practice")
 	var radius:float=a.reach_radius
 	direction_keys()
 	var slow:=brake_trial(45,DT)

@@ -41,6 +41,93 @@ func feed(auto_move:bool,wait:=0.,height:=1.80):
 func ankle(side:String)->Vector3:
 	return a.to_global(a.rig.get_bone_global_pose(a.bones["Shoe"+side]).origin)
 
+func displayed(name:String)->Vector3:
+	return a.shape.get_bone_global_pose(a.bones[name]).origin
+
+func lateral_cross(side:int,offset:float,dt:float):
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=true
+	a.serving=false
+	g.ball=F.shot(Vector3(1.14*side,2.42,-4.85),F.CLEAR,-1,.32*side,0.,.66)
+	a.position=Vector3(-offset*side,0.,3.12)
+	g.plan()
+	a.position.z=g.landing.z
+	a.pose(0.)
+	g.plan()
+	var w=a.footwork
+	var tag:=" lateral %d %.2f"%[side,offset]
+	check(w.lateral_pass,"missing lateral pass"+tag)
+	var over:=0.
+	var low:=INF
+	var high:=-INF
+	var clearance:=INF
+	var turn:=0.
+	for frame in ceili(2./dt):
+		g.tick(dt,dt)
+		if w.finish>.5: break
+		if w.distance<.35: continue
+		var l:=displayed("ShoeL")
+		var r:=displayed("ShoeR")
+		var hip:=displayed("Hip")
+		var axis:=displayed("ThighR")-displayed("ThighL")
+		var near:=Geometry3D.get_closest_points_between_segments(l,displayed("CalfL"),r,displayed("CalfR"))
+		clearance=minf(clearance,near[0].distance_to(near[1]))
+		turn=maxf(turn,absf(atan2(axis.z,axis.x)))
+		low=minf(low,hip.y)
+		high=maxf(high,hip.y)
+		var pass_by:=(l-r)*side
+		over=maxf(over,pass_by.dot(w.route))
+		if pass_by.dot(w.route)>.04: check(pass_by.z>.19,"pass crossed in front"+tag)
+	check(over>.12 and over<.39 and clearance>.10,"excessive crossover or shin collision"+tag)
+	check(high-low>.02 and high-low<.08 and turn<.16,"lateral hip motion"+tag)
+
+# Measure the visible pass along the retreat, independently of the
+# distance between two successive landings of the same foot.
+func rear_pass(side:int,extra:float,dt:float):
+	g.reset()
+	g.assist=true
+	g.receiver=0
+	g.phase=g.PLAY
+	a.position=Vector3(-extra*side,0.,3.12-.5*extra)
+	a.serving=false
+	a.pose(0.)
+	g.ball=F.shot(Vector3(1.14*side,2.42,-4.85),F.CLEAR,-1,.32*side,0.,.66)
+	g.plan()
+	tap(KEY_J)
+	var w=a.footwork
+	var label:=" side %d offset %.2f dt %.4f"%[side,extra,dt]
+	check(w.long_cross if side>0 else w.left_cross,"missing rear route"+label)
+	check(w.passes==(1 if extra==0. else 2),"changed pass count"+label)
+	var anchor:=Vector3.ZERO
+	var peak:=0.
+	var trough:=1.
+	var rebound:=0.
+	var overtake:=0.
+	var heel:=0.
+	var origin:Vector3=a.position
+	for frame in ceili(2./dt):
+		g.tick(dt,dt)
+		if w.distance<w.pad_mark+.35: continue
+		var left:=displayed("ShoeL")
+		var right:=displayed("ShoeR")
+		var hip:=displayed("Hip").y
+		overtake=maxf(overtake,(left-right).dot(w.route))
+		if w.distance<w.cross_mark-w.rear_lead(): peak=maxf(peak,hip)
+		elif w.distance<w.rear_release(w.cross_mark):
+			var toe:Vector3=a.to_global(displayed("ToeR"))
+			if anchor==Vector3.ZERO: anchor=toe
+			check(anchor.distance_to(toe)<.003,"forefoot moved under load"+label)
+			heel=maxf(heel,right.y-W.FLOOR)
+			trough=minf(trough,hip)
+		else: rebound=maxf(rebound,hip)
+		if w.distance>=w.length-.001: break
+	check(overtake>.14 and overtake<.36,"rear overtake %.3f"%overtake+label)
+	check(heel>.012 and minf(peak,rebound)>trough+.045,"missing heel release or load"+label)
+	var finish:Vector3=a.to_global(displayed("ShoeR"))-origin
+	check(finish.distance_to(w.route*w.length+W.REAR_STANCE)<.005,"shortened right plant"+label)
+
 func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 	feed(wait==0.,wait,height)
 	var w=a.footwork
@@ -134,6 +221,11 @@ func run():
 	g.random.seed=33
 	a=g.players[0]
 	smash_balance()
+	for side in [-1,1]:
+		lateral_cross(side,1.9,DT)
+		lateral_cross(side,2.49,2.*DT)
+		rear_pass(side,0.,DT)
+		rear_pass(side,1.24,2.*DT)
 	for scale in [.85,1.,1.16]:
 		for pair in [[1.,W.DIRECT],[1.9,W.CHASSE],[2.36,W.CROSSOVER],[3.4,W.CHASSE_CROSS]]:
 			check(W.choose_pattern(pair[0]*scale,2.,5.58,scale)==pair[1],"height scaling")

@@ -11,6 +11,8 @@ const SHOULDER:=.231
 const FINGERS:=.171
 const UPPER:=.34
 const LOWER:=.29
+const Crossover=preload("res://crossover_pose.gd")
+var cross_pose:Crossover
 var source:Skeleton3D
 var ids:Dictionary
 var original:Array[Transform3D]=[]
@@ -65,7 +67,7 @@ func put(id:int,p:Vector3,scale:Vector3,turn:=Basis.IDENTITY):
 
 # Preserve the original plane of flexion. Transport the pole along with
 # the limb to avoid selecting the other elbow or knee solution at a turn.
-func hinge(a:Vector3,b:Vector3,c:Vector3,start:Vector3,end:Vector3,upper:float,lower:float)->Vector3:
+func hinge(a:Vector3,b:Vector3,c:Vector3,start:Vector3,end:Vector3,upper:float,lower:float,bend_weight:=0.)->Vector3:
 	var axis:=end-start
 	var length:=axis.length()
 	var ratio:=upper/(upper+lower)
@@ -78,31 +80,51 @@ func hinge(a:Vector3,b:Vector3,c:Vector3,start:Vector3,end:Vector3,upper:float,l
 	var offset:=sqrt(maxf(0.,upper*upper-along*along))
 	# At full extension the bend plane is undefined. Fade the bend
 	# with the source pose so a tiny sign change cannot flip the joint.
-	offset=minf(offset,pole.length()*1.35)
+	offset=lerpf(minf(offset,pole.length()*1.35),offset,bend_weight)
 	return start+axis*along+Quaternion(old,axis)*pole.normalized()*offset
 
 func turn_to(from:Vector3,to:Vector3)->Basis:
 	if from.length_squared()<.000001 or to.length_squared()<.000001: return Basis.IDENTITY
 	return Basis(Quaternion(from.normalized(),to.normalized()))
 
-func fit_leg(side:String,hip:Vector3):
+func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 	var t:int=ids["Thigh"+side]
 	var c:int=ids["Calf"+side]
 	var foot:int=ids["Shoe"+side]
 	var root:=original[t].origin
 	var knee:=original[c].origin
 	var ankle:=original[foot].origin
-	var start:=hip+(root-original[ids.Hip].origin)*waist
-	var joint:=hinge(root,knee,ankle,start,ankle,.42*leg_scale,.42*leg_scale)
+	var start:=hip+pelvis*(root-original[ids.Hip].origin)*waist
+	var i:=1 if side=="R" else 0
+	var plant:=ankle
+	var shoe_turn:=Basis.IDENTITY
+	if cross_pose!=null:
+		plant+=cross_pose.shift[i]
+		var heading:=Basis(Vector3.UP,cross_pose.yaw[i])
+		var roll:=Basis(original[foot].basis.x,-.22*cross_pose.tuck[i])
+		shoe_turn=heading*roll
+	var bend:=cross_pose.chasse_flex if cross_pose!=null else 0.
+	var joint:=hinge(root,knee,ankle,start,plant,.42*leg_scale,.42*leg_scale,bend)
+	if cross_pose!=null:
+		var axis:=(plant-start).normalized()
+		var pole:=(joint-start).slide(axis)
+		var heading:=cross_pose.twist+(-.36 if i==1 else .36)+cross_pose.knee
+		var toward:=Vector3.FORWARD.rotated(Vector3.UP,heading).slide(axis)
+		var angle:=pole.signed_angle_to(toward,axis)
+		joint=start+(joint-start).rotated(axis,angle*cross_pose.open)
 	var thigh:=turn_to(knee-root,joint-start)
-	var shin:=turn_to(ankle-knee,ankle-joint)
+	var shin:=turn_to(ankle-knee,plant-joint)
 	var width:=lerpf(1.,girth,.84)
 	put(t,start,Vector3(width,start.distance_to(joint)/.42,girth),thigh)
-	put(c,joint,Vector3(width,joint.distance_to(ankle)/.42,width),shin)
+	put(c,joint,Vector3(width,joint.distance_to(plant)/.42,width),shin)
 	put(ids["Knee"+side],joint,Vector3.ONE*lerpf(1.,width,.62),thigh.slerp(shin,.5))
-	set_bone_pose(foot,original[foot])
 	var toe:int=ids["Toe"+side]
-	set_bone_pose(toe,original[toe])
+	if cross_pose==null or (cross_pose.yaw[i]==0. and cross_pose.tuck[i]==0. and plant==ankle):
+		set_bone_pose(foot,original[foot])
+		set_bone_pose(toe,original[toe])
+		return
+	put(foot,plant,Vector3.ONE,shoe_turn)
+	put(toe,plant+shoe_turn*(original[toe].origin-ankle),Vector3.ONE,shoe_turn)
 
 func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.):
 	var collar:int=ids["Collar"+side]
@@ -144,7 +166,23 @@ func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.):
 		if not pin: grip.origin=end+(grip.origin-wrist)*hand
 		set_bone_pose(ids.Grip,grip)
 
-func follow(pin_grip:=true,dive_mix:=0.):
+# Reach the displayed ankles once, from a common centre. A soft knee
+# limit spreads the load across the plant instead of snapping at lockout.
+func balanced_hip(hip:Vector3,old_hip:Vector3,pelvis:Basis)->Vector3:
+	var centre:=hip+cross_pose.body*leg_scale
+	var correction:=Vector3.ZERO
+	for i in 2:
+		var side:="R" if i==1 else "L"
+		var socket:=centre+pelvis*(original[ids["Thigh"+side]].origin-old_hip)*waist
+		var delta:Vector3=original[ids["Shoe"+side]].origin+cross_pose.shift[i]-socket
+		var reach:=delta.length()/leg_scale
+		var excess:=maxf(0.,reach-.785)
+		var yield_amount:=excess-.047*(1.-exp(-excess/.047))
+		correction+=delta.normalized()*yield_amount
+	return centre+correction*leg_scale*cross_pose.chasse_flex
+
+func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null):
+	cross_pose=crossing
 	for i in original.size(): original[i]=source.get_bone_global_pose(i)
 	var old_hip:=original[ids.Hip].origin
 	# Scale the vertical support height above the ankle, not the jump
@@ -171,8 +209,23 @@ func follow(pin_grip:=true,dive_mix:=0.):
 		hip+=extra*.36
 		centre+=extra*.36
 		extend=line.normalized()*clampf(amount,-.12,.16)+extra*.36
-	put(ids.Hip,hip,Vector3(waist,trunk,waist))
-	put(ids.Spine,hip,Vector3(waist,trunk,waist))
+	var pelvis:=Basis(Vector3.UP,cross_pose.twist) if cross_pose!=null else Basis.IDENTITY
+	if cross_pose!=null and (cross_pose.chasse_flex>0. or cross_pose.body!=Vector3.ZERO):
+		pelvis=Basis(Vector3.BACK,cross_pose.roll)*pelvis
+		var balanced:=balanced_hip(hip,old_hip,pelvis)
+		centre+=balanced-hip
+		hip=balanced
+	# In a cross-behind step only the pelvis settles over a wide plant.
+	var support:=hip
+	if cross_pose!=null and cross_pose.flex>0.:
+		for i in 2:
+			var side:="R" if i==1 else "L"
+			var socket:=hip+pelvis*(original[ids["Thigh"+side]].origin-old_hip)*waist
+			var delta:Vector3=original[ids["Shoe"+side]].origin+cross_pose.shift[i]-socket
+			var load:=smoothstep(.73,.94,delta.length()/leg_scale)
+			support+=delta.normalized()*(.11*load*cross_pose.flex)
+	put(ids.Hip,support,Vector3(waist,trunk,waist),pelvis)
+	put(ids.Spine,support,Vector3(waist,trunk,waist))
 	for i in [ids.Lumbar,ids.Chest,ids.Thorax]:
 		var fraction:float=(original[i].origin-old_hip).length()/.424
 		var width:=lerpf(waist,chest,fraction)
@@ -181,7 +234,7 @@ func follow(pin_grip:=true,dive_mix:=0.):
 	var head:=n+(original[ids.Head].origin-original[ids.Neck].origin)*neck
 	put(ids.Neck,n,Vector3(waist,neck,waist))
 	put(ids.Head,head,Vector3.ONE*skull)
-	fit_leg("L",hip)
-	fit_leg("R",hip)
+	fit_leg("L",support,pelvis)
+	fit_leg("R",support,pelvis)
 	fit_arm("L",centre+extend*.52,Vector3.ZERO,false)
 	fit_arm("R",centre+extend*.52,extend*.48,pin_grip,dive_mix)

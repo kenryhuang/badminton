@@ -282,7 +282,7 @@ func draw_score():
 		for i in 2:
 			var y:=103+i*46
 			panel(47,y-20,6,24,CYAN if i==0 else RED,3)
-			txt(66,y,"玩家" if i==0 else "对手",21)
+			txt(66,y,g.profiles[i].name if not g.profiles.is_empty() else ("玩家" if i==0 else "对手"),21)
 			txt(125,y,"YOU" if i==0 else "CPU",15,PALE,true)
 			if g.server==i: draw_circle(Vector2(184,y-8),4.5,LIME)
 			txt(228,y+3,str(g.scores[i]),34,WHITE,true,true)

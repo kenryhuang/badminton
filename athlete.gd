@@ -666,7 +666,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var heel:=maxf(point_toes,minf(.57,elevation*5.2))
 	if adjustment_weight>0. and adjustment.malay:
 		heel=maxf(heel,adjustment.path.heel_lift[1 if s>0 else 0]*adjustment_weight)
-	if footwork.left_pivot and support_mix>0.:
+	if (footwork.left_pivot or footwork.long_cross) and support_mix>0.:
 		var lift:=footwork.heel_lift[1 if s>0 else 0]
 		if footwork.exchange: lift*=1.-smoothstep(0.,.052,strike_age)
 		heel=maxf(heel,lift*support_mix)
@@ -722,7 +722,7 @@ func recovering_backhand()->bool:
 func pose(dt:float,jump_planned:=false):
 	standing_pose(dt,jump_planned)
 	if dive!=null: dive.apply(self)
-	shape.follow(true,dive.pose_mix if dive!=null else 0.)
+	shape.follow(true,dive.pose_mix if dive!=null else 0.,Shape.Crossover.sample(self))
 
 func standing_pose(dt:float,jump_planned:bool):
 	clock+=dt
@@ -741,6 +741,14 @@ func standing_pose(dt:float,jump_planned:bool):
 	if approaching and not follow and footwork.replant and footwork.age<footwork.split_time:
 		t=lerpf(minf(t,-.34),t,smoothstep(0.,footwork.split_time,footwork.age))
 	var h:=struck_hand if follow else hand
+	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
+	# A late block starts at the guard. Fit the chest turn and arm reach
+	# into the available time without cutting into the last wrist turn.
+	var short_block:=side<0 and approaching and not follow and shot==F.BLOCK and footwork.active
+	if short_block and t<-.047:
+		var window:float=footwork.age-t
+		if window<.31:
+			t=lerpf(-.31,-.047,footwork.age/(window-.047))
 	stroke_time=t
 	stroke_hand=h
 	var point:=hit if follow else target
@@ -748,7 +756,6 @@ func standing_pose(dt:float,jump_planned:bool):
 		var bounded:=Footwork.flat(point-weight_offset).limit_length(reach_radius)+weight_offset
 		point.x=bounded.x
 		point.z=bounded.z
-	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
 	var power:=struck_power if follow else effort
 	var style:=Stroke.family(point,shot)
 	if shot==F.DRIVE and footwork.malay_jump and (follow or (approaching and not footwork.struck)):
@@ -829,6 +836,7 @@ func standing_pose(dt:float,jump_planned:bool):
 		# uses its own release timing below.
 		if not smash: yaw+=(chest_set-twist*weight)*(1.-unwind_chest)
 	var pelvis_yaw:=lerpf(hip_set,final_yaw*.64*weight,smoothstep(-.215,-.062,t))
+	var rear_support:=0.
 	# Let the hips unwind first, keeping the hitting shoulder behind
 	# until the elbow comes up. Do not lock the chest after impact.
 	if smash:
@@ -1018,6 +1026,11 @@ func standing_pose(dt:float,jump_planned:bool):
 		var orient:=footwork.orientation*foot_mix*(1.-pivot)
 		pelvis_yaw=lerp_angle(pelvis_yaw,footwork.opening_pelvis,orient)
 		yaw=lerp_angle(yaw,footwork.opening_yaw,orient)
+		if footwork.lateral_pass and not footwork.struck and not footwork.china_jump:
+			# Carry one small turn into the travel, through both footfalls.
+			var carry:=smoothstep(.0,.72,footwork.distance)*foot_mix*(1.-drive)
+			pelvis_yaw-=.085*footwork.push*carry
+			hip.x-=.027*footwork.push*carry
 		# Tip the spine into the net pickup as the feet open. The lunge
 		# and striking pose take over without shifting either ankle.
 		if footwork.net and not footwork.parallel:
@@ -1041,6 +1054,9 @@ func standing_pose(dt:float,jump_planned:bool):
 				chest_align=foot_mix*(1.-smoothstep(-.219,-.104,t))
 			pelvis_yaw=lerp_angle(pelvis_yaw,-deg_to_rad(hip_angle)+sway,align*footwork.hip_turn)
 			yaw=lerp_angle(yaw,-deg_to_rad(shoulder_angle)+sway*.54,chest_align*footwork.shoulder_turn)
+			rear_support=footwork.rear_transfer*align*footwork.hip_turn*(1.-footwork.pivot_weight)
+			hip-=Footwork.across(footwork.route)*(.038*rear_support)
+			pelvis_yaw-=.085*rear_support
 		elif footwork.rear and not follow:
 			var turn:=footwork.turn*(1.-pivot)*foot_mix
 			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
@@ -1142,6 +1158,7 @@ func standing_pose(dt:float,jump_planned:bool):
 		roll-=.10*step_drive.x-.045*step_swing
 		lean-=.09*step_drive.length()-.05*step_drive.z
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
+	if rear_support!=0.: waist*=Basis(Vector3.BACK,-.064*rear_support)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
 	var air:=smoothstep(.0,.21,position.y)
@@ -1210,6 +1227,8 @@ func standing_pose(dt:float,jump_planned:bool):
 	var retract_scale:=.45 if half_side else 1.
 	var chest:=Basis.from_euler(Vector3(lean+.34*bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
 	var ribs:=Basis.from_euler(Vector3(lean+.42*bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*bow))
+	if recovery.active:
+		recovery.base_height=hip.y-recovery.spring_height()
 	if recovery.active or adjustment_weight>0.:
 		# Flex the supporting knee instead of pulling a planted ankle along.
 		for i in 2:
@@ -1365,8 +1384,11 @@ func standing_pose(dt:float,jump_planned:bool):
 		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift))
 	if not follow and smash_air>0. and t<0.:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
+	if approaching and footwork.active and not follow and h>0 and not service and not reaching_net:
+		var carry_turn:=smoothstep(.22,.27,-t) if overhead else smoothstep(.31,.43,-t)
+		Stroke.turn_guard(ready,right-left,carry_turn*smoothstep(0.,.14,footwork.age))
 	var key:=ready
-	var reach_early:=footwork.active and (footwork.net or footwork.defense) and not overhead and not side_drive
+	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
 	var arm_time:=t
 	if setting and t<-.10:
 		var fold:=smoothstep(-.19,-.10,t)
@@ -1414,7 +1436,7 @@ func standing_pose(dt:float,jump_planned:bool):
 		var guide:=Stroke.impact((target-right).limit_length(1.10),hand,Stroke.TOUCH)
 		Stroke.align_contact(guide,-planned_direction*hand)
 		key=Stroke.blend(key,guide,.90*extend,true)
-	if reach_early and approaching and not follow and not footwork.planted and t<-.047:
+	if reach_early and not short_block and approaching and not follow and not footwork.planted and t<-.047:
 		var send:=maxf(smoothstep(.18,.74,footwork.reach_phase),smoothstep(-.15,-.047,t))
 		# Carry the racket farther ahead on a running crossover.
 		var carry:=lerpf(.28,.92,smoothstep(1.6,2.5,footwork.length))

@@ -25,6 +25,9 @@ var start:=[Vector3.ZERO,Vector3.ZERO]
 var yaw_from:=[0.,0.]
 var settle:=0.
 var interrupted:=false
+var cross_pose
+var entry_hip:=Vector3.ZERO
+var base_height:=0. # Unconstrained pelvis height for the display rig.
 var pace:=0.
 var shoe_velocity:=[Vector3.ZERO,Vector3.ZERO]
 var flight:=[0.,0.]
@@ -45,6 +48,7 @@ func plan(a,centre:Vector3,eta:float):
 
 func begin(a,limit:float,mark:Vector3,manual:=false):
 	goal=mark
+	entry_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
 	origin=W.flat(a.position)
 	finish_exchange=manual and a.footwork.exchange and origin.x<goal.x and origin.z>goal.z
 	var delta:Vector3=(goal-origin)*a.side
@@ -142,6 +146,7 @@ func end_current_step(a):
 	if not active or settle>0. or progress>=pairs: return
 	var w=a.footwork
 	interrupted=true
+	cross_pose=a.shape.cross_pose
 	stop_origin=W.flat(a.position)
 	var room:=stop_origin.distance_to(goal)
 	var duration:=maxf(.05,w.coast_time)

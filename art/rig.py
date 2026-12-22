@@ -131,6 +131,18 @@ def bind(sleeve_blends):
                       (.516,'Pronator')],n[-1])
             elif n.startswith('Wrist'):
                 blend(v,1.374-z,[(.606,'Wrist'),(.663,'Hand')],n[-1])
+            elif n=='Hip':
+                # The waistband stays with the pelvis. Across the seat
+                # share the load between hips, then follow each thigh
+                # fully at the cuff, even on the inside of the leg.
+                drop=.95-z
+                t=min(1,max(0,(drop-.027)/.148))
+                leg=t*t*(3-2*t)
+                span=max(.0005,.084*(1-t))
+                right=min(1,max(0,.5+.5*x/span))
+                weight(v,'Hip',1-leg)
+                weight(v,'ThighL',leg*(1-right))
+                weight(v,'ThighR',leg*right)
             elif n.startswith('Thigh'):
                 blend(v,.95-z,[(-.065,'Hip'),(.084,'Thigh'),(.35,'Thigh'),
                                 (.42,'Knee'),(.49,'Calf')],n[-1])

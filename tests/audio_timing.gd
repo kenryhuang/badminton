@@ -37,7 +37,7 @@ func check_lead(ms:int,rate:float,slow:bool):
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
-	g.random.seed=157
+	g.random.seed=4
 	g.server=0
 	g.reset()
 	g.speed=rate
@@ -88,7 +88,7 @@ func run():
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
-	g.random.seed=157
+	g.random.seed=4
 	g.server=0
 	g.reset()
 	g.wind_up(false)

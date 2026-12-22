@@ -80,19 +80,12 @@ func profile(id:int)->Dictionary:
 		for field in ATTRIBUTES:
 			if not p.has(field): p[field]=defaults[field]
 		return p
-	# Each round raises the baseline. Styles redistribute the same budget.
+	# The draw keeps its identity and simulation rating. On court the
+	# opponent uses the same body and abilities as the matching preset.
 	var tier:int=([0,1,2,3,4] if d.mode==CHAMP else [0,1,3,4])[d.round]
-	var t:int=p.type
 	p.level=58+9*tier+p.bonus
-	p.height=174+2*tier+[3,8,-2,2][t]+p.bonus
-	p.weight=roundi(72.+.72*(p.height-180))+[0,4,-3,1][t]
-	p.wingspan=p.height+[3,8,4,5][t]
-	p.leg_length=roundi(p.height*.528)+[0,1,1,0][t]
-	p.agility=mini(99,p.level+[1,-3,6,0][t])
-	p.technique=mini(99,p.level+[4,0,1,2][t])
-	p.speed=3.34+.35*tier+[.10,-.06,.32,.0][t]+.026*p.bonus
-	p.stamina=mini(99,p.level+[1,-3,0,6][t])
-	p.power=mini(99,p.level+[1,6,-3,-1][t])
+	var preset:=hero(p.type)
+	for field in ATTRIBUTES: p[field]=preset[field]
 	return p
 
 func prepare_match():

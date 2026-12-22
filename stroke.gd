@@ -56,6 +56,42 @@ static func guard(frame:Basis,service:bool,roll:float,carry_weight:float)->Chain
 	var shaft:=frame*(-fore).rotated((-fore).cross(up).normalized(),deg_to_rad(GRIP_DEG))
 	return Chain.new(frame*upper,frame*fore,shaft,roll)
 
+# Turn the forearm with the shoulder line, keeping both ends of the
+# racket fixed. The elbow can swivel about the shoulder-to-grip axis.
+static func turn_guard(pose:Chain,shoulders:Vector3,weight:float):
+	var turn:=atan2(shoulders.z,shoulders.x)
+	var amount:=smoothstep(deg_to_rad(10.),deg_to_rad(70.),turn)*weight
+	if amount<=0.: return
+	# The strings and the back of the hand share one normal. Local +Z
+	# points away from the net. Keep the existing pitch of the shaft.
+	var back:=pose.hand_back()
+	var square:=Vector3.RIGHT.cross(pose.shaft).normalized()
+	var normal:=back.slerp(square,amount)
+	var grip:=pose.upper*UPPER+pose.fore*FOREARM
+	# In the string plane, solve the triangle with the original arm
+	# lengths. Keep the elbow on the bent side of the wrist.
+	var span:=grip.slide(normal)
+	if span.length_squared()<.000001: return
+	var along:=grip.dot(pose.fore)/span.length()
+	if absf(along)>=1.: return
+	var axis:=span.normalized()
+	var fore:=axis*along+normal.cross(axis)*sqrt(1.-along*along)
+	# A low hand during jump loading leaves less room beside the ribs.
+	# Limit the elbow's arc instead of moving the grip or bending the wrist.
+	var ray:=grip.normalized()
+	var swivel:=pose.fore.slide(ray).signed_angle_to(fore.slide(ray),ray)
+	var outside:=shoulders.slide(Vector3.UP).normalized()
+	var upper:=pose.upper.rotated(ray,swivel)
+	if upper.dot(outside)<-.10:
+		var safe:=0.
+		for i in 8:
+			var mid:=(safe+swivel)*.5
+			if pose.upper.rotated(ray,mid).dot(outside)<-.10: swivel=mid
+			else: safe=mid
+		swivel=safe
+	pose.upper=pose.upper.rotated(ray,swivel)
+	pose.fore=pose.fore.rotated(ray,swivel)
+
 # Lift the elbow behind the shoulder. The bent arm opens to the
 # right as the chest turns, carrying the palm from inward to forward.
 static func raised_guard()->Chain:
