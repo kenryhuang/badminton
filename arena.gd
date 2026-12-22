@@ -24,6 +24,8 @@ var focus_y:=1.18
 enum { BASELINE, CORNER, SIDELINE, OVERHEAD, FOLLOW }
 const VIEW_NAMES:=["底线全场","斜后方","场边","俯视","球员跟拍"]
 const VIEW_BUTTON:=Rect2(1114,605,150,44)
+const COURT_ZOOM:=1.30
+const BASE_FOV:=44.
 
 # Keep the three contexts independent. A replay or a drill must not
 # change the player's preferred match camera between rallies.
@@ -183,7 +185,7 @@ func _ready():
 	cam=Camera3D.new()
 	add_child(cam)
 	cam.current=true
-	cam.fov=44
+	cam.fov=BASE_FOV
 	cam.position=Vector3(0,4.85,cam_z)
 	cam.look_at(Vector3(0,focus_y,0))
 	# Contrasting architectural light strips and painted fascia
@@ -202,11 +204,12 @@ func _ready():
 			bar(Vector3(i*(.34+j*.323),.81+j*.385,-9.57-j*.61),Vector3(.046,.041,.47),Color("298fca"))
 	bar(Vector3(0,.79,-8.96),Vector3(11.8,.044,.04),BLUE)
 	bar(Vector3(0,4.44,-13.59),Vector3(24,.12,.12),BLUE)
-	bar(Vector3(0,3.29,-11.73),Vector3(7.93,2.25,.17),INK)
-	bar(Vector3(0,2.19,-11.58),Vector3(7.92,.049,.03),BLUE)
+	# Keep the end sign below the score strip in the tighter crop.
+	bar(Vector3(0,1.50,-9.31),Vector3(4.84,1.38,.10),INK)
+	bar(Vector3(0,.83,-9.22),Vector3(4.83,.03,.018),BLUE)
 	for j in range(3):
-		bar(Vector3(-2.39+j*.327,3.36,-11.59),Vector3(.214,.976,.019),LIME).rotation.z=-.39
-	title("A E R O",Vector3(.84,3.29,-11.55),1.43,Color.WHITE)
+		bar(Vector3(-1.46+j*.20,1.54,-9.22),Vector3(.13,.595,.012),LIME).rotation.z=-.39
+	title("A E R O",Vector3(.51,1.50,-9.20),.87,Color.WHITE)
 	for i in [-1,1]:
 		for j in range(3):
 			bar(Vector3(i*(4.67+j*.193),.002,3.61),Vector3(.11,.01,.82),Color("518ebb")).rotation.y=-.38
@@ -265,15 +268,28 @@ void fragment(){
 		if j<12: traces.append(m)
 		else: path.append(m)
 
+# Crop the original perspective without moving the eye or pitching the
+# court. Keep more of the near side so the player's feet stay in frame.
+func frame_court(fov:float,near_clip:float,zoom:float,mode:int,rise:float):
+	var height:=2.*near_clip*tan(deg_to_rad(fov*.5))/(COURT_ZOOM*zoom)
+	var shift:=.08 if mode==BASELINE else .055
+	# The fixed corner camera needs headroom above the far baseline.
+	var extra:=height*.11*maxf(0.,rise-1.5) if mode==CORNER else 0.
+	cam.set_frustum(height+extra,Vector2(0,extra*.5-height*shift),near_clip,4000.)
+
 # Rebuild the view from its anchor rather than incrementally rotating
 # the camera. This also supports a paused replay and a planted drill.
 func place_camera(g):
 	var v:=current_view(g)
+	var court_view:=v==match_view or v==drill_view
+	# Use the broadcast camera's smoothed clear height, never a replay's
+	# previous rally. Only back off the tighter presets for high shots.
+	var rise:=maxf(0.,focus_y-1.1) if court_view else 0.
 	var home:Vector3=g.players[0].position
 	home.y=0.
 	var focus:=Vector3(0,focus_y,0)
 	var offset:=Vector3(0,4.85+(cam_z-12.02)*.09,cam_z)-focus
-	var fov:=44.
+	var fov:=BASE_FOV
 	var size:=0.
 	var side:=false
 	if v==close_view:
@@ -293,19 +309,19 @@ func place_camera(g):
 		fov=46.
 	elif v.mode==SIDELINE:
 		side=true
-		focus=replay_focus if g.replay.active else Vector3(0,2.1,0)
+		# Open up above the net while keeping the floor in frame.
+		var extra:=maxf(0.,rise-2.5)*1.4
+		focus=replay_focus if g.replay.active else Vector3(0,3.55+extra*.5,0)
 		offset=Vector3(15.,3.45,0)
-		size=replay_height if g.replay.active else 12.35
+		size=replay_height if g.replay.active else 12.35/COURT_ZOOM+extra
 	elif v.mode==OVERHEAD:
 		focus=Vector3(0,1.,0)
 		offset=Vector3(1.6,19.,0)
-		size=12.1
+		size=12.1/COURT_ZOOM if court_view else 12.1
 	elif v.mode==FOLLOW:
-		# Anticipate the clear with the same smoothed apex as the
-		# broadcast view. Do not inherit the last rally in a replay.
-		var lift:=0. if g.replay.active else clampf((focus_y-1.1)*.84,0.,2.7)
+		var lift:=minf(rise*.84,4.5)
 		focus=home+Vector3(0,1.36+lift,-.35)
-		offset=Vector3(0,1.32,4.7+lift*1.65)
+		offset=Vector3(0,1.08 if court_view else 1.32,4.7+lift*2.5+2.75*smoothstep(.08,.72,lift))
 		fov=46.+lift*2.
 	elif g.replay.active:
 		focus=Vector3(0,1.48,0)
@@ -320,10 +336,13 @@ func place_camera(g):
 	# Cut away the near stands when looking across the court.
 	var near_clip:=.05
 	if v.mode in [CORNER,SIDELINE,OVERHEAD] or v.yaw!=0. or v.tilt!=0.:
-		var extents:=Vector3(3.75,maxf(3.9,8.25-focus.y),7.75) if v.mode!=FOLLOW else Vector3(1.95,2.05,1.95)
+		var ceiling:=maxf(8.25,g.ball.p.y+.25) if court_view else 8.25
+		var extents:=Vector3(3.75,maxf(3.9,ceiling-focus.y),7.75) if v.mode!=FOLLOW else Vector3(1.95,2.05,1.95)
 		near_clip=maxf(.05,offset.length()-offset.normalized().abs().dot(extents))
 	if size>0.:
 		cam.set_orthogonal(size/v.zoom,near_clip,60.)
+	elif court_view:
+		frame_court(fov,near_clip,v.zoom,v.mode,rise)
 	else:
 		if v.zoom!=1.: fov=rad_to_deg(2.*atan(tan(deg_to_rad(fov*.5))/v.zoom))
 		cam.set_perspective(fov,near_clip,4000.)

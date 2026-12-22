@@ -99,6 +99,7 @@ func run():
 	g.events.clear()
 	tap(KEY_C)
 	var court:Transform3D=g.arena.cam.transform
+	var lens:Projection=g.arena.cam.get_camera_projection()
 	tap(KEY_R)
 	check(r.active and g.arena.cam.projection==Camera3D.PROJECTION_ORTHOGONAL,"side view")
 	tap(KEY_B)
@@ -156,7 +157,7 @@ func run():
 	check(r.paused and r.active,"pause on the last frame")
 	tap(KEY_ENTER)
 	g._process(r.HOLD+.01)
-	check(not r.active and g.arena.cam.projection==Camera3D.PROJECTION_PERSPECTIVE and g.arena.ring.visible,"camera restore")
+	check(not r.active and g.arena.cam.get_camera_projection()==lens and g.arena.ring.visible,"camera restore")
 	check(g.panels_hidden(),"replay exit lost score only mode")
 	tap(KEY_U)
 	check(court.is_equal_approx(g.arena.cam.transform),"lost match camera after replay")

@@ -199,6 +199,7 @@ func _draw():
 	draw_trails(live)
 	if g.multi:
 		draw_training(live,incoming)
+		if live: draw_live_marker()
 		if g.pause: help_screen()
 		return
 	if g.split_only and live:
@@ -220,13 +221,17 @@ func _draw():
 		draw_options(y+332,incoming)
 		draw_diagnostics(live)
 		draw_match_panels(ready,live,incoming)
-	# High clears can cross the top strip. Keep the live marker in front.
-	if live and not g.arena.cam.is_position_behind(g.ball.p):
+	if live: draw_live_marker()
+	if g.pause: help_screen()
+
+# High clears can cross the top strip in both matches and drills.
+func draw_live_marker():
+	var g=game
+	if not g.arena.cam.is_position_behind(g.ball.p):
 		var q:Vector2=g.arena.cam.unproject_position(g.ball.p)
 		draw_arc(q,11,0,TAU,32,Color(.02,.09,.15,.68),3,true)
 		draw_arc(q,10,0,TAU,32,LIME,1.8,true)
 		draw_circle(q,3,Color.WHITE)
-	if g.pause: help_screen()
 
 # Keep the score in place between points, including breaks and replays.
 func compact_heading()->bool:

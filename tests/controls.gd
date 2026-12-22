@@ -11,10 +11,14 @@ func press(code,down:=true):
 	e.pressed=down
 	game._input(e)
 
+func court_lens()->bool:
+	var cam:Camera3D=game.arena.cam
+	return cam.projection==Camera3D.PROJECTION_FRUSTUM and is_equal_approx(cam.size,2.*cam.near*tan(deg_to_rad(22.))/1.30)
+
 func wait_for_serve():
 	check(game.serve_clock>0,"wind-up before serve")
 	game._process(.016)
-	check(game.pose_view==0 and game.arena.cam.fov==44,"restore court at serve")
+	check(game.pose_view==0 and court_lens(),"restore court at serve")
 	for j in 48:
 		game._physics_process(1.0/120)
 		if game.phase==1: break
@@ -155,6 +159,19 @@ func check_views():
 	var old:Vector3=game.ball.p
 	var clock:float=game.timer
 	var route=game.players[0].footwork
+	# Compare projected spans to the original 44 degree broadcast lens.
+	var original:=Camera3D.new()
+	game.add_child(original)
+	original.global_transform=cam.global_transform
+	original.fov=44.
+	for segment in [[Vector3(-3.05,0,-6.7),Vector3(3.05,0,-6.7)],
+			[Vector3(-3.05,1.55,0),Vector3(3.05,1.55,0)],
+			[game.players[0].position,game.players[0].position+Vector3.UP*1.8],
+			[game.players[1].position,game.players[1].position+Vector3.UP*1.8]]:
+		var before:=original.unproject_position(segment[0]).distance_to(original.unproject_position(segment[1]))
+		var after:=cam.unproject_position(segment[0]).distance_to(cam.unproject_position(segment[1]))
+		check(is_equal_approx(after/before,1.30),"court, net and athletes scale together")
+	original.free()
 	for i in range(1,6):
 		press(KEY_C)
 		check(arena.match_view.mode==i%5,"view cycle")
@@ -176,18 +193,38 @@ func check_views():
 	game._input(drag)
 	check(not cam.basis.is_equal_approx(basis),"orbit input")
 	basis=cam.basis
-	var fov:=cam.fov
+	var size:=cam.size
 	event.button_index=MOUSE_BUTTON_WHEEL_UP
 	game._input(event)
-	check(cam.fov<fov and cam.basis.is_equal_approx(basis),"wheel zoom")
+	check(cam.size<size and cam.basis.is_equal_approx(basis),"wheel zoom")
 	press(KEY_Q)
 	press(KEY_C)
 	game._input(drag)
 	check(cam.basis.is_equal_approx(basis) and arena.match_view.mode==arena.CORNER,"view input behind settings")
 	press(KEY_ESCAPE)
 	press(KEY_HOME)
-	check(arena.match_view.mode==0 and cam.fov==44. and cam.near<.06,"restore default lens")
+	check(arena.match_view.mode==0 and court_lens() and cam.near<.06,"restore default lens")
 	check(game.ball.p==old and game.timer==clock and route==game.players[0].footwork,"view changed rally")
+
+func check_clear_framing():
+	var arena=game.arena
+	var cam:Camera3D=arena.cam
+	var z:float=arena.cam_z
+	var y:float=arena.focus_y
+	var ball:Vector3=game.ball.p
+	# Sample the broadcast anchor near the top of a full-length clear.
+	game.ball.p=Vector3(-1,8.94,-.18)
+	arena.cam_z=19.65
+	arena.focus_y=5.1
+	for i in 5:
+		arena.match_view.select(i)
+		arena.place_camera(game)
+		check(cam.is_position_in_frustum(game.ball.p),"clear cropped in preset %d"%i)
+		check(cam.is_position_in_frustum(game.players[0].position),"player cropped in preset %d"%i)
+	arena.cam_z=z
+	arena.focus_y=y
+	game.ball.p=ball
+	press(KEY_HOME)
 
 func exercise():
 	game=load("res://main.tscn").instantiate()
@@ -198,7 +235,7 @@ func exercise():
 		press(KEY_Z)
 		game._process(.016)
 		check(game.pose_view==view,"pose camera cycle")
-		check(game.arena.cam.fov==(44.0 if view==0 else 36.0),"pose camera fov")
+		check(court_lens() if view==0 else game.arena.cam.fov==36.0,"pose camera fov")
 	press(KEY_P)
 	check(game.pause,"pause")
 	press(KEY_ESCAPE)
@@ -212,6 +249,7 @@ func exercise():
 	wait_for_serve()
 	check(game.phase==1 and game.last=="高发球","serve")
 	check_views()
+	check_clear_framing()
 	for j in 480:
 		game.tick(1.0/120)
 		if game.receiver==0: break
