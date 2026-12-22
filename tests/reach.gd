@@ -83,6 +83,23 @@ func check_circle():
 		for i in 36: a.step_balance(DT,false,goal,goal,0.)
 		check(a.weight_offset.is_zero_approx() and not a.covers(outside),"weight did not recover")
 
+func check_visible_reach():
+	var a=g.players[0]
+	for id in 4:
+		g.practice_profiles(g.Tour.hero(id))
+		for j in 16:
+			var delta:Vector3=Vector3(cos(TAU*j/16.),0,sin(TAU*j/16.))*(a.reach_radius-.001)
+			feed(delta,1)
+			for k in 680:
+				if g.receiver!=0 or g.phase!=g.PLAY: break
+				g.tick(DT,DT)
+			check(g.rally==1,"profile %d missed direction %d"%[id,j])
+			var tip:Vector3=a.to_global(a.shape.get_bone_global_pose(a.bones.Grip)*Vector3(0,.535,0))
+			check(tip.distance_to(g.start)<.001,"visible racket off centre")
+			for key in ["ArmR","WristR"]:
+				var scale_y:float=a.shape.get_bone_global_pose(a.bones[key]).basis.y.length()
+				check(absf(scale_y-a.shape.arm_scale)<.001,"arm length at impact "+key)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.opponent_reach=1.28
@@ -135,6 +152,7 @@ func run():
 					for j in 36:
 						var delta:Vector3=Vector3(cos(TAU*j/36.),0,sin(TAU*j/36.))*radius
 						take(delta,1,kind,steer)
+	check_visible_reach()
 	print("Contacts ",count," worst error ",worst)
 	print("Reach tests failed: ",errors)
 	quit(mini(1,errors))

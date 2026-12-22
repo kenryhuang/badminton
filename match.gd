@@ -238,6 +238,7 @@ func _ready():
 		player.reach_radius=player_reach if team==1 else opponent_reach
 		if team==1:
 			player.height_m=player_height_m
+			player.fit_model()
 			player.step_ratio=player_step_ratio
 		add_child(player)
 		players.append(player)
@@ -288,6 +289,7 @@ func apply_profile(i:int,p:Dictionary):
 	a.pace=p.speed
 	apply_stride(a,p)
 	a.uniform(p.kit,p.trim)
+	a.fit_model()
 
 func practice_profiles(custom:Dictionary={}):
 	profiles=[]
@@ -304,7 +306,9 @@ func practice_profiles(custom:Dictionary={}):
 		apply_profile(i,p)
 		if i==1 or custom.is_empty():
 			players[i].reach_radius=player_reach if i==0 else opponent_reach
-			if i==0: players[i].height_m=player_height_m
+			if i==0:
+				players[i].height_m=player_height_m
+				players[i].fit_model()
 
 func play_event(event):
 	split_only=false
@@ -1061,16 +1065,16 @@ func try_dive(running:=false)->bool:
 	elif not assist:
 		split=a.footwork.split_time-a.footwork.age
 		if split<=0.: return false
-	var pick:=Athlete.Dive.pick(self,running,split,not assist)
+	var drive:=Athlete.Dive.Drive.new(a,support,run_speed(0))
+	var pick:=Athlete.Dive.pick(self,running,split,not assist,drive)
 	if pick.is_empty(): return false
 	dive_requested=false
 	if slot>=0 and slot not in [2,3]: clear_choice(true)
 	set_contact(pick)
-	var max_speed:=Athlete.Dive.push_speed(a,run_speed(0))*Athlete.Dive.PUSH_GAIN
-	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,split,support,max_speed)
+	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,split,support,drive)
 	plan_timing()
 	route_start=a.position
-	destination=a.position+a.dive.axis*a.dive.travel
+	destination=a.position+a.dive.offset
 	route_name="鱼跃 · K / L"
 	round_head=false
 	planned_hand=BACKHAND if a.dive.axis.x<-.2 else FOREHAND

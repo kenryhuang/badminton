@@ -72,6 +72,8 @@ func track_speed(delta:Vector3,dt:float):
 var side:int
 var model:Node3D
 var rig:Skeleton3D
+const Shape=preload("res://athlete_shape.gd")
+var shape:Shape
 var racket:Node3D
 var grip_socket:=BoneAttachment3D.new()
 var bones:Dictionary={}
@@ -131,10 +133,15 @@ func _init(team:int):
 		bones[rig.get_bone_name(i)]=i
 		rest.append(rig.get_bone_global_rest(i).basis.orthonormalized())
 		absolute.append(rest[i])
+	shape=Shape.new(rig,bones)
+	fit_model()
 	rig.add_child(grip_socket)
 	grip_socket.bone_name="Grip"
 	racket=preload("res://models/racket.glb").instantiate()
 	grip_socket.add_child(racket)
+
+func fit_model():
+	shape.configure(height_m,weight_kg,wingspan_m,leg_m)
 
 # Shared by live play, the Blender sampler and the slow-motion preview.
 const JUMP_G:=9.81
@@ -242,6 +249,7 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	if dive!=null: rig.set_bone_pose_position(bones.HandR,rig.get_bone_rest(bones.HandR).origin)
 	dive=null
 	missed_reach=false
 	adjustment=null
@@ -714,6 +722,7 @@ func recovering_backhand()->bool:
 func pose(dt:float,jump_planned:=false):
 	standing_pose(dt,jump_planned)
 	if dive!=null: dive.apply(self)
+	shape.follow(true,dive.pose_mix if dive!=null else 0.)
 
 func standing_pose(dt:float,jump_planned:bool):
 	clock+=dt

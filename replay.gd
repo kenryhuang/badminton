@@ -9,20 +9,26 @@ const LIMIT:=2400
 class Pose:
 	var position:Vector3
 	var hip:Vector3
+	var wrist:Vector3
+	var dive_mix:=0.
 	var rotations:Array[Quaternion]=[]
 
 	func _init(a):
 		position=a.position
 		hip=a.rig.get_bone_pose_position(a.bones["Hip"])
+		wrist=a.rig.get_bone_pose_position(a.bones.HandR)
+		if a.dive!=null: dive_mix=a.dive.pose_mix
 		for i in a.rig.get_bone_count():
 			rotations.append(a.rig.get_bone_pose_rotation(i))
 
 	func apply(a,other:Pose,t:float):
 		a.position=position.lerp(other.position,t)
 		a.rig.set_bone_pose_position(a.bones["Hip"],hip.lerp(other.hip,t))
+		a.rig.set_bone_pose_position(a.bones.HandR,wrist.lerp(other.wrist,t))
 		for i in rotations.size():
 			a.rig.set_bone_pose_rotation(i,rotations[i].slerp(other.rotations[i],t))
 		a.grip_socket.transform=a.rig.get_bone_global_pose(a.bones["Grip"])
+		a.shape.follow(true,lerpf(dive_mix,other.dive_mix,t))
 
 class Frame:
 	var time:float

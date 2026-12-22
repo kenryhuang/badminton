@@ -77,7 +77,12 @@ func preview():
 		athlete.reset_motion()
 		athlete.serving=false
 		athlete.pose(0.)
-	var h:=Tour.hero(focus if page==PLAYER else (0 if page==HOME else hero_id))
+	var h:=book.player(focus if page==PLAYER else hero_id)
+	if page==HOME: h=book.player(book.practice_id) if book.practice_id>=0 else Tour.hero(0)
+	if page==DRAW or page==REPLACE: h=Tour.hero(hero_id)
+	show_body(h)
+	q.shape.configure(1.80,72.,1.84,.95)
+	q.shape.follow()
 	p.uniform(h.kit,h.trim)
 	q.uniform("ff483d","ffcc56")
 	a.set_venue(focus if page==VENUE else (0 if page==HOME else venue))
@@ -180,6 +185,11 @@ func choose_practice():
 	mode=Tour.PRACTICE
 	transition(PLAYER,maxi(0,book.practice_id))
 
+func show_body(p:Dictionary):
+	var shape=game.players[0].shape
+	shape.configure(p.height*.01,p.weight,p.wingspan*.01,p.leg_length*.01)
+	shape.follow()
+
 func begin_edit():
 	draft=book.player(focus)
 	stat_index=0
@@ -192,12 +202,14 @@ func end_edit(save:bool):
 		if mode==Tour.PRACTICE: book.practice_id=focus
 		profile_saved=book.save_players()
 	draft={}
+	show_body(book.player(focus))
 	queue_redraw()
 
 func change_stat(direction:int,fast:=false):
 	var key:String=Tour.ATTRIBUTES[stat_index]
 	var step:=.01 if key=="speed" else 1.
 	Book.set_stat(draft,stat_index,draft[key]+direction*step*(5 if fast else 1))
+	show_body(draft)
 	queue_redraw()
 
 func edit_input(e):
@@ -206,7 +218,9 @@ func edit_input(e):
 		match e.keycode:
 			KEY_ESCAPE,KEY_BACKSPACE: end_edit(false)
 			KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: end_edit(true)
-			KEY_R: draft=Tour.hero(focus)
+			KEY_R:
+				draft=Tour.hero(focus)
+				show_body(draft)
 			KEY_UP,KEY_W: stat_index=posmod(stat_index-1,Tour.ATTRIBUTES.size())
 			KEY_DOWN,KEY_S,KEY_TAB: stat_index=(stat_index+1)%Tour.ATTRIBUTES.size()
 			KEY_LEFT,KEY_A: change_stat(-1,e.shift_pressed)
@@ -217,7 +231,9 @@ func edit_input(e):
 			if not area[0].has_point(e.position): continue
 			match area[1]:
 				-2: end_edit(false)
-				-6: draft=Tour.hero(focus)
+				-6:
+					draft=Tour.hero(focus)
+					show_body(draft)
 				-1: end_edit(true)
 				_:
 					if area[1]<10: return

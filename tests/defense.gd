@@ -563,20 +563,26 @@ func diving_saves():
 			check(bone("WristR").y>.035 and bone("Grip").y>.035,"arm below court")
 		check(landed and a.dive==null and bone("Hip").y>.7,"failed to stand up")
 		check(dive.struck==(shot in [KEY_K,KEY_L]),"E needs a separate K/L stroke")
-	low_feed(2.4,4.,.20)
+	low_feed(2.4,4.,.22)
 	var height:float=a.height_m
 	a.height_m=1.60
+	a.wingspan_m=1.50
+	a.leg_m=.80
+	a.fit_model()
 	tap(KEY_D)
 	tap(KEY_E)
 	tap(KEY_K)
 	var short_dive=a.dive
-	check(short_dive!=null,"height limit suppressed a manual attempt")
+	check(short_dive!=null,"short reach suppressed a manual attempt")
 	if short_dive!=null:
-		check(short_dive.travel+short_dive.REACH<=short_dive.limit(a.height_m),"ignored height limit")
+		check(short_dive.extension<1.35,"ignored shorter limbs")
 		for i in 420: g.tick(F.DT,F.DT)
 		check(not short_dive.struck and g.rally==0 and a.dive==null,"short dive returned or failed to recover")
 	a.height_m=height
-	low_feed(2.4,4.,.20)
+	a.wingspan_m=1.84
+	a.leg_m=.95
+	a.fit_model()
+	low_feed(2.4,4.,.22)
 	tap(KEY_D)
 	tap(KEY_E)
 	tap(KEY_K)
@@ -655,14 +661,14 @@ func diving_saves():
 	g.split_only=false
 	g.reset()
 
-func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,reachable:=true,request:=true):
-	var tag:=" lane %d practice %s lag %.3f"%[lane,practice,lag]
+func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,reachable:=true,request:=true,start_z:=5.):
+	var tag:=" lane %d practice %s lag %.3f z %.1f"%[lane,practice,lag,start_z]
 	g.assist=false
 	g.start_multi(g.MultiBall.FOUR)
 	g.multi.bag.assign([lane])
 	g.multi.choose_feed()
 	a=g.players[0]
-	a.position=Vector3(0.,0.,5.)
+	a.position=Vector3(0.,0.,start_z)
 	a.pose(0.)
 	g.multi.delay=F.DT
 	g.tick(F.DT,F.DT)
@@ -690,11 +696,20 @@ func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,rea
 			check(rescue.plants[rescue.support].origin.y<.119,"push without support"+tag)
 			check(rescue.origin.distance_to(start)>.3 and rescue.origin.distance_to(before)<.001,"takeoff snap"+tag)
 			check(rescue.entry.dot(rescue.axis)>3. and before.distance_to(a.position)>dt*3.,"lost running speed"+tag)
-			check(rescue.travel+rescue.REACH<=rescue.limit(a.height_m),"exceeded dive range"+tag)
-			check(rescue.launch.length()<=a.STEP_SPEED*a.push_strength*rescue.PUSH_GAIN+.001,"exceeded push speed"+tag)
+			check(rescue.impact-rescue.opening<=rescue.drive.duration,"exceeded airtime"+tag)
+			var dv:float=rescue.drive.delta_speed*rescue.push_time/rescue.drive.push_time
+			check(rescue.launch.distance_to(rescue.entry)<=dv+.001,"exceeded impulse"+tag)
+			var push:Vector3=.5*(rescue.entry+rescue.launch)*rescue.push_time
+			var coast:Vector3=rescue.launch*(rescue.impact-rescue.push_time)
+			check((push+coast).distance_to(rescue.offset)<.0001,"impulse integration"+tag)
 		if not hit and g.receiver==1 and g.rally==2:
 			hit=true
 			check(a.to_global(a.sweet_spot).distance_to(g.start)<.006,"off strings"+tag)
+			if rescue!=null and start_z>5.:
+				var distance:float=a.Footwork.flat(g.start-rescue.origin).length()
+				check(distance>2.1*a.height_m,"old height ceiling"+tag)
+				check((a.position-rescue.origin).distance_to(rescue.offset)<.001,"slide before contact"+tag)
+				check(rescue.struck and not rescue.can_hit(a,g.start),"repeated contact"+tag)
 		if rescue==null and (hit or g.phase!=g.PLAY): break
 		if rescue!=null and a.dive==null: break
 		# A successful control shot can be returned live by the coach.
@@ -718,6 +733,41 @@ func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,rea
 	g.reset()
 	trials+=1
 
+func profile_dives():
+	var radii:=[]
+	for id in 4:
+		g.practice_profiles(g.Tour.hero(id))
+		for y in [.22,.52,.88]:
+			g.reset()
+			a=g.players[0]
+			a.serving=false
+			a.pose(0.)
+			var drive=a.Dive.Drive.new(a,"",g.run_speed(0))
+			if y==.52: radii.append(drive.extension(y))
+			var goal:Vector3=a.position+Vector3(0,y,-2.83)
+			var save=a.Dive.new(a,goal,.35,.06,"",drive)
+			a.dive=save
+			save.advance(a,save.impact)
+			a.pose(0.)
+			check(save.can_hit(a,goal),"missed profile dive")
+			var shoulder:Vector3=a.shape.get_bone_global_pose(a.bones.ArmR).origin
+			var elbow:Vector3=a.shape.get_bone_global_pose(a.bones.WristR).origin
+			var grip:Vector3=bone("Grip")
+			var angle:=rad_to_deg((shoulder-elbow).angle_to(grip-elbow))
+			check(angle>150. and angle<165.,"diving elbow locked")
+			check(absf(shoulder.distance_to(elbow)-drive.upper)<.001,"upper arm stretched")
+			check(absf(elbow.distance_to(grip)-drive.fore)<.001,"forearm stretched")
+			var frame=g.Replay.Pose.new(a)
+			a.reset_motion()
+			check(a.rig.get_bone_pose_position(a.bones.HandR).is_equal_approx(a.rig.get_bone_rest(a.bones.HandR).origin),"dive wrist persisted")
+			a.pose(0.)
+			var restored=g.Replay.Pose.new(a)
+			frame.apply(a,frame,0.)
+			var tip:Vector3=a.to_global(a.grip_socket.transform*(Vector3.UP*a.Stroke.LENGTH))
+			check(tip.distance_to(goal)<.001,"dive replay off strings")
+			restored.apply(a,restored,0.)
+	check(radii[1]>radii[3] and radii[3]>radii[0] and radii[0]>radii[2],"profile reach order")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -728,6 +778,9 @@ func run():
 	for lane in [0,1]:
 		running_save(lane,true,.375,F.DT,false)
 		running_save(lane,true,.400,F.DT,true)
+		running_save(lane,true,.350,F.DT,true,true,true,5.60)
+		running_save(lane,false,.350,F.DT,true,true,true,5.60)
+		running_save(lane,true,.480,F.DT,true)
 		running_save(lane,false,.450,DT,true)
 		running_save(lane,true,.400,F.DT,false,false,false)
 		running_save(lane,true,.550,DT,true,false)
@@ -819,5 +872,8 @@ func run():
 		g.tick(DT,DT)
 	check(g.rally==1 and not g.charging and absf(g.last_power-.266667/g.CHARGE_SECONDS)<.015,"charge until impact")
 	press(KEY_K,false)
+	g.multi=null
+	g.split_only=false
+	profile_dives()
 	print("Defense tests failed: ",errors," trials ",trials)
 	quit(mini(1,errors))

@@ -542,15 +542,15 @@ func draw_split():
 	var shoes:=[]
 	for i in 2:
 		var key_name:="ShoeL" if i==0 else "ShoeR"
-		var foot:Vector3=a.rig.get_bone_global_pose(a.bones[key_name]).origin
+		var foot:Vector3=a.shape.get_bone_global_pose(a.bones[key_name]).origin
 		shoes.append(foot)
 		var pos:=center+Vector2(foot.x,foot.z)*154.
 		draw_circle(pos,18,CYAN if i==0 else WHITE,true,-1,true)
 		txt(pos.x,pos.y+6,"左" if i==0 else "右",16,INK,false,true)
-	var hip:Vector3=a.rig.get_bone_global_pose(a.bones["Hip"]).origin
+	var hip:Vector3=a.shape.get_bone_global_pose(a.bones["Hip"]).origin
 	var hips:=PackedVector2Array()
 	for bone in ["ThighL","ThighR"]:
-		var joint:Vector3=a.rig.get_bone_global_pose(a.bones[bone]).origin
+		var joint:Vector3=a.shape.get_bone_global_pose(a.bones[bone]).origin
 		hips.append(center+Vector2(joint.x,joint.z)*154.)
 	draw_line(hips[0],hips[1],LIME,4.,true)
 	draw_circle(center+Vector2(hip.x,hip.z)*154.,6,LIME,true,-1,true)
@@ -712,7 +712,7 @@ const LINKS:=[
 
 func draw_rig(a,cam:Camera3D,width:=2.4):
 	var xy:={}
-	var sk:Skeleton3D=a.rig
+	var sk:Skeleton3D=a.shape
 	for name in a.bones:
 		var pose:=sk.global_transform*sk.get_bone_global_pose(a.bones[name])
 		if cam.is_position_behind(pose.origin): return

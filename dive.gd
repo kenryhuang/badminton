@@ -4,17 +4,23 @@ extends RefCounted
 const W=preload("res://footwork.gd")
 const Stroke=preload("res://stroke.gd")
 const RECOVERY:=1.08
-const REACH:=1.51
-const RAMP:=.085
+const GRAVITY:=9.81
+# Values of the existing hip and trunk animation at contact.
+const CONTACT_FALL:=smoothstep(-.04,.19,0.)
+const CONTACT_HIP:=.71-.34-.23*CONTACT_FALL
+const CONTACT_PITCH:=1.22+.32*CONTACT_FALL
 const MIN_FLIGHT:=.185
-const MAX_FLIGHT:=.44
 const CONTACT_RADIUS:=.055
-const PUSH_GAIN:=1.32
+# Use Vector3 precision for the inclusive 22 cm and 88 cm boundaries.
+const CONTACT_BAND:=Vector2(.22,.88)
 const SOLE:=[Vector3(0,-W.FLOOR,W.HEEL_BACK),Vector3(0,-W.FLOOR,-.16),Vector3(0,-.095,-.218)]
 var origin:Vector3
 var axis:Vector3
 var target:Vector3
-var travel:float
+var drive:Drive
+var offset:Vector3
+var extension:float
+var push_time:float
 var opening:float
 var impact:float
 var age:=0.
@@ -24,20 +30,100 @@ var brake_time:float
 var support:String
 var entry:=Vector3.ZERO
 var launch:=Vector3.ZERO
+var pose_mix:=0.
 var entry_pose:Array[Quaternion]=[]
 var entry_hip:Vector3
 var plants:Dictionary={}
 var entry_flex:Dictionary={}
 
-static func limit(height:float)->float:
-	return 2.10*height
+# Freeze support, conditioning and proportions when the push starts. Planning
+# and animation must use the same impulse, even after the stroke costs energy.
+class Drive:
+	var entry:=Vector3.ZERO
+	var push_time:=.085
+	var push:float
+	var delta_speed:float
+	var duration:float
+	var torso:float
+	var half_width:float
+	var upper:float
+	var fore:float
+	var hip_scale:float
+	var radius:float
 
-static func push_speed(a,rate:float)->float:
-	return a.STEP_SPEED*rate/5.58*a.push_strength
+	func _init(a,foot:String,rate:float):
+		push=a.STEP_SPEED*rate/5.58*a.push_strength
+		var shape=a.shape
+		torso=.424*shape.trunk
+		half_width=shape.SHOULDER*shape.shoulders
+		upper=shape.UPPER*shape.arm_scale
+		fore=shape.LOWER*shape.arm_scale+.055 # wrist to grip
+		hip_scale=shape.leg_scale
+		# Keep the elbow flexed and the shaft at an angle to the arm.
+		var arm:=.97*(upper+fore)
+		radius=sqrt(arm*arm+Stroke.LENGTH*Stroke.LENGTH+2.*arm*Stroke.LENGTH*cos(deg_to_rad(20.)))
+		var load:=1.
+		var loaded_hip:=.71
+		if foot.is_empty():
+			# A split step has already loaded both legs. Its impulse is
+			# calibrated to the existing stationary smash defence.
+			delta_speed=push*1.32
+		else:
+			entry=a.footwork.step_velocity
+			push_time=.12
+			var hip:Vector3=a.rig.get_bone_global_pose(a.bones.Hip).origin
+			var ankle:Vector3=a.rig.get_bone_global_pose(a.bones["Shoe"+foot]).origin
+			loaded_hip=hip.y
+			var base:=W.flat(hip).lerp(a.weight_offset,.4)-W.flat(ankle)
+			var across:=base.slide(entry.normalized()).length()
+			var alignment:=1.-.35*smoothstep(.10,.36,across)
+			var support:=1.-.25*smoothstep(.30,.60,base.dot(entry.normalized()))
+			load=alignment*support
+			var strength:float=a.base_push*(a.power_rating/84.)*(1.-.20*a.fatigue)
+			# Calibrated against the running four-corner feed. At 72 kg
+			# a fully loaded foot adds 4.25 m/s over the 120 ms push.
+			var force:=2550.*strength*load
+			delta_speed=force*push_time/a.weight_kg
+		# Time until the hip reaches the low contact pose under gravity.
+		# Vertical motion is a bound, not a replacement for the animation.
+		var drop:=maxf(0.,hip_y(loaded_hip)-hip_y(CONTACT_HIP))
+		var lift:=.38*load
+		duration=push_time+(lift+sqrt(lift*lift+2.*GRAVITY*drop))/GRAVITY
 
-# Integrating the push ramp gives half a ramp at each endpoint speed.
-static func launch_velocity(motion:Vector3,duration:float,initial:Vector3)->Vector3:
-	return (motion-initial*(RAMP*.5))/(duration-RAMP*.5)
+	func hip_y(y:float)->float:
+		return .11+(y-.11)*hip_scale
+
+	func extension(y:float)->float:
+		var dy:=y-hip_y(CONTACT_HIP)-cos(CONTACT_PITCH)*torso
+		return sin(CONTACT_PITCH)*torso+sqrt(maxf(0.,radius*radius-half_width*half_width-dy*dy))
+
+	# Same outward elbow and upward strings as a low touch, solved with
+	# this athlete's two arm lengths. The shaft itself never scales.
+	func touch(line:Vector3,outside:Vector3)->Stroke.Chain:
+		var d:=line.length()
+		var axis:=line/d
+		# Keep a slight bend at the grip. A 1.2 mm shortening of the
+		# forearm/shaft triangle gives ~152° elbow flexion at full reach.
+		var span:=fore+Stroke.LENGTH-.0012-.16*(radius-d)
+		span=clampf(span,maxf(absf(d-upper),absf(fore-Stroke.LENGTH))+.0001,minf(d+upper,fore+Stroke.LENGTH)-.0001)
+		var c:=clampf((d*d+upper*upper-span*span)/(2.*d*upper),-1.,1.)
+		var u:=axis*c+outside.slide(axis).normalized()*sqrt(maxf(0.,1.-c*c))
+		var ray:=line-u*upper
+		var along:=(span*span+fore*fore-Stroke.LENGTH*Stroke.LENGTH)/(2.*span)
+		var f:=ray.normalized()*along+ray.cross(Vector3.UP).normalized()*sqrt(maxf(0.,fore*fore-along*along))
+		return Stroke.Chain.new(u,f,ray-f,0.)
+
+	# A late dive rolls off the planted toe earlier. Only integrate
+	# the force while that foot is still in contact with the floor.
+	func push_span(t:float)->float:
+		return minf(push_time,.46*t)
+
+	# Uniform acceleration until toe-off, then constant horizontal speed.
+	# Steering spends part of the impulse cancelling sideways momentum.
+	func displacement(goal:Vector3,t:float)->Vector3:
+		var coast:=entry*t
+		var span:=push_span(t)
+		return coast+(goal-coast).limit_length(delta_speed*(span/push_time)*(t-.5*span))
 
 # Only a grounded foot under the moving centre of mass can push off.
 static func support_foot(a,attempt:=false)->String:
@@ -75,24 +161,17 @@ static func support_foot(a,attempt:=false)->String:
 			best=side
 	return best
 
-# Limit the push, not the incoming shuttle. The first half-ramp still
-# carries the runner's velocity, including its component across the dive.
-static func max_travel(axis:Vector3,duration:float,initial:Vector3,speed:float)->float:
-	var drift:=initial*(RAMP*.5)
-	var radius:=speed*(duration-RAMP*.5)
-	return drift.dot(axis)+sqrt(maxf(0.,radius*radius-drift.slide(axis).length_squared()))
-
 # Prefer any reachable grounded contact, including an earlier interception
 # or a longer running route. E permits a miss, never an extra-long push.
-static func pick(g,running:bool,split:float,attempt:bool)->Array:
+static func pick(g,running:bool,split:float,attempt:bool,drive:Drive)->Array:
 	var a=g.players[0]
 	var now:float=g.ball.elapsed+g.delay
 	if g.candidates.is_empty(): return []
 	var remaining:float=g.candidates[-1][2]-now
 	if not attempt and remaining-split<MIN_FLIGHT: return []
 	var rate:float=g.run_speed(0)
-	var push:=push_speed(a,rate)
-	var velocity:Vector3=a.footwork.step_velocity if running else Vector3.ZERO
+	var push:=drive.push
+	var velocity:=drive.entry
 	var pace:float=push if a.footwork.defense else minf(rate,a.footwork.travel_limit)
 	var path:=W.flat(g.destination-a.position)
 	var center:Vector3=a.reach_center()
@@ -100,7 +179,7 @@ static func pick(g,running:bool,split:float,attempt:bool)->Array:
 	var cost:=INF
 	var fallback:=[]
 	var shortfall:=INF
-	var wait_for_run:bool=not running and remaining+a.footwork.age>MAX_FLIGHT
+	var wait_for_run:bool=not running and remaining-split>drive.duration
 	for sample in g.candidates:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-now
@@ -126,25 +205,25 @@ static func pick(g,running:bool,split:float,attempt:bool)->Array:
 		else:
 			if required<=minf(a.step_limit(),maxf(0.,eta-split-W.DRIVE_LOSS)*push): return []
 			if required>a.step_limit() and eta>=split+g.approach_time(a,required,rate)+W.DRIVE_LOSS: return []
-		if p.y>.88 or p.y<.22 or sample[1].y>=0.: continue
+		if p.y>CONTACT_BAND.y or p.y<CONTACT_BAND.x or sample[1].y>=0.: continue
 		var delta:=W.flat(p-a.position)
 		var gap:=delta.length()
-		if delta.z>.12 or gap<=REACH: continue
+		var reach:=drive.extension(p.y)
+		if delta.z>.12 or gap<=reach: continue
 		var flight:=eta-split
-		if flight>MAX_FLIGHT: continue
+		if flight>drive.duration: continue
 		var axis:=delta/gap
 		if running and velocity.normalized().dot(axis)<(0. if attempt else .8): continue
-		# When there is still time to run, wait for a real loaded foot
-		# before committing to a short dive from outside the player's range.
+		var available:=maxf(MIN_FLIGHT,flight)
+		var goal:=axis*(gap-reach)
+		var error:=drive.displacement(goal,available).distance_to(goal)
+		# A manual attempt may fall short, but it cannot buy more time.
 		if attempt and not wait_for_run:
-			var available:=maxf(MIN_FLIGHT,flight)
-			var reach:=minf(limit(a.height_m),REACH+max_travel(axis,available,velocity,push*PUSH_GAIN))
-			var miss:=maxf(0.,gap-reach)+maxf(0.,MIN_FLIGHT-flight)*push+absf(p.y-.52)*.1
+			var miss:=error+maxf(0.,MIN_FLIGHT-flight)*push+absf(p.y-.52)*.1
 			if miss<shortfall:
 				shortfall=miss
 				fallback=sample
-		if gap<1.95 or gap>limit(a.height_m) or flight<MIN_FLIGHT: continue
-		if launch_velocity(axis*(gap-REACH),flight,velocity).length()>push*PUSH_GAIN: continue
+		if gap<1.95 or flight<MIN_FLIGHT or error>.0001: continue
 		var score:=absf(p.y-.52)+.22*flight
 		if score<cost:
 			best=sample
@@ -154,19 +233,20 @@ static func pick(g,running:bool,split:float,attempt:bool)->Array:
 	# after it has dropped below the lowest playable contact.
 	if attempt and fallback.is_empty() and remaining<MIN_FLIGHT and not g.ball.landed:
 		var delta:=W.flat(g.ball.p-a.position)
-		if g.ball.p.z>.32 and g.ball.p.y<.22 and delta.z<=.12 and delta.length()>REACH:
+		if g.ball.p.z>.32 and g.ball.p.y<CONTACT_BAND.x and delta.z<=.12 and delta.length()>drive.extension(CONTACT_BAND.x):
 			return [g.ball.p,g.ball.v,now]
 	return fallback
 
-func _init(a,point:Vector3,eta:float,split:float,foot:String,max_speed:float):
+func _init(a,point:Vector3,eta:float,split:float,foot:String,impulse:Drive):
+	drive=impulse
 	origin=a.position
 	var delta:=W.flat(point-origin)
 	axis=delta.normalized()
-	impact=maxf(eta,split+MIN_FLIGHT)
+	impact=split+clampf(eta-split,MIN_FLIGHT,drive.duration)
 	opening=split
 	support=foot
 	if not support.is_empty():
-		entry=a.footwork.step_velocity
+		entry=drive.entry
 		entry_hip=a.rig.get_bone_pose_position(a.bones.Hip)
 		for side in ["L","R"]:
 			var index:int=a.bones["Shoe"+side]
@@ -176,15 +256,17 @@ func _init(a,point:Vector3,eta:float,split:float,foot:String,max_speed:float):
 			entry_flex[side]=(knee-shoe.origin).angle_to(-plants[side].basis.z)
 		for i in a.rig.get_bone_count(): entry_pose.append(a.rig.get_bone_pose_rotation(i))
 	# The racket animation must aim at the physically reachable endpoint.
-	var reach:=minf(delta.length(),limit(a.height_m))
-	travel=minf(reach-REACH,max_travel(axis,impact-opening,entry,max_speed))
-	target=origin+axis*(travel+REACH)
-	target.y=maxf(.22,point.y)
-	launch=launch_velocity(axis*travel,impact-opening,entry)
+	var duration:=impact-opening
+	extension=drive.extension(maxf(CONTACT_BAND.x,point.y))
+	offset=drive.displacement(delta-axis*extension,duration)
+	target=origin+offset+axis*extension
+	target.y=maxf(CONTACT_BAND.x,point.y)
+	push_time=drive.push_span(duration)
+	launch=entry+(offset-entry*duration)/(duration-.5*push_time)
 	var speed:=launch.length()
-	# Enter the slide at the same horizontal speed as the dive. A faster
-	# approach needs stronger braking to stop within half a metre.
-	brake_time=minf(.21,.98/maxf(speed,.001))
+	# Braking starts after contact. Preserve the incoming speed, with a
+	# bounded stopping time so the slide finishes before the hands brace.
+	brake_time=clampf(speed/76.,.065,.145)
 	slide=speed*brake_time*.5
 	a.adjustment=null
 	a.recovery=a.Recovery.new()
@@ -228,17 +310,17 @@ func advance(a,dt:float):
 		a.weight_offset=Vector3.ZERO
 		a.approach_velocity=Vector3.ZERO
 	var t:=clampf(age-opening,0.,impact-opening)
-	var ramp:=minf(t,RAMP)
+	var ramp:=minf(t,push_time)
 	# Integrate from the actual approach velocity to the launch velocity,
 	# accounting for both the lateral component and the exact contact.
-	var forward:=launch*(t-ramp+.5*ramp*ramp/RAMP)
-	forward+=entry*(ramp-.5*ramp*ramp/RAMP)
+	var forward:=entry*t+(launch-entry)*(t-ramp+.5*ramp*ramp/push_time)
 	var brake:=clampf((age-impact)/brake_time,0.,1.)
 	a.position=origin+forward+launch.normalized()*(slide*brake*(2.-brake))
 	# Collision runs before the normal end-of-tick pose pass. Solve this
 	# frame's strings now, including the arm and racket extension limits.
 	if age==impact: apply(a)
 	if age>=impact+RECOVERY:
+		a.rig.set_bone_pose_position(a.bones.HandR,a.rig.get_bone_rest(a.bones.HandR).origin)
 		a.dive=null
 
 static func shoe_height(rotation:Basis)->float:
@@ -248,8 +330,7 @@ static func shoe_height(rotation:Basis)->float:
 	return height
 
 func can_hit(a,point:Vector3)->bool:
-	if struck or age!=impact or point.y<.22 or point.y>.88: return false
-	if W.flat(point-origin).length()>limit(a.height_m): return false
+	if struck or age!=impact or point.y<CONTACT_BAND.x or point.y>CONTACT_BAND.y: return false
 	return point.distance_to(a.to_global(a.sweet_spot))<CONTACT_RADIUS
 
 # Roll over the planted forefoot as the pelvis moves past it. Keep the
@@ -262,7 +343,7 @@ func push_off(a,rig:Skeleton3D,side:String):
 	var top:=rig.get_bone_global_pose(ti).origin
 	var knee:=rig.get_bone_global_pose(ci).origin
 	var ankle:=rig.get_bone_global_pose(si).origin
-	var release:=smoothstep(.036 if side==support else 0.,minf(.135,impact*.46),age)
+	var release:=smoothstep(.036 if side==support else 0.,push_time,age)
 	var roll:=plant.basis*Basis(Vector3.RIGHT,-.51*smoothstep(0.,.066,age))
 	var pivot:Vector3=plant*SOLE[1]+origin-a.position-roll*SOLE[1]
 	var goal:=pivot.lerp(ankle,release)
@@ -302,6 +383,7 @@ func apply(a):
 	var brace:=smoothstep(.28,.62,t)
 	var stand:=smoothstep(.59,RECOVERY,t)
 	var blend:=smoothstep(0.,.64 if support.is_empty() else .5,u)*(1.-smoothstep(.73,RECOVERY,t))
+	pose_mix=blend
 	var rig:Skeleton3D=a.rig
 	var baseline:Array[Quaternion]=[]
 	var rest_hip:=rig.get_bone_pose_position(a.bones["Hip"])
@@ -363,31 +445,29 @@ func apply(a):
 	var elbow:Vector3=a.joint(left,palm,-side-axis*.35,Stroke.UPPER,Stroke.FOREARM)
 	a.skin_arm("L",a.down_axis(elbow-left),a.down_axis(palm-elbow))
 	var right:=shoulders+side*.231
-	var point:=target-origin-axis*travel
+	var point:=target-origin-offset
 	var reach:=smoothstep(.04,.88,u)
 	var tip:=Vector3(0,1.02,0)+axis*.94+side*.30
 	tip=tip.lerp(point,reach)
 	tip+=Vector3.UP*.10*sin(PI*clampf(t/.16,0.,1.))
 	tip=tip.lerp(axis*1.36+side*.52+Vector3.UP*.15,smoothstep(.05,.28,t))
 	tip=tip.lerp(axis*.74+side*.60+Vector3.UP*.65,brace)
-	var line:=(tip-right).limit_length(Stroke.ARM+Stroke.LENGTH-.003)
-	var key:=Stroke.impact(line,1,Stroke.TOUCH)
-	# The ordinary underhand elbow hangs below the wrist. Roll that
-	# triangle out to the side as the chest comes down onto the court.
-	var ray:=line.normalized()
-	var pole:=key.upper.slide(ray)
-	var outside:=(side+Vector3.UP*.12).slide(ray)
-	var roll:=pole.signed_angle_to(outside,ray)
-	key.upper=key.upper.rotated(ray,roll)
-	key.fore=key.fore.rotated(ray,roll)
-	key.shaft=key.shaft.rotated(ray,roll)
-	Stroke.align_contact(key,Vector3.UP)
+	var shoulder:=Vector3.UP*drive.hip_y(height)+trunk.y*drive.torso+side*drive.half_width
+	var line:=(tip-shoulder).limit_length(drive.radius)
+	var outside:=(side+Vector3.UP*.12).slide(line.normalized())
+	var key:=drive.touch(line,outside)
 	var back:=key.hand_back()
 	# Near full extension the two arm segments can become collinear.
 	# Keep the elbow on the same side as the racket face turns upward.
 	a.skin_arm("R",a.down_axis(key.upper),Basis(back,-key.fore,back.cross(-key.fore)),outside)
 	var racket_basis:=Basis(key.shaft.cross(back),key.shaft,back)
 	a.orient("Grip",racket_basis*a.rest[a.bones["Grip"]].transposed())
+	# The reference rig uses fixed limb lengths. Move its wrist anchor by
+	# the difference to the solved grip. The visible arm follows that anchor.
+	var correction:=shoulder-right+key.upper*(drive.upper-Stroke.UPPER)+key.fore*(drive.fore-Stroke.FOREARM)
+	var hand:int=a.bones.HandR
+	var local:Vector3=a.absolute[a.bones.WristR].transposed()*correction
+	rig.set_bone_pose_position(hand,rig.get_bone_rest(hand).origin+local*blend)
 	if blend<1.:
 		rig.set_bone_pose_position(a.bones["Hip"],rest_hip.lerp(hip,blend))
 		for i in baseline.size():

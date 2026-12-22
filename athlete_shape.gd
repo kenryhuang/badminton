@@ -1,0 +1,187 @@
+extends Skeleton3D
+## Display-only retargeting. Each bone is in player space so stretching
+## one segment never scales its children (especially the shoes and grip).
+## The mesh retains its original inverse binds. The motion skeleton stays
+## authoritative for the shuttle, footwork, racket attachment and replay.
+const ANKLE:=.11
+const HIP:=.95
+const HEAD:=1.54
+const CROWN:=1.799
+const SHOULDER:=.231
+const FINGERS:=.171
+const UPPER:=.34
+const LOWER:=.29
+var source:Skeleton3D
+var ids:Dictionary
+var original:Array[Transform3D]=[]
+var leg_scale:=1.
+var trunk:=1.
+var skull:=1.
+var girth:=1.
+var chest:=1.
+var waist:=1.
+var shoulders:=1.
+var hand:=1.
+var arm_scale:=1.
+var neck:=1.
+
+func _init(control:Skeleton3D,indices:Dictionary):
+	name="PlayerShape"
+	source=control
+	ids=indices
+	for i in source.get_bone_count():
+		add_bone(source.get_bone_name(i))
+		set_bone_rest(i,source.get_bone_global_rest(i))
+	original.resize(get_bone_count())
+	control.add_child(self)
+	for part in control.get_children():
+		if part is MeshInstance3D and part.skin!=null:
+			part.skeleton=part.get_path_to(self)
+
+func configure(height:float,kg:float,span:float,legs:float):
+	# Legacy scenes can override height alone, beyond the editor limits.
+	legs=clampf(legs,.48*height-.005,.57*height+.005)
+	var stature:=height/1.80
+	# Approximate sectional area from volume / length. Keep the skull,
+	# hands and joint widths much less dependent on mass than muscle.
+	var size:=clampf(sqrt((kg/72.)/stature),.76,1.27)
+	girth=1.+1.18*(size-1.)
+	chest=1.+.95*(size-1.)
+	waist=1.+.72*(size-1.)
+	skull=1.+.24*(stature-1.)
+	neck=1.+.55*(stature-1.)
+	hand=1.+.45*(stature-1.)
+	leg_scale=(legs-ANKLE)/(HIP-ANKLE)
+	trunk=(height-legs-(CROWN-HEAD)*skull-.07*neck)/.52
+	# Half a fingertip span includes half the shoulder girdle, both
+	# arm segments and the open hand. The grip is partway along the hand.
+	var half_width:=.197*(.55*stature+.45*chest)
+	shoulders=half_width/SHOULDER
+	arm_scale=(span*.5-half_width-FINGERS*hand)/(UPPER+LOWER)
+
+func put(id:int,p:Vector3,scale:Vector3,turn:=Basis.IDENTITY):
+	var rot:=turn*original[id].basis
+	set_bone_pose(id,Transform3D(rot.scaled_local(scale),p))
+
+# Preserve the original plane of flexion. Transport the pole along with
+# the limb to avoid selecting the other elbow or knee solution at a turn.
+func hinge(a:Vector3,b:Vector3,c:Vector3,start:Vector3,end:Vector3,upper:float,lower:float)->Vector3:
+	var axis:=end-start
+	var length:=axis.length()
+	var ratio:=upper/(upper+lower)
+	if length<.001 or length>=upper+lower: return start.lerp(end,ratio)
+	axis/=length
+	var old:=(c-a).normalized()
+	var pole:=(b-a).slide(old)
+	if pole.is_zero_approx(): return start.lerp(end,ratio)
+	var along:=(upper*upper-lower*lower+length*length)/(2.*length)
+	var offset:=sqrt(maxf(0.,upper*upper-along*along))
+	# At full extension the bend plane is undefined. Fade the bend
+	# with the source pose so a tiny sign change cannot flip the joint.
+	offset=minf(offset,pole.length()*1.35)
+	return start+axis*along+Quaternion(old,axis)*pole.normalized()*offset
+
+func turn_to(from:Vector3,to:Vector3)->Basis:
+	if from.length_squared()<.000001 or to.length_squared()<.000001: return Basis.IDENTITY
+	return Basis(Quaternion(from.normalized(),to.normalized()))
+
+func fit_leg(side:String,hip:Vector3):
+	var t:int=ids["Thigh"+side]
+	var c:int=ids["Calf"+side]
+	var foot:int=ids["Shoe"+side]
+	var root:=original[t].origin
+	var knee:=original[c].origin
+	var ankle:=original[foot].origin
+	var start:=hip+(root-original[ids.Hip].origin)*waist
+	var joint:=hinge(root,knee,ankle,start,ankle,.42*leg_scale,.42*leg_scale)
+	var thigh:=turn_to(knee-root,joint-start)
+	var shin:=turn_to(ankle-knee,ankle-joint)
+	var width:=lerpf(1.,girth,.84)
+	put(t,start,Vector3(width,start.distance_to(joint)/.42,girth),thigh)
+	put(c,joint,Vector3(width,joint.distance_to(ankle)/.42,width),shin)
+	put(ids["Knee"+side],joint,Vector3.ONE*lerpf(1.,width,.62),thigh.slerp(shin,.5))
+	set_bone_pose(foot,original[foot])
+	var toe:int=ids["Toe"+side]
+	set_bone_pose(toe,original[toe])
+
+func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.):
+	var collar:int=ids["Collar"+side]
+	var blade:int=ids["Scapula"+side]
+	var arm:int=ids["Arm"+side]
+	var fore:int=ids["Wrist"+side] # elbow pivot in the imported rig
+	var palm:int=ids["Hand"+side]
+	var root:=original[arm].origin
+	var elbow:=original[fore].origin
+	var wrist:=original[palm].origin
+	var shoulder:=centre+(root-original[collar].origin)*shoulders+extra
+	var joint:=shoulder+(elbow-root)*arm_scale
+	var end:=joint+(wrist-elbow)*arm_scale
+	if pin:
+		end=wrist
+		# The diving elbow has already been solved with the profile lengths.
+		# Blend out the ordinary wrist constraint alongside the pose blend.
+		if dive_mix<1.:
+			var fitted:=hinge(root,elbow,wrist,shoulder,end,UPPER*arm_scale,LOWER*arm_scale)
+			joint=fitted.lerp(joint,dive_mix)
+	var upper:=turn_to(elbow-root,joint-shoulder)
+	var lower:=turn_to(wrist-elbow,end-joint)
+	var upper_size:=Vector3(girth,shoulder.distance_to(joint)/UPPER,girth)
+	var lower_size:=Vector3(girth,joint.distance_to(end)/LOWER,girth)
+	# Local Y runs sideways along the collar and scapula.
+	var girdle:=Vector3(chest,shoulders,trunk)
+	put(collar,centre,girdle)
+	put(blade,centre+(original[blade].origin-original[collar].origin)*shoulders+extra*.53,girdle)
+	put(arm,shoulder,upper_size,upper)
+	put(ids["UpperTwist"+side],shoulder,upper_size,upper)
+	put(ids["Deltoid"+side],shoulder,upper_size,Basis.IDENTITY.slerp(upper,.5))
+	put(ids["Elbow"+side],joint,Vector3.ONE*lerpf(1.,girth,.70),upper.slerp(lower,.5))
+	put(fore,joint,lower_size,lower)
+	put(ids["ForeTwist"+side],joint,lower_size,lower)
+	put(ids["Pronator"+side],joint,lower_size,lower)
+	put(palm,end,Vector3.ONE if pin else Vector3.ONE*hand, Basis.IDENTITY if pin else lower)
+	if side=="R":
+		var grip:Transform3D=original[ids.Grip]
+		if not pin: grip.origin=end+(grip.origin-wrist)*hand
+		set_bone_pose(ids.Grip,grip)
+
+func follow(pin_grip:=true,dive_mix:=0.):
+	for i in original.size(): original[i]=source.get_bone_global_pose(i)
+	var old_hip:=original[ids.Hip].origin
+	# Scale the vertical support height above the ankle, not the jump
+	# displacement. As a dive goes prone, the support height tends to zero.
+	var hip:=old_hip+Vector3.UP*maxf(0.,old_hip.y-ANKLE)*(leg_scale-1.)
+	var centre:=hip+(original[ids.CollarR].origin-old_hip)*trunk
+	var extend:=Vector3.ZERO
+	if pin_grip:
+		var shoulder:=centre+(original[ids.ArmR].origin-original[ids.CollarR].origin)*shoulders
+		var line:=original[ids.HandR].origin-shoulder
+		# Share the last centimetres of extension between the trunk
+		# and shoulder without displacing either foot or the racket.
+		var reach:=original[ids.ArmR].origin.distance_to(original[ids.HandR].origin)
+		var straight:=smoothstep(.46,UPPER+LOWER,reach)
+		var target:=reach*arm_scale
+		var shift:=line.length()-target
+		# Carry the original elbow bend through extension. In a folded
+		# pose allow the elbow to absorb more of the change in span.
+		var amount:=lerpf(maxf(0.,shift-.035),shift,straight)
+		# Distribute large corrections along the kinetic chain for very
+		# short or long custom builds instead of stretching just one limb.
+		amount*=1.-dive_mix
+		var extra:=line.normalized()*(amount-clampf(amount,-.12,.16))
+		hip+=extra*.36
+		centre+=extra*.36
+		extend=line.normalized()*clampf(amount,-.12,.16)+extra*.36
+	put(ids.Hip,hip,Vector3(waist,trunk,waist))
+	put(ids.Spine,hip,Vector3(waist,trunk,waist))
+	for i in [ids.Lumbar,ids.Chest,ids.Thorax]:
+		var fraction:float=(original[i].origin-old_hip).length()/.424
+		var width:=lerpf(waist,chest,fraction)
+		put(i,hip+(original[i].origin-old_hip)*trunk+extend*.52*fraction,Vector3(width,trunk,width))
+	var n:=hip+(original[ids.Neck].origin-old_hip)*trunk+extend*.52
+	var head:=n+(original[ids.Head].origin-original[ids.Neck].origin)*neck
+	put(ids.Neck,n,Vector3(waist,neck,waist))
+	put(ids.Head,head,Vector3.ONE*skull)
+	fit_leg("L",hip)
+	fit_leg("R",hip)
+	fit_arm("L",centre+extend*.52,Vector3.ZERO,false)
+	fit_arm("R",centre+extend*.52,extend*.48,pin_grip,dive_mix)

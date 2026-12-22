@@ -79,6 +79,28 @@ func compare():
 	legacy.d.roster[0].reach=161
 	check(legacy.profile(0).wingspan==202,"old radius mistaken for span")
 
+func proportions():
+	var a=g.players[0]
+	for id in 4:
+		var player:=Tour.hero(id)
+		g.practice_profiles(player)
+		a.rig.reset_bone_poses()
+		var sk=a.shape
+		sk.follow(false)
+		var head:Transform3D=sk.get_bone_global_pose(a.bones.Head)
+		var hip:Transform3D=sk.get_bone_global_pose(a.bones.Hip)
+		var left:Vector3=sk.get_bone_global_pose(a.bones.ArmL).origin
+		var right:Vector3=sk.get_bone_global_pose(a.bones.ArmR).origin
+		var arm:=left.distance_to(sk.get_bone_global_pose(a.bones.HandL).origin)
+		var span:float=left.distance_to(right)+2.*(arm+.171*sk.hand)
+		check(absf(head.origin.y+.259*head.basis.y.length()-player.height*.01)<.001,"standing height")
+		check(absf(hip.origin.y-player.leg_length*.01)<.001,"standing hip")
+		check(absf(span-player.wingspan*.01)<.001,"fingertip span")
+		a.pose(0.)
+		for key in ["Grip","HandR","ShoeL","ShoeR","ToeL","ToeR"]:
+			var i:int=a.bones[key]
+			check(sk.get_bone_global_pose(i).is_equal_approx(a.rig.get_bone_global_pose(i)),"anchor "+key)
+
 func controls():
 	var m=g.menu
 	m.open_home()
@@ -88,7 +110,10 @@ func controls():
 	tap(KEY_RIGHT)
 	tap(KEY_E)
 	tap(KEY_DOWN)
+	var shape=g.players[0].shape
+	var old_width:float=shape.girth
 	tap(KEY_RIGHT)
+	check(shape.girth>old_width,"weight preview")
 	tap(KEY_ENTER)
 	var book=Book.new()
 	book.path=file
@@ -96,7 +121,9 @@ func controls():
 	check(book.practice_id==1 and book.player(1).weight==85 and Tour.hero(1).weight==84,"per-player persistence")
 	tap(KEY_E)
 	tap(KEY_R)
+	check(is_equal_approx(shape.girth,old_width),"reset preview")
 	tap(KEY_ESCAPE)
+	check(shape.girth>old_width,"cancel preview")
 	check(m.book.player(1).weight==85,"cancel reset")
 	tap(KEY_ENTER)
 	tap(KEY_G)
@@ -128,6 +155,7 @@ func run():
 	g.set_physics_process(false)
 	g.menu.hide()
 	compare()
+	proportions()
 	controls()
 	print("player_profiles tests failed: ",errors)
 	quit(mini(errors,1))
