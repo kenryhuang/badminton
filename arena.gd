@@ -18,7 +18,6 @@ var hall:Node3D
 var end_stand:=MeshInstance3D.new()
 var venue_signs=[]
 var venue_index:=0
-var cam_z:=12.02
 var focus_y:=1.18
 
 enum { BASELINE, CORNER, SIDELINE, OVERHEAD, FOLLOW }
@@ -26,6 +25,9 @@ const VIEW_NAMES:=["底线全场","斜后方","场边","俯视","球员跟拍"]
 const VIEW_BUTTON:=Rect2(1114,605,150,44)
 const COURT_ZOOM:=1.30
 const BASE_FOV:=44.
+# Fit both doubles corners between the side panels at the default zoom.
+const BASELINE_EYE:=Vector3(0,6.8,15.45)
+const BASELINE_FOCUS:=Vector3(0,1.1,0)
 
 # Keep the three contexts independent. A replay or a drill must not
 # change the player's preferred match camera between rallies.
@@ -186,8 +188,8 @@ func _ready():
 	add_child(cam)
 	cam.current=true
 	cam.fov=BASE_FOV
-	cam.position=Vector3(0,4.85,cam_z)
-	cam.look_at(Vector3(0,focus_y,0))
+	cam.position=BASELINE_EYE
+	cam.look_at(BASELINE_FOCUS)
 	# Contrasting architectural light strips and painted fascia
 	for i in [-1,1]:
 		bar(Vector3(i*5.852,.8,0),Vector3(.033,.04,18),BLUE)
@@ -272,10 +274,15 @@ void fragment(){
 # court. Keep more of the near side so the player's feet stay in frame.
 func frame_court(fov:float,near_clip:float,zoom:float,mode:int,rise:float):
 	var height:=2.*near_clip*tan(deg_to_rad(fov*.5))/(COURT_ZOOM*zoom)
-	var shift:=.08 if mode==BASELINE else .055
+	if mode==BASELINE:
+		# Open up for a clear around the near baseline. Keeping the line
+		# at 93% of the frame leaves room to see a shuttle land long.
+		var headroom:=height*.16*maxf(0.,rise-.08)
+		cam.set_frustum(height+headroom,Vector2(0,headroom*.43-height*.08),near_clip,4000.)
+		return
 	# The fixed corner camera needs headroom above the far baseline.
 	var extra:=height*.11*maxf(0.,rise-1.5) if mode==CORNER else 0.
-	cam.set_frustum(height+extra,Vector2(0,extra*.5-height*shift),near_clip,4000.)
+	cam.set_frustum(height+extra,Vector2(0,extra*.5-height*.055),near_clip,4000.)
 
 # Rebuild the view from its anchor rather than incrementally rotating
 # the camera. This also supports a paused replay and a planted drill.
@@ -287,8 +294,8 @@ func place_camera(g):
 	var rise:=maxf(0.,focus_y-1.1) if court_view else 0.
 	var home:Vector3=g.players[0].position
 	home.y=0.
-	var focus:=Vector3(0,focus_y,0)
-	var offset:=Vector3(0,4.85+(cam_z-12.02)*.09,cam_z)-focus
+	var focus:=BASELINE_FOCUS
+	var offset:=BASELINE_EYE-focus
 	var fov:=BASE_FOV
 	var size:=0.
 	var side:=false
@@ -352,15 +359,11 @@ func place_camera(g):
 func update_view(game,dt:float):
 	var p:Vector3=game.ball.p
 	var v:Vector3=game.ball.v
-	var home:Vector3=game.players[0].position
 	var view:=1.1
-	var distance:=12.02+maxf(home.z-3.95,0)*1.34
 	if game.phase==1:
-		# Pull back early for high clears, keeping near baseline and apex in view.
+		# Anticipate the apex without moving the baseline as the player runs.
 		var top:float=maxf(p.y,game.apex-.5) if v.y>0 else p.y
 		view+=maxf(0,top-3.45)*.76
-		distance+=maxf(0,top-3.8)*1.58
-	cam_z=lerpf(cam_z,distance,1-exp(-dt*4.8))
 	focus_y=lerpf(focus_y,view,1-exp(-dt*5.6))
 	place_camera(game)
 	bird.position=p

@@ -15,6 +15,19 @@ func court_lens()->bool:
 	var cam:Camera3D=game.arena.cam
 	return cam.projection==Camera3D.PROJECTION_FRUSTUM and is_equal_approx(cam.size,2.*cam.near*tan(deg_to_rad(22.))/1.30)
 
+func check_baselines():
+	var cam:Camera3D=game.arena.cam
+	var viewport:=cam.get_viewport().get_visible_rect().size
+	# Check the outer doubles lines, including clearance from the drill
+	# controls on the left and the view selector on the right.
+	for x in [-3.05,3.05]:
+		for z in [-6.70,6.70]:
+			var corner:=Vector3(x,0,z)
+			var uv:=cam.unproject_position(corner)/viewport
+			check(cam.is_position_in_frustum(corner) and uv.x>.23 and uv.x<.77,"baseline corner clipped or behind HUD")
+			check(uv.y>.18 and uv.y<.95,"baseline needs vertical clearance")
+			if z>0.: check(uv.y>.90,"near baseline moved up during clear")
+
 func wait_for_serve():
 	check(game.serve_clock>0,"wind-up before serve")
 	game._process(.016)
@@ -204,24 +217,23 @@ func check_views():
 	press(KEY_ESCAPE)
 	press(KEY_HOME)
 	check(arena.match_view.mode==0 and court_lens() and cam.near<.06,"restore default lens")
+	check_baselines()
 	check(game.ball.p==old and game.timer==clock and route==game.players[0].footwork,"view changed rally")
 
 func check_clear_framing():
 	var arena=game.arena
 	var cam:Camera3D=arena.cam
-	var z:float=arena.cam_z
 	var y:float=arena.focus_y
 	var ball:Vector3=game.ball.p
 	# Sample the broadcast anchor near the top of a full-length clear.
 	game.ball.p=Vector3(-1,8.94,-.18)
-	arena.cam_z=19.65
 	arena.focus_y=5.1
 	for i in 5:
 		arena.match_view.select(i)
 		arena.place_camera(game)
+		if i==arena.BASELINE: check_baselines()
 		check(cam.is_position_in_frustum(game.ball.p),"clear cropped in preset %d"%i)
 		check(cam.is_position_in_frustum(game.players[0].position),"player cropped in preset %d"%i)
-	arena.cam_z=z
 	arena.focus_y=y
 	game.ball.p=ball
 	press(KEY_HOME)
@@ -231,6 +243,7 @@ func exercise():
 	root.add_child(game)
 	game.random.seed=234
 	check(game.phase==0,"Ready")
+	check_baselines()
 	for view in [1,2,0,1]:
 		press(KEY_Z)
 		game._process(.016)

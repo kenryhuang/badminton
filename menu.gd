@@ -109,7 +109,6 @@ func start_game():
 	var a=game.arena
 	a.bird.show()
 	a.footprint.show()
-	a.cam_z=12.02
 	a.focus_y=1.18
 	if mode==Tour.PRACTICE:
 		game.tour=null
