@@ -332,6 +332,17 @@ func adjustment_support(goal:Vector3,landing:Vector3)->Vector3:
 	var gap:=Footwork.flat(to_local(landing))
 	return gap+(goal-gap).limit_length(reach_radius)
 
+# Project a comfortably bent arm and the racket onto the court. A low
+# pickup uses part of that reach vertically. This is a spacing preference,
+# independent of the radius used to decide whether contact is possible.
+func net_arm_space(height:float)->float:
+	# Use the motion skeleton here. The display rig fits each player's
+	# proportions to the same wrist and preserves the elbow bend.
+	var low:=clampf(1.10-height,0.,.91)
+	var span:=Stroke.LENGTH+(.82+.055*low)*Stroke.ARM
+	var vertical:=height-(1.02-.16*low)
+	return sqrt(maxf(0.,span*span-vertical*vertical))
+
 # Plan only a planted step. The arm IK correction must never feed back
 # into the next frame's coverage or a distant target could pull us along.
 func plant_offset(p:Vector3,landing:Vector3,support:Vector3=stride)->Vector3:
@@ -343,6 +354,11 @@ func plant_offset(p:Vector3,landing:Vector3,support:Vector3=stride)->Vector3:
 	if not inside_radius(to_local(landing)-support) and not inside_radius(v-support):
 		return support
 	var amount:=smoothstep(.84,1.53,v.length())
+	# On a pickup from the current stance the weight shift itself moves
+	# the leading shoe. Leave room for the shoulder ahead of the hips.
+	if (not footwork.active or footwork.struck or footwork.planted) and p.y>=.05 and p.y<1.80 and Footwork.net_pickup(p,v):
+		var space:=minf(reach_radius,net_arm_space(p.y)+.35)
+		amount=minf(amount,maxf(0.,v.length()-space)/MAX_TRANSFER)
 	return support.lerp(v.normalized()*MAX_TRANSFER,amount)
 
 func contact_offset(p:Vector3,landing:Vector3,eta:float,travel:=Vector3.ZERO)->Vector3:
@@ -968,6 +984,15 @@ func standing_pose(dt:float,jump_planned:bool):
 	var plant:=smoothstep(.05,.34,weight_offset.length())
 	hip.x=lerpf(hip.x,weight_offset.x,plant)
 	hip.z=lerpf(hip.z,weight_offset.z,plant)
+	# A nearby net shot may need only a small step from the ready
+	# stance. Don't replace the saved travel with a full forward fold.
+	var short_pickup:=0.
+	if under and not service and (not footwork.active or footwork.planted) and point.z<-.12:
+		var gap:=Footwork.flat(point).length()
+		var front:=1.-smoothstep(2.18,Footwork.NET_DEPTH,absf(position.z*side+point.z))
+		short_pickup=front*(1.-smoothstep(.12,.37,gap-net_arm_space(point.y)))
+		hip.z+=.11*short_pickup*action
+		lean+=.19*short_pickup*action
 	# Shift the pelvis over the loaded foot before pushing off. A pickup
 	# rotates the racket hip toward the contact, never the hit target.
 	if footwork.active and footwork.defense and footwork.struck:
@@ -1091,7 +1116,7 @@ func standing_pose(dt:float,jump_planned:bool):
 				lean=lerpf(lean,-.39-.20*low,forward)
 			# Avoid stacking the reach shift and the last stride in mid-air.
 			hip-=weight_offset*.65*footwork.lunge*(1.-footwork.lunge)*foot_mix
-			var center:=weight_offset*.39+footwork.reach*(.066+footwork.net_extension)
+			var center:=weight_offset*.39+footwork.reach*(.066+footwork.net_extension-footwork.net_trim)
 			# Let the shin reach forward before loading the front knee.
 			center-=footwork.reach*(.098*footwork.heel_roll)
 			center.y=.633-.11*low+.048*footwork.heel_roll-.033*footwork.cushion
@@ -1321,7 +1346,7 @@ func standing_pose(dt:float,jump_planned:bool):
 		# Brake with the racket foot ahead of the hip. The other foot
 		# stays back on a low pickup, less so when blocking at the body.
 		var depth:=.30 if shot==F.BLOCK else (.96 if shot==F.LIFT else .79)
-		lead+=depth*action*(1.-rear)*(1.-plant)*(1.-air)
+		lead+=depth*action*(1.-rear)*(1.-plant)*(1.-air)*(1.-short_pickup)
 	if high_back: lead=0.
 	# Set the feet before the stroke. Unwind in the air on a jump,
 	# or through the weight transfer on a grounded overhead.

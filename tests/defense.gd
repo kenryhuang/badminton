@@ -483,6 +483,47 @@ func front_pickup(side:int,code:int,practice:bool):
 	check(heel_point().y<.004,"net heel landing"+tag)
 	trials+=1
 
+func net_spacing(side:int,auto:bool,dt:float):
+	g.reset()
+	g.assist=auto
+	g.split_only=false
+	g.receiver=0
+	g.phase=g.PLAY
+	a=g.players[0]
+	a.serving=false
+	a.position=Vector3(-1.65*side,0.,2.65 if side==0 else 3.70)
+	a.pose(0.)
+	var kind:=F.DROP if side==0 else F.SLICE
+	g.ball=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.60)
+	g.plan(kind)
+	if not auto and not g.close_ball: tap(KEY_W)
+	tap(KEY_K)
+	g.power=.5
+	var tag:=" net spacing %d assist %s dt %.4f"%[side,auto,dt]
+	for tick in ceili(2./dt):
+		g.tick(dt,dt)
+		if g.rally or g.phase!=g.PLAY: break
+	check(g.rally==1 and a.to_global(a.sweet_spot).distance_to(g.start)<.005,"missed strings"+tag)
+	var shoulder:Vector3=a.shape.get_bone_global_pose(a.bones.ArmR).origin
+	var elbow:Vector3=a.shape.get_bone_global_pose(a.bones.WristR).origin
+	var hand:Vector3=a.shape.get_bone_global_pose(a.bones.HandR).origin
+	var bend:=rad_to_deg((shoulder-elbow).angle_to(hand-elbow))
+	check(bend>(108. if side==0 else 127.) and bend<165.,"crowded or locked elbow %.1f"%bend+tag)
+	check(elbow.y>shoulder.y-.21,"dropped elbow"+tag)
+	trials+=1
+	if side==0: return
+	var w=a.footwork
+	check(w.closing and w.net_trim>.08,"oversized last step"+tag)
+	var anchor:=Vector3.ZERO
+	for i in ceili(.13/dt):
+		g.tick(dt,dt)
+		if heel_point().y>.002: continue
+		check_plant(tag)
+		if bone("ShoeR").y>.111: continue
+		if anchor==Vector3.ZERO: anchor=a.to_global(bone("ShoeR"))
+		check(anchor.distance_to(a.to_global(bone("ShoeR")))<.004,"front shoe slipped"+tag)
+	check(anchor!=Vector3.ZERO,"no supported plant"+tag)
+
 func low_feed(x:float,z:float,lag:float,kind:=F.SLICE):
 	g.reset()
 	g.phase=g.PLAY
@@ -778,6 +819,9 @@ func run():
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
+	for dt in [DT,F.DT]:
+		for auto in [false,true]:
+			for side in [-1,0,1]: net_spacing(side,auto,dt)
 	diving_saves()
 	for lane in [0,1]:
 		running_save(lane,true,.375,F.DT,false)

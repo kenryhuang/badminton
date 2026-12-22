@@ -373,6 +373,7 @@ var closing:=false
 var recovery:=0.
 var end_offset:=Vector3.ZERO
 var net_extension:=0.
+var net_trim:=0.
 var elapsed_close:=0.
 var close_at_hit:=-1.
 var duration:=0.
@@ -1912,6 +1913,12 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			# A fixed floor mark can leave the whole reach radius to
 			# cover after stopping. Carry both feet into that last plant.
 			if point.y<.05: net_extension=clampf(reach.length()-1.20,0.,.74)
+			else:
+				# Lock the heel target before the swing. A full lunge brings
+				# hips and shoulder about 48 cm ahead of the root. Shorten
+				# both the plant and hip travel if that would crowd the arm.
+				var forward:=.48+.05*clampf(1.10-point.y,0.,.91)
+				net_trim=clampf(forward+a.net_arm_space(point.y)-reach.length(),0.,.20)
 			reach.z=minf(reach.z,-.12)
 			reach=reach.normalized()
 			var travel_left:=lead_time-maxf(0.,age-drive_start)
@@ -1964,7 +1971,7 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 	bounce=split_bounce+takeoff*(1.-smoothstep(.0,.36,t))+lift*sin(PI*smoothstep(.0,.78 if direct_front else .74,t))
 	# Set the support foot first. The right leg passes on the outside
 	# even on the backhand side; the heel lands before the sole settles.
-	var stride:=lerpf(.69,.805,smoothstep(.1,1.3,length+net_extension))
+	var stride:=lerpf(.69,.805,smoothstep(.1,1.3,length+net_extension))-net_trim
 	for i in 2:
 		anchors[i]-=delta
 		var right:=i==1
