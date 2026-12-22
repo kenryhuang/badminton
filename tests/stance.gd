@@ -190,6 +190,8 @@ func close_stances():
 				continue
 			var hand:int=game.BACKHAND if code==KEY_D else game.FOREHAND
 			var planted:=0
+			var after_selection:=0
+			var before_selection:=0
 			for frame in 450:
 				if frame==(0 if chord else 68):
 					key(KEY_J)
@@ -197,6 +199,15 @@ func close_stances():
 					check(game.locked_hand==hand,"incorrect hand on "+char(code))
 				game.tick(DT,DT)
 				if game.phase!=game.PLAY or game.receiver!=0: break
+				if code in [KEY_A,KEY_S] and player.stroke_time<-.44:
+					var line:Vector3=player.shoulder_position-player.rig.get_bone_global_pose(player.bones.ArmL).origin
+					if atan2(line.z,line.x)>deg_to_rad(55.):
+						var grip:Basis=player.rig.get_bone_global_pose(player.bones.Grip).basis
+						var id:int=player.bones.HandR
+						var hand_frame:Basis=player.rig.get_bone_global_pose(id).basis*player.rest[id].transposed()
+						check(grip.z.z>.70 and hand_frame.x.dot(grip.z)>.999,"close guard lost the net "+char(code))
+						if game.slot<0: before_selection+=1
+						else: after_selection+=1
 				if step.age<step.duration:
 					check(player.covers(game.landing),"lost coverage during "+char(code))
 					if step.path.left_pivot and step.path.distance>step.path.pad_end and step.path.distance<step.path.pivot_end:
@@ -207,6 +218,7 @@ func close_stances():
 			var relative:Vector3=game.start-player.position
 			check(game.receiver==1 and player.hand==hand,"missed adjusted shot "+char(code))
 			if code in [KEY_A,KEY_S]:
+				check(after_selection>5 and (chord or before_selection>5),"missing close turn samples "+char(code))
 				check(planted>3 and step.path.hip_turn>.99 and step.path.shoulder_turn>.99,"missing Malay pivot")
 				check(relative.x>.25 and relative.z<-.2,"ball not in front of racket shoulder")
 			elif code==KEY_D:

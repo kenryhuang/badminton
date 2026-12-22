@@ -1384,9 +1384,15 @@ func standing_pose(dt:float,jump_planned:bool):
 		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift))
 	if not follow and smash_air>0. and t<0.:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
-	if approaching and footwork.active and not follow and h>0 and not service and not reaching_net:
+	# A close pivot can turn the shoulders before a shot is selected.
+	# It has its own clock and never starts the full approach.
+	var adjusting:=adjustment_weight>0.
+	var travelling:=approaching and footwork.active and not footwork.struck
+	var guarding:=(h>0 and not service and not reaching_net) if approaching else not serving
+	if not follow and guarding and (adjusting or travelling):
 		var carry_turn:=smoothstep(.22,.27,-t) if overhead else smoothstep(.31,.43,-t)
-		Stroke.turn_guard(ready,right-left,carry_turn*smoothstep(0.,.14,footwork.age))
+		if not adjusting: carry_turn*=smoothstep(0.,.14,footwork.age)
+		Stroke.turn_guard(ready,right-left,carry_turn)
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
 	var arm_time:=t
