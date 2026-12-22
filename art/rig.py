@@ -6,7 +6,35 @@ def vec(p):
     x,y,z=p
     return Vector((x,-z,y))
 
-def bind():
+def smooth_armholes(shirt,sleeve_blends):
+    """Distribute the change from chest to arm influences across the seam."""
+    neighbours=[[] for v in shirt.data.vertices]
+    for edge in shirt.data.edges:
+        a,b=edge.vertices
+        neighbours[a].append(b)
+        neighbours[b].append(a)
+    region={i for i,t in sleeve_blends.items() if t<.94}
+    region.update(j for i in list(region) for j in neighbours[i])
+    weights=[{g.group:g.weight for g in v.groups} for v in shirt.data.vertices]
+    for _ in range(6):
+        updated=weights.copy()
+        for i in region:
+            nearby=neighbours[i]
+            groups={}
+            for j in [i]+nearby:
+                for g,w in weights[j].items():
+                    groups[g]=groups.get(g,0)+w/(len(nearby)+1)
+            updated[i]=groups
+        weights=updated
+    for i in region:
+        strongest=sorted(weights[i].items(),key=lambda item:-item[1])[:4]
+        total=sum(w for _,w in strongest)
+        for g in [item.group for item in shirt.data.vertices[i].groups]:
+            shirt.vertex_groups[g].remove([i])
+        for g,w in strongest:
+            shirt.vertex_groups[g].add([i],w/total,'REPLACE')
+
+def bind(sleeve_blends):
     # Neutral pose faces -Z. Vertical limbs rest straight down.
     parts={o.name:o for o in bpy.context.scene.objects if o.type=='MESH'}
     data=bpy.data.armatures.new("Badminton")
@@ -60,7 +88,7 @@ def bind():
                 v.co.z+=.95
             elif n=='Head':
                 v.co.z+=.95
-            elif n.startswith(('Arm','UpperTwist','Wrist','Hand','Thigh','Calf')):
+            elif n.startswith(('Arm','Wrist','Hand','Thigh','Calf')):
                 scale=1 if not n.startswith(('Thigh','Calf')) else (.42/.405 if n.startswith('Thigh') else .42/.41)
                 v.co=pos+Vector((x,-y,-z*scale))
             else: v.co+=pos
@@ -85,21 +113,19 @@ def bind():
 
         for v in o.data.vertices:
             x,y,z=v.co
-            if n=='Chest':
+            if n=='Chest' and v.index in sleeve_blends:
+                side='R' if x>0 else 'L'
+                t=sleeve_blends[v.index]
+                weight(v,'Scapula'+side,(1-t)**2)
+                weight(v,'Deltoid'+side,2*t*(1-t))
+                weight(v,'UpperTwist'+side,t*t)
+            elif n=='Chest':
                 side='R' if x>0 else 'L'
                 # The upper seam follows the shoulder girdle without pulling the sternum.
                 seam=min(1,max(0,(abs(x)-.105)/.12))*min(1,max(0,(z-1.25)/.13))
                 blend(v,z,[(.97,'Hip'),(1.045,'Spine'),(1.145,'Lumbar'),
                             (1.245,'Chest'),(1.375,'Thorax')],strength=1-.84*seam)
                 blend(v,abs(x),[(.13,'Collar'),(.23,'Scapula')],side,.84*seam)
-            elif n.startswith('UpperTwist'):
-                # Blend complete cross sections, not height. The underarm
-                # and shoulder line must follow the same bend.
-                ring=v.index//24
-                t=min(1,max(0,(ring-1.3)/5.2))
-                weight(v,'Scapula'+n[-1],(1-t)**2)
-                weight(v,'Deltoid'+n[-1],2*t*(1-t))
-                weight(v,'UpperTwist'+n[-1],t*t)
             elif n.startswith('Arm'):
                 blend(v,1.374-z,[(.280,'Arm'),(.34,'Elbow'),(.400,'ForeTwist'),
                       (.516,'Pronator')],n[-1])
@@ -114,6 +140,7 @@ def bind():
                 blend(v,z,[(1.434,'Thorax'),(1.504,'Neck'),(1.58,'Head')])
             else:
                 weight(v,n,1)
+        if n=='Chest': smooth_armholes(o,sleeve_blends)
         for poly in o.data.polygons:
             if o.data.materials[poly.material_index].name not in ['201E31','342D42']:
                 poly.use_smooth=abs(poly.normal.z)<.94

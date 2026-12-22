@@ -46,14 +46,15 @@ def box(p,sz,c,ang=0):
         x,y,z=[(.5 if i&(1<<k) else -.5)*sz[k] for k in range(3)]
         pts.append((p[0]+x*cos(ang)-y*sin(ang),p[1]+x*sin(ang)+y*cos(ang),p[2]+z))
     add(pts,[(0,2,3,1),(4,5,7,6),(0,1,5,4),(2,6,7,3),(0,4,6,2),(1,3,7,5)],c)
-def loft(p,sections,c,n=16):
+def loft(p,sections,c,n=16,shape=None):
     pts=[]; faces=[]
     for j,row in enumerate(sections):
         y,rx,rz,*off=row
         dx,dz=off or (0,0)
         for i in range(n):
             a=2*pi*i/n
-            pts.append((p[0]+dx+rx*sin(a),p[1]+y,p[2]+dz+rz*cos(a)))
+            pt=(p[0]+dx+rx*sin(a),p[1]+y,p[2]+dz+rz*cos(a))
+            pts.append(shape(*pt) if shape else pt)
             if j:
                 k=(j-1)*n+i; h=(j-1)*n+(i+1)%n
                 faces.append((k,h,h+n,k+n))
@@ -123,6 +124,241 @@ def racket_fist():
         V[i]=(x,z,-y)
     finish('Grip')
 
+def bulge(x,center,radius):
+    return math.exp(-((x-center)/radius)**2)
+
+def section(rows,y):
+    """Interpolate a cross section for details sewn onto a curved surface."""
+    for a,b in zip(rows,rows[1:]):
+        if y<=b[0]:
+            t=(y-a[0])/(b[0]-a[0])
+            return [p+t*(q-p) for p,q in zip(a[1:],b[1:])]
+    return rows[-1][1:]
+
+def head(base,variant):
+    # Head coordinates relative to the same hip datum as the shirt.
+    # Taper the jaw at the sides while retaining the chin in profile.
+    skull=[
+        (.595,.014,.020,0,-.066),(.598,.024,.032,0,-.056),
+        (.606,.037,.045,0,-.045),(.616,.048,.057,0,-.031),
+        (.629,.056,.067,0,-.022),(.640,.061,.074,0,-.016),
+        (.651,.064,.083,0,-.005),(.664,.067,.090,0,.004),
+        (.675,.070,.096,0,.009),(.686,.074,.100,0,.012),
+        (.695,.075,.099,0,.013),(.704,.075,.098,0,.014),
+        (.714,.075,.102,0,.014),(.724,.076,.103,0,.014),
+        (.744,.079,.101,0,.014),(.760,.082,.096,0,.014),
+        (.778,.081,.090,0,.014),(.797,.074,.078,0,.014),
+        (.813,.056,.062,0,.014),(.824,.033,.037,0,.014),
+        (.828,.010,.012,0,.014)]
+    def face(x,y,z):
+        if z<0:
+            u=abs(x)
+            # Cheekbones, eye sockets, bridge and the ridge above the brow.
+            z+=min(1,-z/.046)*(
+                -.009*bulge(u,.044,.018)*bulge(y,.683,.017)
+                +.004*bulge(u,.031,.016)*bulge(y,.703,.008)
+                -.006*bulge(u,.028,.019)*bulge(y,.716,.007)
+                -.010*bulge(u,0,.010)*bulge(y,.688,.026)
+                -.004*bulge(u,.015,.014)*bulge(y,.642,.015))
+        return x,y,z
+    loft((0,0,0),skull,skin,64,face)
+    def front(x,y):
+        w,d,_,dz=section(skull,y)
+        return face(x,y,dz-d*sqrt(1-(x/w)**2))[2]
+    def line(path,color):
+        for (x,y,r),(u,v,t) in zip(path,path[1:]):
+            rod((x,y,front(x,y)-.0008),(u,v,front(u,v)-.0008),r,color,10,t)
+
+    loft((0,0,0),[(.657,.004,.006,0,-.088),(.661,.012,.010,0,-.090),
+        (.666,.012,.013,0,-.094),(.671,.009,.014,0,-.094),
+        (.679,.007,.012,0,-.091),(.700,.006,.009,0,-.086),
+        (.713,.004,.006,0,-.085)],skin,20)
+    for s in (-1,1):
+        ell((s*.075,.687,.010),(.011,.027,.016),skin,20)
+        ell((s*.082,.689,.006),(.004,.016,.009),'C57954')
+        ell((s*.010,.664,-.095),(.006,.005,.006),skin)
+        ell((s*.008,.661,-.100),(.003,.0015,.0018),'914F41')
+        # Almond shaped eyelids follow the orbital surface.
+        points=[]; faces=[]
+        for i in range(17):
+            u=i/16
+            x=s*(.017+.028*u)
+            mid=.701+.002*u
+            for t in (-1,0,1):
+                y=mid+(.005 if t>0 else .0035)*max(.1,sin(pi*u))*t
+                points.append((x,y,front(x,y)-.0015-.001*(1-t*t)))
+            if i:
+                for k in (3*i,3*i+1):
+                    f=(k-3,k-2,k+1,k)
+                    faces.append(f if s==1 else f[::-1])
+        add(points,faces,'F4E4D4')
+        ell((s*.031,.702,front(.031,.702)-.0025),(.0048,.0045,.0019),hair)
+        line([(s*(.017+.028*i/8),.701+.002*i/8+.005*sin(pi*i/8),.0012)
+              for i in range(9)],hair)
+        line([(s*x,y,r) for x,y,r in [(.014,.713,.002),(.024,.715,.003),
+            (.037,.718,.003),(.044,.718,.0023),(.052,.714,.0006)]],hair)
+        line([(0,.634,.002),(s*.006,.635,.0023),(s*.014,.634,.0017),
+              (s*.021,.633,.0005)],'914F41')
+    ell((0,.631,-.090),(.013,.0025,.0017),'C57954')
+
+    # Follow the occiput behind the ears. A second set of rings forms
+    # the short sweep above the band, with a slightly off-centre part.
+    loft((0,0,0),[(.638,.035,.019,0,.053),(.652,.053,.032,0,.055),
+        (.667,.063,.043,0,.058),(.682,.071,.054,0,.057),
+        (.695,.075,.062,0,.053),(.706,.077,.071,0,.046),
+        (.720,.079,.084,0,.037),(.731,.081,.095,0,.025),
+        (.744,.082,.101,0,.017)],hair,48)
+    def crop(x,y,z):
+        t=max(0,(y-.756)/.092)
+        side=1 if variant else -1
+        ridge=sin(350*(x-.48*side*(y-.75))+65*z)*.0012
+        lift=t*(.004*side*sin(28*x)+ridge)
+        return (x+.009*side*t,y+lift,z-.004*t)
+    loft((0,0,0),[(.738,.080,.103,0,.014),(.754,.086,.104,0,.014),
+        (.766,.087,.102,0,.014),(.783,.086,.100,0,.013),
+        (.799,.083,.095,0,.009),(.814,.077,.089,0,.006),
+        (.828,.068,.078,0,.002),(.839,.052,.061,0,-.005),
+        (.845,.033,.042,0,-.011),(.847,.010,.018,0,-.014)],hair,56,crop)
+    for s in (-1,1):
+        loft((s*.072,.70,-.014),[(-.018,.002,.004),(.001,.005,.013),
+             (.022,.006,.024),(.033,.006,.026)],hair,20)
+    loft((0,0,.014),[(.728,.085,.109),(.731,.086,.110),
+        (.751,.088,.110),(.755,.087,.108)],white,48)
+    box((0,.741,-.096),(.031,.008,.002),base)
+    finish('Head')
+
+def torso(base,accent,shade,variant):
+    def neck(x,y,z):
+        # Sternocleidomastoid runs diagonally from behind the ear to the clavicle.
+        z-=.004*bulge(abs(x),.019+.31*y,.008)*max(0,-z/.047)
+        return x,y,z
+    loft((0,0,0),[(-.065,.106,.085,0,.009),(-.029,.089,.074,0,.009),
+        (.005,.069,.064,0,.008),(.029,.058,.058,0,.008),
+        (.048,.054,.056,0,.009),(.074,.052,.056,0,.010),
+        (.102,.054,.058,0,.011),(.135,.058,.059,0,.010)],skin,36,neck)
+    finish("Neck")
+    # Pelvis, obliques, rib cage, pectorals and a sloping trapezius line.
+    jersey=[(-.052,.186,.126,0,.002),(-.026,.181,.123,0,.002),
+        (.012,.172,.118,0,0),(.050,.159,.107,0,-.002),
+        (.092,.149,.102,0,-.004),(.131,.145,.101,0,-.006),
+        (.162,.148,.104,0,-.006),(.195,.156,.108,0,-.003),
+        (.229,.167,.113,0,0),(.267,.179,.119,0,.002),
+        (.296,.186,.121,0,.002),(.316,.190,.124,0,.002),
+        (.340,.194,.128,0,.003),(.366,.198,.129,0,.004),
+        (.393,.203,.127,0,.005),(.420,.207,.123,0,.006),
+        (.449,.209,.116,0,.007),(.471,.208,.109,0,.008),
+        (.496,.202,.096,0,.008),(.520,.180,.079,0,.008),
+        (.526,.153,.076,0,.008),(.535,.112,.072,0,.008),
+        (.546,.084,.066,0,.008),(.551,.067,.060,0,.008)]
+    def contour(x,y,z):
+        u=abs(x)
+        front=z<0
+        # A shallow centre line between the pecs / scapulae.
+        bump=bulge(u,.089,.060)*bulge(y,.354 if front else .379,.061)
+        cleft=bulge(u,0,.024)*bulge(y,.352,.090)
+        z+=(1 if front else -1)*(.005*cleft-.010*bump)*min(1,abs(z)/.080)
+        return x,y,z
+    # Cut two armholes in the same fabric grid. Each rim is shared
+    # with the first sleeve strip, including its normals and skin weights.
+    n=40
+    low,high=11,19
+    grid={}
+    def vertex(p):
+        index=len(V)
+        x,y,z=p
+        V.append((x,-z,y))
+        return index
+    def quad(indices,color):
+        F.append(indices)
+        C.append(color)
+    for k,(y,w,d,_,dz) in enumerate(jersey):
+        for i in range(n):
+            if low<k<high and abs(i%20-10)<4:
+                continue
+            a=2*pi*i/n
+            grid[k,i]=vertex(contour(w*sin(a),y,dz+d*cos(a)))
+    for k in range(len(jersey)-1):
+        color=dark if k<2 else (accent if k==16 else shade if k>16 else base)
+        for i in range(n):
+            if low<=k<high and 6<=i%20<14:
+                continue
+            h=(i+1)%n
+            quad((grid[k,i],grid[k,h],grid[k+1,h],grid[k+1,i]),color)
+    # Shoulder cap to cuff. The angle turns the hoop from vertical at
+    # the chest to horizontal at the biceps. Keep the inner seam short.
+    # centre x/y, radial width, depth, tilt, blend towards upper arm
+    rings=[
+        (.193,.418,.098,.086,87,.055),(.207,.417,.097,.092,79,.16),
+        (.219,.414,.094,.094,65,.28),(.227,.410,.090,.092,51,.40),
+        (.232,.401,.085,.087,36,.52),(.234,.386,.080,.082,23,.64),
+        (.234,.368,.075,.078,12,.75),(.233,.346,.071,.074,5,.85),
+        (.232,.327,.069,.071,1,.94),(.231,.305,.067,.069,0,1.),
+        (.231,.291,.066,.068,0,1.),(.231,.284,.066,.068,0,1.),
+        (.231,.275,.066,.068,0,1.),(.231,.275,.051,.051,0,1.)]
+    sleeve_blends={}
+    for s in (-1,1):
+        centre=10 if s==1 else 30
+        rim=[grid[k,centre+s*4] for k in range(low,high)]
+        rim+=[grid[high,centre+s*i] for i in range(4,-4,-1)]
+        rim+=[grid[k,centre-s*4] for k in range(high,low,-1)]
+        rim+=[grid[low,centre+s*i] for i in range(-4,4)]
+        strips=[rim]
+        for cx,cy,w,d,tilt,t in rings:
+            a=math.radians(tilt)
+            ring=[]
+            for i in range(32):
+                b=(i-4)*pi/16
+                u=w*sin(b)
+                under=max(0,-sin(b))
+                # Ease the inner seam over the armpit as the arm lifts.
+                y=cy+u*sin(a)-.007*under**2*bulge(cy,.384,.031)
+                index=vertex((s*(cx+u*cos(a)),y,.004*(1-t)-d*cos(b)))
+                sleeve_blends[index]=t**(1+.40*under)
+                ring.append(index)
+            strips.append(ring)
+            color=accent if cy==.284 else shade if cy<=.305 else base
+            for i in range(32):
+                h=(i+1)%32
+                prev=strips[-2]
+                q=(prev[i],prev[h],ring[h],ring[i])
+                quad(q if s>0 else q[::-1],color)
+        # Blend the rectangular corners into the oval shoulder cap.
+        for _ in range(4):
+            changes={}
+            for k,ring in enumerate(strips[:8]):
+                for i,index in enumerate(ring):
+                    adjacent=[ring[i-1],ring[(i+1)%32],strips[k+1][i]]
+                    if k: adjacent.append(strips[k-1][i])
+                    changes[index]=tuple((2*c+sum(V[v][j] for v in adjacent))/(2+len(adjacent))
+                                         for j,c in enumerate(V[index]))
+            for index,p in changes.items(): V[index]=p
+    loft((0,0,.008),[(.537,.108,.078),(.545,.092,.074),
+                       (.554,.076,.069),(.559,.065,.064)],dark,40)
+    def surface(x,y,sign=1):
+        w,d,_,dz=section(jersey,y)
+        return contour(x,y,dz+sign*(d*sqrt(1-(x/w)**2)+.002))
+    for s in (-1,1):
+        for a,b in zip(jersey[2:11],jersey[3:12]):
+            rod(surface(s*a[1]*.95,a[0]),surface(s*b[1]*.95,b[0]),.005,accent)
+    for x,segments in [(-.047,'abcdef'),(.047,'bc' if variant else 'abc')]:
+        for k,(dx,dy) in enumerate([(0,.354),(.030,.311),(.030,.225),(0,.182),(-.030,.225),(-.030,.311)]):
+            if 'abcdef'[k] in segments:
+                a,b=(0,.044) if dx else (.031,0)
+                for i in range(-3,3):
+                    rod(surface(x+dx+i*a/3,dy+i*b/3),surface(x+dx+(i+1)*a/3,dy+(i+1)*b/3),.007,white)
+    for i in range(3):
+        x=-.124+i*.019
+        rod(surface(x,.356,-1),surface(x+.014,.381,-1),.005,white)
+        rod(surface(-.037+i*.027,.394),surface(-.024+i*.027,.417),.006,accent)
+    finish("Chest")
+    # Round the seat into the inseams so the pelvis clears a deep lunge.
+    loft((0,0,0),[(-.152,.042,.054,0,.012),(-.139,.097,.089,0,.019),
+        (-.117,.136,.107,0,.022),(-.088,.162,.118,0,.019),
+        (-.055,.174,.121,0,.013),(-.020,.174,.119,0,.008),
+        (.003,.169,.114,0,.004),(.014,.161,.107)],dark,36)
+    finish('Hip')
+    return sleeve_blends
+
 def export(name):
     if '--court' not in sys.argv or name=='court':
         bpy.ops.wm.save_as_mainfile(filepath=str(root/'art'/(name+'.blend')))
@@ -131,119 +367,39 @@ def export(name):
     bpy.ops.object.delete()
 white='F3FBFF'; dark='11203B'; skin='FFAE78'; hair='201E31'; lime='CCFF36'
 for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','FFCC56','B22246')]):
-    loft((0,0,0),[(-.04,.078,.074),(-.012,.069,.067),(.015,.063,.062),
-        (.036,.059,.060),(.06,.06,.062),(.09,.064,.068),(.123,.069,.071)],skin,24)
-    finish("Neck")
-    # A single fitted shirt. Extra cross sections maintain the waist
-    # silhouette when the pelvis rotates ahead of the shoulder girdle.
-    jersey=[(-.071,.172,.119),(-.022,.179,.123),(.014,.182,.126),
-            (.056,.169,.119),(.101,.163,.113),(.14,.165,.116),
-            (.185,.172,.120),(.23,.183,.125),(.275,.198,.136),
-            (.318,.210,.142),(.363,.218,.144),(.402,.219,.139),
-            (.433,.217,.130),(.458,.201,.120),(.478,.162,.106),(.512,.084,.079)]
-    def panel(rows,color,extra=.002):
-        loft((0,0,0),[(y,x+extra,z+extra) for y,x,z in rows],color,32)
-    panel(jersey,base,0)
-    panel(jersey[:4],shade)
-    panel(jersey[12:],shade)
-    panel(jersey[12:14],accent,.003)
-    loft((0,0,0),[(.498,.109,.094),(.515,.087,.082),(.524,.082,.08)],dark,28)
-    for sgn in (-1,1):
-        for i in range(2,12):
-            def seam(k):
-                y,x,z=jersey[k]
-                a=.35+.085*sin(k*.45)
-                return (sgn*x*cos(a),y,z*sin(a))
-            rod(seam(i),seam(i+1),.009,accent)
-        rod((sgn*.085,.5,.049),(sgn*.189,.463,.045),.009,white)
-    # Number and chest insignia follow the fabric instead of a billboard.
-    def surface(x,y,sign=1):
-        for (y0,w0,d0),(y1,w1,d1) in zip(jersey,jersey[1:]):
-            if y<=y1:
-                u=(y-y0)/(y1-y0)
-                return (x,y,sign*((d0+u*(d1-d0))*sqrt(1-(x/(w0+u*(w1-w0)))**2)+.002))
-    for x,segments in [(-.052,'abcdef'),(.052,'bc' if j else 'abc')]:
-        for k,(dx,dy) in enumerate([(0,.352),(.035,.309),(.035,.222),(0,.18),(-.035,.222),(-.035,.309)]):
-            if 'abcdef'[k] in segments:
-                a,b=(0,.045) if dx else (.036,0)
-                for t in (-1,0):
-                    rod(surface(x+dx+t*a,dy+t*b),surface(x+dx+(t+1)*a,dy+(t+1)*b),.010,white)
-    for i in range(3):
-        x=-.129+i*.022
-        rod(surface(x,.345,-1),surface(x+.015,.373,-1),.007,white)
-        rod(surface(-.041+i*.031,.384),surface(-.027+i*.031,.409),.007,accent)
-    finish("Chest")
-    # Adult proportions, tapered jaw, layered hair and a fabric headband.
-    loft((0,0,0),[(.571,.037,.055,0,-.035),(.588,.067,.077,0,-.026),
-        (.625,.091,.10,0,-.012),(.67,.103,.116),(.721,.106,.119),
-        (.762,.099,.106),(.795,.072,.082),(.811,.025,.039)],skin,28)
-    ell((0,.742,.023),(.113,.107,.124),hair,24)
-    ell((0,.684,.083),(.09,.08,.057),hair,18)
-    for sg in (-1,1):
-        ell((sg*.1,.667,.003),(.019,.031,.018),skin)
-        ell((sg*.044,.676,-.105),(.014,.010,.006),white)
-        ell((sg*.043,.676,-.11),(.007,.010,.004),dark)
-        rod((sg*.025,.693,-.115),(sg*.067,.702,-.091),.005,hair)
-        ell((sg*.097,.713,-.029),(.015,.044,.039),hair)
-    ell((0,.648,-.115),(.011,.012,.011),skin)
-    rod((-.018,.615,-.107),(.018,.615,-.107),.0028,'914F41')
-    loft((0,0,0),[(.709,.114,.124),(.736,.116,.128),(.743,.114,.127)],white,32)
-    for i in range(19):
-        a=i*2*pi/19
-        x=.076*sin(a); z=.083*cos(a)
-        rod((x,.766,z),(x*1.22+(.027 if not j else -.025),.819+rng.random()*.035,z+.037),
-            .037,hair if i%4 else '342D42',9,.007)
-    box((0,.725,-.126),(.044,.014,.004),base)
-    finish('Head')
-    loft((0,0,0),[(-.105,.179,.137),(.033,.183,.14),(.064,.177,.134)],dark)
-    finish('Hip',(0,.87,0))
+    sleeve_blends=torso(base,accent,shade,j)
+    head(base,j)
     for s,side in [(-1,'L'),(1,'R')]:
-        # A flared sleeve runs from the shirt seam to the cuff. Rotate the
-        # section normals from lateral at the chest to axial at mid-arm.
-        # (lateral offset, drop, angle, width, depth) in the bind pose.
-        rings=[(-.093,.026,90,.074,.089),(-.064,.021,88,.078,.094),
-               (-.037,.021,76,.075,.094),(-.014,.021,61,.070,.09),
-               (0,.023,45,.062,.085),(.001,.043,26,.070,.084),
-               (.001,.063,12,.075,.082),(0,.093,0,.073,.077),
-               (0,.134,0,.070,.073),(0,.171,0,.067,.070)]
-        pts=[]; faces=[]
-        for k,(dx,drop,angle,w,d) in enumerate(rings):
-            a=math.radians(angle)
-            for i in range(24):
-                u=w*sin(i*pi/12)
-                if u*s<0 and 2<=k<=6: u*=1-.10*sin(pi*(k-1)/6)
-                pts.append((s*dx+u*cos(a),drop-s*u*sin(a),d*cos(i*pi/12)))
-                if k:
-                    b=(k-1)*24+i
-                    h=(k-1)*24+(i+1)%24
-                    faces.append((b,h,h+24,b+24))
-        # Fair the sleeve along its length, leaving both end rings fixed.
-        for _ in range(2):
-            pts=pts[:24]+[tuple((a+2*b+c)/4 for a,b,c in zip(pts[n-24],pts[n],pts[n+24]))
-                            for n in range(24,len(pts)-24)]+pts[-24:]
-        add(pts,faces,base)
-        loft((0,0,0),[(.136,.072,.075),(.151,.071,.074),(.172,.069,.072)],shade,24)
-        loft((0,0,0),[(.151,.072,.075),(.160,.071,.074)],accent,24)
-        finish('UpperTwist'+side)
-        # The inner elbow crease and the olecranon lie on opposite
-        # sides of the flexion plane. Local -Z becomes posterior in bind().
+        # Limb coordinates run down from the joint, +Z is anterior.
+        # Let the biceps and triceps peak at different levels. Flatten
+        # the inside of the elbow and pick up the lateral forearm ridge.
+        def arm(x,y,z):
+            front=max(0,z/.055)
+            back=max(0,-z/.055)
+            z+=.007*front*bulge(y,.212,.043)*bulge(x,-s*.010,.031)
+            z-=.006*back*bulge(y,.180,.058)*bulge(x,s*.012,.037)
+            z-=.006*back*bulge(y,.341,.018)*bulge(x,0,.019)
+            x+=s*.004*bulge(y,.415,.050)*bulge(x,s*.039,.016)
+            return x,y,z
         loft((0,0,0),[
-            (.138,.056,.058),(.172,.058,.060),(.206,.059,.063,0,.003),
-            (.241,.055,.058,0,.004),(.274,.047,.051,0,.002),
-            (.298,.044,.047),(.315,.043,.044,0,-.001),
-            (.328,.043,.043,0,-.003),(.340,.044,.044,0,-.004),
-            (.351,.043,.044,0,-.003),(.366,.044,.046,0,-.001),
-            (.386,.047,.048,0,.001),(.410,.049,.051,0,.002),
-            (.437,.048,.050,0,.003),(.469,.045,.047),
-            (.51,.039,.043),(.54,.036,.038),(.558,.035,.037)],skin,24)
+            (.112,.052,.054),(.125,.055,.058),
+            (.148,.056,.058),(.166,.055,.058),
+            (.188,.054,.058),(.207,.053,.057,0,.002),
+            (.224,.049,.054,0,.003),(.244,.047,.052,0,.003),
+            (.266,.044,.047,0,.002),(.287,.040,.042),
+            (.304,.038,.038,0,-.002),(.316,.039,.036,0,-.004),
+            (.329,.041,.036,0,-.005),(.340,.042,.036,0,-.006),
+            (.351,.041,.037,0,-.005),(.364,.041,.040,0,-.002),
+            (.380,.042,.043),(.399,.044,.046,0,.002),
+            (.418,.044,.047,0,.003),(.438,.043,.047,0,.003),
+            (.458,.041,.045,0,.003),(.485,.038,.042,0,.002),
+            (.508,.035,.038),(.533,.032,.034),(.561,.030,.030)],skin,32,arm)
         finish('Arm'+side)
-        # The wristband covers the seam between the radius and hand.
-        loft((0,0,0),[(.21,.036,.037),(.255,.031,.034),
-                       (.29,.032,.032),(.31,.031,.031)],skin,24)
-
-        loft((0,0,0),[(.188,.042,.046),(.2,.044,.046),(.23,.039,.042),
-                       (.258,.038,.039),(.264,.036,.037)],white if s==1 else shade,20)
-        rod((0,.236,0),(0,.245,0),.042,accent,20)
+        loft((0,0,0),[(.196,.032,.034),(.227,.029,.028),(.259,.029,.025),
+                       (.278,.030,.024),(.289,.031,.025),(.308,.030,.026)],skin,24)
+        loft((0,0,0),[(.188,.036,.038),(.191,.037,.039),(.216,.035,.035),
+                      (.241,.033,.032),(.248,.032,.031)],white if s==1 else shade,24)
+        loft((0,0,0),[(.227,.035,.035),(.235,.034,.034)],accent,24)
         finish('Wrist'+side)
         if side=='R':
             # The heel bridges the wrist and the rigid grip.
@@ -251,57 +407,115 @@ for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','
             finish('HandR')
             racket_fist()
         else:
-            ell((0,.048,0),(.039,.055,.024),skin)
-            for i in range(4):
-                x=(i-1.5)*.017
-                tip=(.131,.146,.152,.145)[i]
-                rod((x,.067,0),(x*1.28,tip,.016),.009,skin,10,.007)
-                ell((x*1.28,tip,.016),(.007,.008,.007),skin,10)
-            rod((.028,.034,0),(.061,.091,.014),.014,skin,10,.01)
+            loft((0,0,0),[(-.013,.026,.020),(.008,.031,.021),
+                (.033,.037,.022),(.058,.039,.020),(.078,.038,.017),
+                (.090,.030,.013)],skin,24)
+            for i,tip in enumerate((.138,.156,.164,.155)):
+                x=(i-1.5)*.018
+                base_y=.074 if i==0 else .081
+                finger=[(x,base_y,.002),(x*1.17,(base_y+tip)/2,.003),
+                        (x*1.26,tip-.017,.010),(x*1.30,tip,.019)]
+                for k,(a,b) in enumerate(zip(finger,finger[1:])):
+                    r=.010-.001*k
+                    rod(a,b,r,skin,12,r-.001)
+                    ell(b,(r-.001,)*3,skin,12)
+            rod((.023,.026,0),(.049,.062,.009),.016,skin,14,.012)
+            rod((.049,.062,.009),(.061,.091,.020),.012,skin,14,.009)
+            ell((.061,.091,.020),(.009,.010,.009),skin)
             finish('HandL')
-        # Continuous quadriceps, knee and calf under the shorts and sock.
+        # Full quadriceps taper into the kneecap. The medial head
+        # ends lower than the lateral one, above the inside of the knee.
+        def leg(x,y,z):
+            inner=bulge(x,-s*.048,.031)
+            outer=bulge(x,s*.055,.040)
+            z+=max(0,z/.08)*(.009*inner*bulge(y,.348,.034)
+                +.008*outer*bulge(y,.275,.063)
+                +.009*bulge(x,0,.030)*bulge(y,.405,.021))
+            z-=max(0,-z/.07)*(.008*inner*bulge(y,.538,.038)
+                +.005*outer*bulge(y,.512,.046))
+            return x,y,z
         loft((0,0,0),[
-            (.22,.098,.11),(.275,.087,.095),(.321,.078,.084),
-            (.364,.068,.074),(.387,.066,.072,0,.006),(.405,.066,.073,0,.009),
-            (.425,.063,.067,0,.007),(.451,.06,.064),(.492,.065,.073,0,-.007),
-            (.535,.065,.075,0,-.011),(.572,.058,.064,0,-.008),
-            (.61,.05,.054)],skin,20)
-        loft((0,0,0),[(-.045,.083,.101),(.009,.103,.12),(.064,.111,.125),
-              (.14,.109,.124),(.23,.106,.118),(.251,.109,.118)],dark,24)
-        rod((0,.235,0),(0,.26,0),.118,shade,24)
-        box((s*.105,.127,0),(.019,.21,.058),base)
-        finish('Thigh'+side,(s*.13,.41,0))
-        loft((0,0,0),[(.155,.070,.076),(.21,.067,.071),(.32,.053,.057),
-                       (.41,.049,.052)],white,16)
-        for v in [.18,.211]: rod((0,v,0),(0,v+.019,0),.071,base,14)
-        finish('Calf'+side,(s*.36,.42,0))
-        # Continuous heel-to-toe sections with extra loops at the ball.
-        profile=[(.085,.028,.0),(.066,.057,.042),(.026,.064,.062),
-            (-.024,.062,.057),(-.07,.058,.031),(-.094,.064,.014),
-            (-.115,.067,.002),(-.136,.069,-.006),(-.17,.068,-.016),
-            (-.198,.055,-.024),(-.218,.026,-.041)]
-        def shoe_band(lo,hi,c,pad):
+            (.146,.091,.099,-s*.010,0),(.187,.089,.098,-s*.009,.003),
+            (.223,.087,.095,-s*.008,.005),(.258,.083,.091,-s*.006,.006),
+            (.280,.079,.086,-s*.005,.006),(.304,.074,.080,-s*.004,.006),
+            (.325,.069,.075,-s*.003,.005),(.342,.066,.070,-s*.003,.005),
+            (.358,.062,.065,-s*.002,.005),(.373,.059,.061,0,.005),
+            (.388,.058,.059,0,.006),(.400,.058,.059,0,.007),
+            (.411,.057,.058,0,.007),(.424,.055,.056,0,.005),
+            (.439,.054,.055,0,.001),(.454,.054,.056,0,-.002),
+            (.476,.056,.060,0,-.008),(.495,.058,.064,0,-.012),
+            (.517,.059,.067,-s*.002,-.015),(.541,.058,.066,-s*.003,-.016),
+            (.563,.055,.061,-s*.003,-.015),(.586,.051,.056,-s*.002,-.014),
+            (.606,.047,.051,0,-.013),(.632,.042,.046,0,-.010),
+            (.655,.039,.042,0,-.009),(.680,.036,.039,0,-.007)],skin,32,leg)
+        # Curve the inseam and lift the hem slightly at the outer thigh.
+        def shorts(x,y,z):
+            return x,y-.017*max(0,s*x/.1)**3*bulge(y,.21,.06),z
+        rows=[(.008,.064,.079,-s*.034,-.003),(.031,.078,.097,-s*.024,-.008),
+              (.061,.094,.111,-s*.017,-.009),(.091,.104,.122,-s*.012,-.012),
+              (.128,.105,.119,-s*.010,-.006),(.168,.102,.113,-s*.008,0),
+              (.193,.101,.111,-s*.007,.002),(.207,.102,.112,-s*.007,.003),
+              (.215,.103,.113,-s*.007,.003)]
+        loft((0,0,0),rows,dark,32,shorts)
+        loft((0,0,0),[(y,x+.001,z+.001,a,b) for y,x,z,a,b in rows[-3:]],shade,32,shorts)
+        def stripe(r):
+            return shorts(s*r[1]+r[3],r[0],r[4])
+        for a,b in zip(rows[2:6],rows[3:7]):
+            rod(stripe(a),stripe(b),.008,base)
+        finish('Thigh'+side)
+        # Taper the sock into the Achilles and flare over the ankle.
+        loft((0,0,0),[(.229,.046,.051,0,-.010),(.249,.044,.047,0,-.009),
+            (.277,.040,.043,0,-.008),(.316,.036,.039,0,-.006),
+            (.350,.034,.037,0,-.004),(.370,.034,.038,0,-.004),
+            (.388,.037,.041,0,-.003),(.411,.038,.045)],white,28)
+        for v in [.238,.258]:
+            w=.047-(v-.238)*.145
+            loft((0,0,0),[(v,w,w+.005,0,-.01),(v+.010,w-.001,w+.004,0,-.009)],base,28)
+        finish('Calf'+side)
+        # Preserve heel and toe contact coordinates. The upper narrows
+        # into the arch, then fans out towards the ball of the foot.
+        profile=[(.085,.019,-.016),(.080,.036,.001),(.066,.045,.034),
+            (.046,.049,.051),(.019,.050,.046),(-.009,.049,.047),
+            (-.037,.048,.050),(-.059,.048,.037),(-.079,.050,.017),
+            (-.098,.053,.001),(-.117,.056,-.013),(-.136,.058,-.023),
+            (-.154,.058,-.030),(-.175,.056,-.034),(-.195,.049,-.041),
+            (-.209,.037,-.050),(-.218,.014,-.061)]
+        def shoe_band(section,color):
             pts=[]; faces=[]
+            count=len(section)
             for k,(z,w,h) in enumerate(profile):
                 lift=max(0,-z-.16)*.27
-                for dx,dy in [(-1,0),(1,0),(.91,1),(-.91,1)]:
-                    top=h if hi is None else hi
-                    pts.append((dx*(w+pad),lo+dy*(top-lo)+lift,z))
+                arch=bulge(z,-.043,.044)
+                for dx,level,pad in section:
+                    x=dx*(w+pad)
+                    y=level if level<0 else -.076+level*(h+.076)
+                    y+=.009*arch*max(0,-dx*s) if y<-.09 else 0
+                    pts.append((x,y+lift,z))
                 if k:
-                    for i in range(4):
-                        a=(k-1)*4+i; b=(k-1)*4+(i+1)%4
-                        faces.append((a,a+4,b+4,b))
-            faces.extend([(0,1,2,3),tuple(reversed(range(len(pts)-4,len(pts))))])
-            add(pts,faces,c)
-        shoe_band(-.11,-.095,shade,.004)
-        shoe_band(-.095,-.074,white,.005)
-        shoe_band(-.074,None,white,0)
+                    for i in range(count):
+                        a=(k-1)*count+i; b=(k-1)*count+(i+1)%count
+                        faces.append((a,a+count,b+count,b))
+            faces.extend([tuple(range(count)),tuple(reversed(range(len(pts)-count,len(pts))))])
+            add(pts,faces,color)
+        def sole(lo,hi,pad,c):
+            shoe_band([(-.94,lo,pad),(.94,lo,pad),(1,lo+.004,pad),
+                       (1,hi-.003,pad),(.97,hi,pad),(-.97,hi,pad),
+                       (-1,hi-.003,pad),(-1,lo+.004,pad)],c)
+        sole(-.110,-.098,.005,shade)
+        sole(-.098,-.075,.006,white)
+        curve=[(1,0,0),(.99,.33,0),(.92,.59,0),(.78,.79,0),
+               (.58,.92,0),(.31,.98,0)]
+        shoe_band([(-1,0,0)]+curve+[(0,1,0)]+[(-x,y,0) for x,y,_ in curve[:0:-1]],white)
         for sg in (-1,1):
-            rod((sg*.059,-.014,.04),(sg*.06,-.055,-.095),.012,base)
-            rod((sg*.064,-.055,-.095),(sg*.065,-.037,-.156),.008,accent)
-        for i in range(4): box((0,.05-i*.014,-.044-.021*i),(.079,.011,.012),shade)
+            rod((sg*.048,-.028,.050),(sg*.050,-.063,-.076),.008,base)
+            rod((sg*.050,-.063,-.076),(sg*.055,-.048,-.128),.005,accent)
+        for i in range(5):
+            z=-.048-.016*i
+            w,h=section(profile[::-1],z)
+            for sg in (-1,1):
+                rod((0,h+.003,z),(sg*w*.54,h-.006,z+.005),.0035,shade)
         finish('Shoe'+side)
-    rig.bind()
+    rig.bind(sleeve_blends)
     export(['ace','rival'][j])
 if '--athletes' in sys.argv: sys.exit(0)
 rod((0,-.09,0),(0,.122,0),.025,dark,12)
@@ -373,4 +587,3 @@ for s in [-1,1]:
 box((0,.394,-9.08),(12,.8,.2),'0F2244')
 finish('Arena')
 export('court')
-
