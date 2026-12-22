@@ -66,7 +66,7 @@ class Adjustment:
 	var counter:=0.
 
 	static func manual_stride(a,crossing:bool)->float:
-		var scale:float=a.height_m/1.80
+		var scale:float=a.stride_scale()
 		var stride:float=CROSS_BEAT*scale*a.crossover_length if crossing else CHASSE_BEAT*scale/a.chasse_frequency
 		return minf(a.step_limit(),stride)
 
@@ -331,6 +331,7 @@ var route:=Vector3.ZERO
 var distance:=0.
 var length:=0.
 var split_time:=.095
+var balance_rate:=1.
 var age:=0.
 var planted:=false
 var ramp:=0.
@@ -407,6 +408,7 @@ func track_plant(ankle:Vector3,dt:float):
 # A short velocity history survives the last zero-speed sample of a
 # planned stop. A settled stroke has no remaining horizontal impulse.
 func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
+	balance_rate=a.braking_strength
 	if closing and elapsed_close<duration: close_at_hit=elapsed_close
 	plant_delay=DEFENSE_PLANT if defense else 0.
 	if close_at_hit>=0.: plant_delay=maxf(0.,duration*.77-close_at_hit)
@@ -449,7 +451,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		# The left support takes the landing and the right shoe finishes
 		# the scissor. Use the contact relative to the loaded centre, not
 		# the arch during preparation, to decide how long it takes to turn.
-		var scale:float=1.80/a.height_m
+		var scale:float=1./a.stride_scale()
 		var arm:=flat(contact-contact_offset)*scale
 		var behind:=smoothstep(.04,.92,arm.z)
 		var back_load:=smoothstep(.07,.34,contact_offset.z*scale)
@@ -468,7 +470,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	# +Z is behind the player on both ends. Measure the racket's extension
 	# from the transferred centre and the load already over the back foot.
 	if contact.y>0.:
-		var scale:float=1.80/a.height_m
+		var scale:float=1./a.stride_scale()
 		var arm:Vector3=(contact-contact_offset)*scale
 		var rear:=smoothstep(.10,1.05,arm.z)
 		var back_load:=smoothstep(.05,.33,contact_offset.z*scale)
@@ -490,7 +492,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		balance_shift=(load*.43).limit_length(.14)
 		load_axis=load+flat(contact).normalized()*stretch
 	var speed:=velocity.length()
-	var span:float=last_span*1.80/a.height_m
+	var span:float=last_span/a.stride_scale()
 	var load_speed:=speed/6.
 	var load_stride:=minf(1.,span/1.65)*smoothstep(.075,1.1,speed)
 	var stress:=clampf((.68*load_speed+.46*load_stride)/a.braking_strength,0.,1.)
@@ -559,7 +561,7 @@ func push_at()->float:
 	var plant:=lerpf(.068,.22,smoothstep(.01,.09,balance_extra+.5*brake_extra))
 	if defense or lunge>.9: plant=.145
 	if exchange: plant=support_at+.014
-	return plant+brake_extra+balance_extra+(0. if defense else plant_delay)
+	return plant/clampf(balance_rate,.75,1.25)+brake_extra+balance_extra+(0. if defense else plant_delay)
 
 func return_gain(t:float)->float:
 	var start:=push_at()
@@ -699,7 +701,7 @@ func begin_split(a,landing:Vector3):
 func begin_wrong_step(a,axis:Vector3,room:=-1.):
 	split_only=true
 	begin_split(a,a.reach_center()+axis)
-	stride_scale=a.height_m/1.80
+	stride_scale=a.stride_scale()
 	if room>=0.:
 		# Reuse the live travel footprints. A short or sideways read
 		# shuffles; a longer depth read has room for passing strides.
@@ -871,7 +873,7 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	rear=point.y>1.80 and not parallel and direction.z>0.
 	rear_forehand=rear and a.hand>0
 	braking=a.braking_strength
-	stride_scale=a.height_m/1.80
+	stride_scale=a.stride_scale()
 	step_cap=a.crossover_limit()
 	chasse_scale=stride_scale/a.chasse_frequency
 	if rear and push==1:
@@ -879,7 +881,7 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,delay:float,eta:float,sp
 	var path:=flat(a.to_local(mark))
 	route=path.normalized() if path.length()>.05 else direction
 	lane_sign=-1. if route.z>0. else 1.
-	split_time=split_duration(eta,path.length()/speed,net) if a.side>0 else clampf(delay,.075,.155)
+	split_time=split_duration(eta,path.length()/speed,net)*a.reaction_scale() if a.side>0 else clampf(delay,.075,.155)
 	drive_start=split_time if a.side>0 else delay
 	# A fresh running split can push immediately along the existing stride.
 	if entry_speed>0.: drive_start=0.

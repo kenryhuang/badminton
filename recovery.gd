@@ -57,7 +57,8 @@ func begin(a,limit:float,mark:Vector3,manual:=false):
 	var easy:=relaxed and remaining>.85
 	var urgent:=fast or remaining<.35
 	crossing=easy and distance>1.1
-	pairs=ceili(distance/1.46) if crossing else maxi(1,roundi(distance/1.04))
+	var stride:float=a.stride_scale()
+	pairs=ceili(distance/(1.46*stride)) if crossing else maxi(1,roundi(distance/(1.04*stride)))
 	span=distance/pairs
 	# Leave time for the first push and the final gathering step.
 	var rate:=distance/maxf(remaining-.23,.15)

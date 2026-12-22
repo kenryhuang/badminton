@@ -152,17 +152,19 @@ func draw_training(live:bool,incoming:bool):
 	if m.mode==m.MENU:
 		training_menu()
 		return
-	panel(30,26,274,130)
+	panel(30,26,274,155)
 	txt(47,56,"多球练习   /   %02d"%m.mode,16,CYAN)
 	txt(47,90,m.TITLES[m.mode],24)
 	txt(47,120,"成功  %d / %d"%[m.hits,m.feeds],17,LIME)
 	txt(47,143,"连续  %d      最长  %d"%[m.streak,m.longest],16,PALE)
+	txt(47,168,"体力",14,PALE)
+	stamina_bar(0,162,226,88)
 	if g.panels_hidden(): return
 	if m.fixed(): training_marker(m.control_target(Vector3.ZERO,0.))
 	elif m.mode==m.DROPS:
 		for side in [-1,1]: training_marker(m.control_target(Vector3.ZERO,side,g.selected if incoming else -1,g.power))
 	if live:
-		draw_footwork(incoming,169)
+		draw_footwork(incoming,192)
 		if g.aiming() and incoming and g.aim_path.size()>1 and g.guide:
 			draw_aim_path(LIME if g.aim_result=="预计落点" else RED)
 		draw_diagnostics(live)
@@ -254,16 +256,16 @@ func compact_heading()->bool:
 
 # Keep both stamina readouts inside the existing score box. Compact mode
 # retains the bars only, so toggling U never adds another panel.
-func stamina_bar(i:int,y:int,width:int):
+func stamina_bar(i:int,y:int,width:int,x:=65):
 	var fraction:float=game.stamina_ratio(i)
 	var color:=LIME if fraction>.50 else (Color("ffc45d") if fraction>.25 else RED)
 	if not game.panels_hidden():
 		var capacity:int=game.stamina_capacity(i)
 		var value:="%d/%d"%[roundi(capacity*fraction),capacity]
-		txt(65+width-29,y+7,value,14,color,true,true)
+		txt(x+width-29,y+7,value,14,color,true,true)
 		width-=63
-	panel(65,y,width,4,Color("284464"),2)
-	if fraction>0.: panel(65,y,maxf(1.,width*fraction),4,color,2)
+	panel(x,y,width,4,Color("284464"),2)
+	if fraction>0.: panel(x,y,maxf(1.,width*fraction),4,color,2)
 
 func draw_score():
 	var g=game
@@ -844,7 +846,7 @@ func draw_aim_path(tint:Color):
 func charge_meter(shot:String,hint:String):
 	var ratio:float=game.power
 	var color:=LIME if ratio>=.5 else CYAN
-	var state:="力度锁定" if not game.charging else ("已蓄满" if ratio>=1.0 else "蓄力中")
+	var state:="力度锁定" if not game.charging else ("已蓄满" if ratio>=game.charge_limit(0)-.00001 else "蓄力中")
 	panel(514,26,412,66)
 	txt(532,59,shot,20)
 	txt(618,58,state,16,color)
@@ -853,6 +855,8 @@ func charge_meter(shot:String,hint:String):
 	panel(532,72,376,8,Color("2a4866"),4)
 	if ratio>.001: panel(532,72,376*ratio,8,color,4)
 	draw_line(Vector2(720,69),Vector2(720,83),WHITE,2)
+	var cap:float=532.+376.*game.charge_limit(0)
+	draw_line(Vector2(cap,69),Vector2(cap,83),LIME,2)
 
 func draw_timing():
 	var g=game
@@ -894,7 +898,7 @@ func help_screen():
 		txt(356,534+j*32,["W A S D","左 Shift  /  E","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
 		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","辅助跑位、轨迹、对打速度。V 慢放。","本分回放 / 练习清零。回放中按回车暂停或继续。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
 	txt(356,695,"U 调试面板    B 骨骼    空格发高球。近球可空格起跳，远球按方向启动后选招。",17,LIME)
-	txt(356,723,"Alt + Enter 全屏，Q 设置。比分下方显示体力 / 上限，疲劳会降低跑速和球速。",16,PALE)
+	txt(356,723,"Alt + Enter 全屏，Q 设置。比分下方显示体力 / 上限，疲劳会降低力量、速度、敏捷和控点精度。",16,PALE)
 
 func profile(p:Vector3)->Vector2:
 	return Vector2(1291-p.z*14.7,335-p.y*minf(11,75/maxf(1,game.apex)))

@@ -17,6 +17,7 @@ var tour
 var profiles:=[]
 # Store fractions for compatibility with saved tournaments.
 var energy:=[1.,1.]
+var effort:=[Stamina.new(),Stamina.new()]
 @export_group("练习赛初始体力")
 @export_range(1,100,1) var player_stamina:=Stamina.DEFAULT_CAPACITY
 @export_range(1,100,1) var opponent_stamina:=Stamina.DEFAULT_CAPACITY
@@ -137,7 +138,7 @@ const MOVE_AXIS={KEY_A:Vector3.LEFT,KEY_D:Vector3.RIGHT,KEY_W:Vector3.FORWARD,KE
 const ARROW_AIM={KEY_LEFT:KEY_A,KEY_RIGHT:KEY_D,KEY_UP:KEY_W,KEY_DOWN:KEY_S}
 var aim:=0.0
 var depth_aim:=0.0
-@export_group("角色臂展（米）")
+@export_group("练习赛默认覆盖半径（米）")
 @export_range(.5,2.,.01) var player_reach:float=Athlete.DEFAULT_REACH
 @export_range(.5,2.,.01) var opponent_reach:float=Athlete.DEFAULT_REACH
 const NORMAL_REACH=2.44
@@ -232,6 +233,7 @@ func _ready():
 	add_child(arena)
 	for team in [1,-1]:
 		var player=Athlete.new(team)
+		player.pace=5.58 if team==1 else 3.7
 		apply_stride(player,{})
 		player.reach_radius=player_reach if team==1 else opponent_reach
 		if team==1:
@@ -268,16 +270,41 @@ func _ready():
 func apply_stride(a,p:Dictionary):
 	a.chasse_frequency=clampf(p.get("chasse_frequency",chasse_frequency),.8,1.2)
 	a.crossover_length=clampf(p.get("crossover_length",crossover_length),.8,1.2)
-	a.max_step_hz=clampf(p.get("max_step_hz",max_step_hz),2.,8.)
-	a.push_strength=clampf(p.get("push_strength",push_strength),.75,1.35)
-	a.braking_strength=clampf(p.get("braking_strength",braking_strength),.75,1.35)
+	a.cadence_limit=clampf(p.get("max_step_hz",max_step_hz),2.,8.)
+	a.base_push=clampf(p.get("push_strength",push_strength),.75,1.35)
+	a.base_brake=clampf(p.get("braking_strength",braking_strength),.75,1.35)
+	a.conditioning(0.)
 
 func apply_profile(i:int,p:Dictionary):
 	var a=players[i]
-	apply_stride(a,p)
 	a.height_m=p.height*.01
-	a.reach_radius=p.reach*.01
+	a.weight_kg=p.weight
+	a.wingspan_m=p.wingspan*.01
+	a.leg_m=p.leg_length*.01
+	a.reach_radius=Tour.coverage(p)
+	a.power_rating=p.power
+	a.agility=p.agility
+	a.technique=p.technique
+	a.pace=p.speed
+	apply_stride(a,p)
 	a.uniform(p.kit,p.trim)
+
+func practice_profiles(custom:Dictionary={}):
+	profiles=[]
+	for i in 2:
+		var p:=Tour.hero(0)
+		p.speed=5.58 if i==0 else 3.7
+		p.technique=84
+		p.stamina=player_stamina if i==0 else opponent_stamina
+		if i==1:
+			p.kit="ff483d"
+			p.trim="ffcc56"
+		elif not custom.is_empty(): p=custom.duplicate()
+		profiles.append(p)
+		apply_profile(i,p)
+		if i==1 or custom.is_empty():
+			players[i].reach_radius=player_reach if i==0 else opponent_reach
+			if i==0: players[i].height_m=player_height_m
 
 func play_event(event):
 	split_only=false
@@ -308,13 +335,17 @@ func save_event():
 	if menu: save_ok=tour.save_progress()
 
 func stamina_capacity(i:int)->int:
-	if tour: return profiles[i].stamina
+	if not profiles.is_empty(): return profiles[i].stamina
 	return player_stamina if i==0 else opponent_stamina
 
 func stamina_ratio(i:int)->float:
+	if multi: return multi.energy if i==0 else 1.
 	return 1. if split_only else energy[i]
 
 func spend(i:int,points:float):
+	if multi:
+		if i==0: multi.energy=maxf(0.,multi.energy-points/stamina_capacity(0))
+		return
 	if split_only: return
 	energy[i]=maxf(0.,energy[i]-points/stamina_capacity(i))
 
@@ -342,7 +373,7 @@ func continue_point():
 
 func run_speed(i:int)->float:
 	if multi and i==1: return 6.2
-	var base:float=profiles[i].speed if tour else (5.58 if i==0 else 3.7)
+	var base:float=players[i].pace
 	return base*Stamina.speed_factor(stamina_ratio(i))
 
 func press_direction(key:int):
@@ -389,7 +420,8 @@ func move_return(i:int,manual:Vector3,dt:float):
 		r.advance(a,dt)
 
 func height_delta(i:int)->float:
-	return players[i].height_m-1.80
+	var a=players[i]
+	return a.height_m-1.80+.36*(a.wingspan_m-1.84)
 
 func jump_base(i:int)->float:
 	return 2.37+height_delta(i)
@@ -404,12 +436,18 @@ func manual_jump_attack(index:int)->bool:
 	var w=players[0].footwork
 	return rear_chord or w.china_jump or w.malay_jump
 
+# The meter records usable charge. The rating and current reserves
+# limit maximum exertion without lengthening the input window.
+func charge_limit(i:int)->float:
+	return Stamina.charge_limit(players[i].power_rating,stamina_ratio(i))
+
 func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,steer:=0.)->float:
+	strength=minf(strength,charge_limit(i))
 	var base:=F.contact_speed(origin,kind,strength)
 	if kind==F.DROP and manual_jump_attack(i):
 		base=F.rear_drop_speed(origin,steer,base)
-	if tour and kind in [F.SMASH,F.KILL,F.CLEAR,F.DRIVE,F.LIFT]:
-		var bonus:=clampf((profiles[i].power-84)*.0035,-.12,.07)
+	if kind in [F.SMASH,F.KILL,F.CLEAR,F.DRIVE,F.LIFT]:
+		var bonus:=clampf((players[i].power_rating-84.)*.0035,-.12,.07)
 		# Taper positive bonuses near the ceiling so the last bit of charge still counts.
 		var gain:=minf(base*bonus,(F.MAX_KMH/3.6-base)*.5)
 		base+=gain
@@ -471,6 +509,8 @@ func reset(keep_stamina:=false):
 	delay=0
 	for i in 2:
 		var a=players[i]
+		effort[i].velocity=Vector3.ZERO
+		a.conditioning(Stamina.fatigue(stamina_ratio(i)))
 		a.reset_motion()
 		a.serving=i==server
 		a.position=Vector3(a.side*(.79 if scores[server]%2==0 else -.79),0,a.side*(3.65 if i==server else 3.91))
@@ -789,7 +829,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		var path:=local-spacing
 		var span:=path.length()
 		var eta:float=sample[2]-ball.elapsed-delay
-		var split:=Athlete.Footwork.split_duration(eta,span/speed) if index==0 else ai_split_delay()
+		var split:float=Athlete.Footwork.split_duration(eta,span/speed)*a.reaction_scale() if index==0 else ai_split_delay()
 		var remaining:=0.
 		if jumping:
 			# One push must reach the apex and still leave room to land.
@@ -871,7 +911,7 @@ func plan_running_contact(index:int)->bool:
 				mark=Athlete.Footwork.flat(p)-space.limit_length(maxf(.1,radius-.115))*side
 			var gap:=start_pos.distance_to(mark)
 			var run:=approach_time(a,gap,speed)
-			var setup:=Athlete.Footwork.split_duration(eta,run) if index==0 else ai_split_delay()
+			var setup:float=Athlete.Footwork.split_duration(eta,run)*a.reaction_scale() if index==0 else ai_split_delay()
 			var ready:=Athlete.Footwork.preparation(p.y,velocity.length()) if mode!=2 else .018
 			var stop:float=.077*(.34/a.push_strength+.66/a.braking_strength)
 			var need:=setup+run+minf(stop,.28*run)+ready
@@ -910,7 +950,7 @@ func defense_urgency(index:int)->float:
 
 func defense_opening(index:int)->float:
 	var strength:float=players[index].push_strength*Stamina.speed_factor(stamina_ratio(index))
-	var opening:=clampf(.078/sqrt(strength),.068,.115)
+	var opening:=clampf(.078*players[index].reaction_scale()/sqrt(strength),.064,.14)
 	# A ready player reading a late smash uses the low split. No part
 	# of this step runs before the manual key press.
 	return lerpf(opening,maxf(.060,opening-.018),defense_urgency(index))
@@ -1482,7 +1522,7 @@ func adjust_angle(key:int,held_delta:float):
 		if steer_keys.has(ARROW_AIM[key]): return
 		key=ARROW_AIM[key]
 	# The key-down edge also catches taps shorter than one physics tick.
-	var step:=TAP_STEP if held_delta==0 else held_delta*3.2
+	var step:float=TAP_STEP*players[0].precision_step() if held_delta==0 else held_delta*3.2
 	if key==KEY_A or key==KEY_D:
 		aim=clampf(aim+(-step if key==KEY_A else step),-1,1)
 		if (steer_keys.has(KEY_A) or steer_keys.has(KEY_LEFT)) and (steer_keys.has(KEY_D) or steer_keys.has(KEY_RIGHT)): aim=0
@@ -1536,6 +1576,7 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 	return F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength,manual_jump_attack(index))
 
 func stroke_flight(index:int,origin:Vector3,kind:int,strength:float,steer:float,depth:float,preview:bool,hand:=0):
+	strength=minf(strength,charge_limit(index))
 	if multi:
 		if index==1: return F.new(origin,multi.feed_velocity(origin))
 		if not jump_order and multi.guided(kind): return F.new(origin,multi.control_velocity(origin,steer,strength,kind),multi.control_cut(kind,strength))
@@ -1599,9 +1640,12 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	if index==1: drill_number=0
 	var a=players[index]
 	var origin:Vector3=ball.p
+	var effort_ratio:=force_ratio
+	force_ratio=minf(force_ratio,charge_limit(index))
 	var outgoing=stroke_flight(index,origin,kind,force_ratio,aim if index==0 else steer,depth_aim if index==0 else depth,false,h)
 	# Charge the stroke after launch so a preview never pays for a swing.
-	spend(index,Stamina.shot_cost(kind,force_ratio))
+	spend(index,Stamina.shot_cost(kind,effort_ratio))
+	a.conditioning(Stamina.fatigue(stamina_ratio(index)))
 	var vector:Vector3=outgoing.v
 	if multi: multi.after_stroke(self,index,kind)
 	last_power=force_ratio if index==0 and (slot>0 or drill_charge_key!=0) else -1.0
@@ -1655,7 +1699,7 @@ func stance_for(a)->int:
 			var travel:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
 			var run_time:=maxf(0.,travel-.62)/run_speed(receiver)
 			var available:float=sample[2]-ball.elapsed-delay
-			var setup:float=(Athlete.Footwork.split_duration(available,run_time) if a.side>0 else ai_split_delay())+.085
+			var setup:float=(Athlete.Footwork.split_duration(available,run_time)*a.reaction_scale() if a.side>0 else ai_split_delay())+.085
 			if available<setup+run_time: continue
 		# The player can still run until shot selection freezes manual travel.
 		if a.side>0 and not on_route() and (not assist or close_ball) and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
@@ -1843,6 +1887,8 @@ func on_route()->bool:
 
 func close_stride(a,origin:Vector3,direction:Vector3)->Vector3:
 	var stride:=Athlete.Footwork.Adjustment.manual_stride(a,absf(direction.z)>.55)
+	# Skilled players can place a shorter adjustment without changing gait.
+	stride=minf(a.step_limit(),stride*lerpf(1.,a.precision_step(),.28))
 	var travel:=direction*stride
 	# Use the contact, not the floor projection, for forehand clearance.
 	# Keep the requested axis dominant and never steer against it.
@@ -1960,7 +2006,11 @@ func plan(incoming_kind:=-1):
 	var ghost=F.new(ball.p,ball.v,ball.cut)
 	reaction=.095 if receiver==0 else random.randf_range(.14,.27)
 	if multi and receiver==1: reaction=.078
-	if tour and receiver==1: reaction=lerpf(.33,.12,(profiles[1].level-58)/39.)+random.randf_range(-.026,.026)
+	if tour and receiver==1: reaction=lerpf(.30,.135,(profiles[1].level-58)/39.)+random.randf_range(-.026,.026)
+	# Sample once when reading the opponent. A moving player keeps the
+	# cadence and plant deadlines of the step already in progress.
+	players[receiver].conditioning(Stamina.fatigue(stamina_ratio(receiver)))
+	reaction*=players[receiver].reaction_scale()
 	candidates.clear()
 	defense_samples.clear()
 	# Direct feeds have no stroke metadata. Match play also rules out
@@ -2172,7 +2222,7 @@ func jump_window()->Dictionary:
 		split.rear=true
 		split.rear_forehand=true
 		split.braking=a.braking_strength
-		split.stride_scale=a.height_m/1.80
+		split.stride_scale=a.stride_scale()
 		if a.adjustment!=null and a.adjustment.age>0.:
 			split.replant_split()
 			split.split_time=maxf(.055,split.split_time-a.adjustment.age)
@@ -2374,7 +2424,7 @@ func plan_stance(hand:int):
 		if receiver==0 and foot_phase==FootPhase.SPLIT:
 			var front:=Athlete.Footwork.net_pickup(p,a.to_local(p))
 			var moving:bool=a.footwork.struck and a.approach_velocity.length()>.6 and a.approach_velocity.dot(a.to_local(mark))>0.
-			var split:=0. if moving else Athlete.Footwork.split_duration(when-ball.elapsed-delay,run_time,front)
+			var split:float=0. if moving else Athlete.Footwork.split_duration(when-ball.elapsed-delay,run_time,front)*a.reaction_scale()
 			depart=ball.elapsed+delay+split
 		# Reserve the acceleration interval only for a real run. Prefer
 		# earlier, higher contacts unless a small wait saves a stride.
@@ -2457,7 +2507,7 @@ func set_contact(sample:Array):
 # Optimistic bound for candidate selection. The actual alternating
 # footprints can tighten this further once the destination is chosen.
 func approach_time(a,gap:float,speed:float)->float:
-	if gap>Athlete.Footwork.CROSS_RANGE*a.height_m/1.80:
+	if gap>Athlete.Footwork.CROSS_RANGE*a.stride_scale():
 		speed=minf(speed,a.crossover_limit()*a.max_step_hz)
 	return gap/maxf(.001,speed)
 
@@ -2741,11 +2791,11 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 		F.CROSS: steer=0.
 		F.SMASH: strength=.6
 	if tour:
-		var skill:float=(profiles[1].level-58)/39.
+		var skill:=clampf((players[1].technique*(1.-.25*players[1].fatigue)-54.)/45.,0.,1.)
 		steer*=.78+.34*skill
 		if kind==F.SMASH: strength=.38+.5*skill
 		if kind==F.CLEAR: strength=clampf(strength+(84.-profiles[1].power)*.0035+random.randf_range(-.12,.12)*(1.-skill),.2,.84)
-	return [kind,strength,steer,depth]
+	return [kind,minf(strength,charge_limit(1)),steer,depth]
 
 func finish(fault:bool,reason:String):
 	dive_requested=false
@@ -2811,6 +2861,8 @@ func seconds_to_contact()->float:
 	return maxf(0.,maxf(earliest_hit,meet)-ball.elapsed-delay)/playback_rate()
 
 func tick(dt:float,wall_dt:float=-1):
+	var before_player:Vector3=players[0].position
+	var before_opponent:Vector3=players[1].position
 	# Use the previous frame's actual support and velocity before either
 	# the shuttle or the runner advances. Never restart a manual approach.
 	if phase==PLAY and receiver==0 and foot_phase==FootPhase.TRAVEL and low_rescue:
@@ -2822,6 +2874,8 @@ func tick(dt:float,wall_dt:float=-1):
 			foot_phase=FootPhase.TRAVEL
 	if multi and phase==READY:
 		multi.prepare_feed(self,dt)
+		if multi.mode!=MultiBall.MENU:
+			spend(0,effort[0].measure(players[0].position-before_player,dt,0.,players[0].weight_kg))
 		return
 	if drill_done(): return
 	# Count real key time even during slow motion and queued drill footwork.
@@ -2831,8 +2885,9 @@ func tick(dt:float,wall_dt:float=-1):
 		start_age+=held
 		if start_age>=(SMASH_CHORD if manual_smash_return() else START_CHORD): start_key=0
 	if charging:
-		power=minf(1.0,power+held/CHARGE_SECONDS)
-		if power>.99999: power=1.0
+		var cap:=charge_limit(0)
+		power=minf(cap,power+held/CHARGE_SECONDS)
+		if power>cap-.00001: power=cap
 	if inspecting_split():
 		# Leave the received ball visible until the player presses a key.
 		if foot_phase!=FootPhase.WAIT:
@@ -2865,8 +2920,6 @@ func tick(dt:float,wall_dt:float=-1):
 				capture=true
 	var before:=rally
 	timer+=dt
-	var before_player:Vector3=players[0].position
-	var before_opponent:Vector3=players[1].position
 	update_jump(dt)
 	if phase==OVER:
 		if players[0].footwork.finishing_step: finish_missed_step(dt)
@@ -2909,7 +2962,7 @@ func tick(dt:float,wall_dt:float=-1):
 			var w=players[i].footwork
 			var cadence:float=w.cadence if i==receiver and w.active and not w.struck and not w.china_jump else 0.
 			var delta:Vector3=players[i].position-(before_player if i==0 else before_opponent)
-			spend(i,Stamina.movement_cost(delta,dt,cadence))
+			spend(i,effort[i].measure(delta,dt,cadence,players[i].weight_kg))
 		delay+=dt
 		while delay>=F.DT and phase==PLAY:
 			delay-=F.DT
@@ -3005,7 +3058,7 @@ func cue_impact(dt:float,wall_dt:float):
 	if waiting_to_land or receiving.recovering_backhand() or wrong_step!=null or not in_reach(receiver,intercept,rise): return
 	var kind:int=receiving.kind if receiver==1 else player_shot(intercept,expected_velocity)
 	var strength:float=receiving.effort if receiver==1 else power
-	if receiver==0 and charging: strength=minf(1.,power+eta/CHARGE_SECONDS)
+	if receiver==0 and charging: strength=minf(charge_limit(0),power+eta/CHARGE_SECONDS)
 	var jumping:bool=jump_order if receiver==0 else receiving.footwork.china_jump
 	sound_sent=true
 	play_impact(kind,strength,jumping and rise>.12)

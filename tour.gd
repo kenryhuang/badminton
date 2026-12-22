@@ -5,11 +5,15 @@ const OPEN:=1
 const PRACTICE:=2
 const MODES:=["锦标赛","公开赛","练习赛"]
 const VENUES:=["杭州 · 云汀馆","东京 · 星湾馆","巴黎 · 暮光馆"]
+# Height, fingertip span and hip-to-floor length are measured in cm.
+# Speed is the fresh running limit in m/s. Other abilities are point ratings.
 const HEROES:=[
-	["林越","均衡型",180,150,4.69,84,84,"0988fc","50f5ff"],
-	["陆骁","强攻型",192,161,4.22,76,98,"ed5a29","ffd463"],
-	["许飞","速度型",172,144,5.38,86,76,"00ac8e","bcff49"],
-	["陈屿","耐力型",184,155,4.51,99,80,"8346ea","e3baff"]]
+	["林越","均衡型",180,72,184,95,84,4.69,84,84,88,"0988fc","50f5ff"],
+	["陆骁","强攻型",192,84,202,102,98,4.22,76,76,81,"ed5a29","ffd463"],
+	["许飞","速度型",172,64,177,91,76,5.38,86,97,86,"00ac8e","bcff49"],
+	["陈屿","耐力型",184,74,189,98,80,4.51,99,83,91,"8346ea","e3baff"]]
+const ATTRIBUTES:=["height","weight","wingspan","leg_length","power","speed","stamina","agility","technique"]
+const LABELS:=["身高","体重","臂展","下肢长度","力量","速度","体力","敏捷","技术"]
 const NAMES:=["周奕","沈舟","安川","贺森","陈朔","魏衡","宋辰","顾岩","梁野","方卓","高远","孙恺","唐宇","叶帆","江默","易桐","于畅","罗鸣","谢朗","白修"]
 const GROUPS:=[[[0,1],[2,3]],[[0,2],[1,3]],[[0,3],[1,2]]]
 const FILE:="user://aero-tour-1.save"
@@ -22,7 +26,15 @@ static func game_won(a:int,b:int)->bool:
 
 static func hero(id:int)->Dictionary:
 	var h:Array=HEROES[id]
-	return {"name":h[0],"style":h[1],"height":h[2],"reach":h[3],"speed":h[4],"stamina":h[5],"power":h[6],"kit":h[7],"trim":h[8]}
+	var p:={"name":h[0],"style":h[1],"kit":h[11],"trim":h[12]}
+	for i in ATTRIBUTES.size(): p[ATTRIBUTES[i]]=h[i+2]
+	return p
+
+# Horizontal racket coverage includes the racket, a projected half-span
+# and the supported lean. Anchor the reference athlete at 1.50 m.
+static func coverage(p:Dictionary)->float:
+	var extra_cm:float=(p.height-180)+2*(p.wingspan-184)+(p.leg_length-95)
+	return (750.+extra_cm)/500.
 
 func new_event(mode:int,id:int,venue:int):
 	rng.randomize()
@@ -62,13 +74,22 @@ func rival()->int:
 
 func profile(id:int)->Dictionary:
 	var p:Dictionary=d.roster[id].duplicate()
-	if id==0: return p
+	if id==0:
+		# Old saves stored a coverage radius in "reach", not a wingspan.
+		var defaults:=hero(d.id)
+		for field in ATTRIBUTES:
+			if not p.has(field): p[field]=defaults[field]
+		return p
 	# Each round raises the baseline. Styles redistribute the same budget.
 	var tier:int=([0,1,2,3,4] if d.mode==CHAMP else [0,1,3,4])[d.round]
 	var t:int=p.type
 	p.level=58+9*tier+p.bonus
 	p.height=174+2*tier+[3,8,-2,2][t]+p.bonus
-	p.reach=138+4*tier+[2,6,-2,1][t]+p.bonus
+	p.weight=roundi(72.+.72*(p.height-180))+[0,4,-3,1][t]
+	p.wingspan=p.height+[3,8,4,5][t]
+	p.leg_length=roundi(p.height*.528)+[0,1,1,0][t]
+	p.agility=mini(99,p.level+[1,-3,6,0][t])
+	p.technique=mini(99,p.level+[4,0,1,2][t])
 	p.speed=3.34+.35*tier+[.10,-.06,.32,.0][t]+.026*p.bonus
 	p.stamina=mini(99,p.level+[1,-3,0,6][t])
 	p.power=mini(99,p.level+[1,6,-3,-1][t])

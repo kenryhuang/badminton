@@ -1,6 +1,11 @@
 extends "res://hud.gd"
 const Tour=preload("res://tour.gd")
 enum {HOME,PLAYER,VENUE,DRAW,REPLACE}
+const Book=preload("res://player_profiles.gd")
+var book:=Book.new()
+var draft:Dictionary={}
+var stat_index:=0
+var profile_saved:=true
 const PAPER=Color("eaf4ff")
 const DIM=Color("8baacc")
 const BASE=Color("091930")
@@ -23,6 +28,7 @@ var fade:=GradientTexture2D.new()
 
 func _ready():
 	super()
+	book.load_players()
 	var blend:=Gradient.new()
 	blend.offsets=PackedFloat32Array([0.,.31,.60,1.])
 	blend.colors=PackedColorArray([Color("040e21"),Color("06152af9"),Color("08183068"),Color("04163105")])
@@ -47,6 +53,7 @@ func open_home():
 	transition(HOME,3 if saved and not saved.d.done else 0)
 
 func transition(next:int,index:=0):
+	draft={}
 	page=next
 	focus=index
 	areas.clear()
@@ -113,20 +120,15 @@ func start_game():
 	if mode==Tour.PRACTICE:
 		game.tour=null
 		game.split_only=false
-		game.players[0].reach_radius=game.player_reach
-		game.players[0].height_m=game.player_height_m
-		game.players[1].reach_radius=game.opponent_reach
-		game.players[1].height_m=1.80
-		for player in game.players: game.apply_stride(player,{})
-		game.players[0].uniform("0988fc","50f5ff")
+		game.practice_profiles(book.player(book.practice_id) if book.practice_id>=0 else {})
 		game.arena.set_venue(0)
-		game.players[1].uniform("ff483d","ffcc56")
 		game.reset()
 	else: game.play_event(event)
 
 func create_event():
 	var t:=Tour.new()
 	t.new_event(mode,hero_id,venue)
+	t.d.roster[0]=book.player(hero_id)
 	game.save_ok=t.save_progress()
 	show_draw(t)
 
@@ -141,7 +143,11 @@ func accept():
 			else: transition(PLAYER,hero_id)
 		PLAYER:
 			hero_id=focus
-			transition(VENUE,venue)
+			if mode==Tour.PRACTICE:
+				book.practice_id=focus
+				profile_saved=book.save_players()
+				transition(HOME,Tour.PRACTICE)
+			else: transition(VENUE,venue)
 		VENUE:
 			venue=focus
 			if saved and not saved.d.done: transition(REPLACE)
@@ -170,7 +176,61 @@ func start_practice(technique:=false):
 	if technique: game.split_feed(0,game.DrillFeed.LIVE)
 	else: game.start_multi()
 
+func choose_practice():
+	mode=Tour.PRACTICE
+	transition(PLAYER,maxi(0,book.practice_id))
+
+func begin_edit():
+	draft=book.player(focus)
+	stat_index=0
+	queue_redraw()
+
+func end_edit(save:bool):
+	if save:
+		if draft==Tour.hero(focus): book.custom.erase(focus)
+		else: book.custom[focus]=draft.duplicate()
+		if mode==Tour.PRACTICE: book.practice_id=focus
+		profile_saved=book.save_players()
+	draft={}
+	queue_redraw()
+
+func change_stat(direction:int,fast:=false):
+	var key:String=Tour.ATTRIBUTES[stat_index]
+	var step:=.01 if key=="speed" else 1.
+	Book.set_stat(draft,stat_index,draft[key]+direction*step*(5 if fast else 1))
+	queue_redraw()
+
+func edit_input(e):
+	if e is InputEventKey and e.pressed:
+		if e.echo and e.keycode not in [KEY_LEFT,KEY_RIGHT,KEY_A,KEY_D]: return
+		match e.keycode:
+			KEY_ESCAPE,KEY_BACKSPACE: end_edit(false)
+			KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: end_edit(true)
+			KEY_R: draft=Tour.hero(focus)
+			KEY_UP,KEY_W: stat_index=posmod(stat_index-1,Tour.ATTRIBUTES.size())
+			KEY_DOWN,KEY_S,KEY_TAB: stat_index=(stat_index+1)%Tour.ATTRIBUTES.size()
+			KEY_LEFT,KEY_A: change_stat(-1,e.shift_pressed)
+			KEY_RIGHT,KEY_D: change_stat(1,e.shift_pressed)
+		queue_redraw()
+	elif e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
+		for area in areas:
+			if not area[0].has_point(e.position): continue
+			match area[1]:
+				-2: end_edit(false)
+				-6: draft=Tour.hero(focus)
+				-1: end_edit(true)
+				_:
+					if area[1]<10: return
+					stat_index=area[1]-10
+					if e.position.x>=1036 and e.position.x<1086: change_stat(-1,e.shift_pressed)
+					elif e.position.x>1294: change_stat(1,e.shift_pressed)
+			queue_redraw()
+			return
+
 func handle(e):
+	if not draft.is_empty():
+		edit_input(e)
+		return
 	if e is InputEventMouseMotion or e is InputEventMouseButton:
 		for area in areas:
 			if not area[0].has_point(e.position): continue
@@ -180,11 +240,17 @@ func handle(e):
 				if id==-2: back()
 				elif id==-3: cycle_draw()
 				elif id==-4: start_practice()
+				elif id==-5: choose_practice()
+				elif id==-6: begin_edit()
 				else: accept()
 			return
 		return
 	if not e is InputEventKey or e.echo or not e.pressed: return
 	match e.keycode:
+		KEY_C:
+			if page==HOME: choose_practice()
+		KEY_E:
+			if page==PLAYER: begin_edit()
 		KEY_G:
 			if page==HOME: start_practice(e.shift_pressed)
 		KEY_ESCAPE,KEY_BACKSPACE: back()
@@ -234,10 +300,20 @@ func _draw():
 		DRAW: draw_event()
 	if page not in [DRAW,REPLACE]:
 		draw_rect(Rect2(0,710,1440,100),Color("061327ee"))
-		if page==HOME: action(732,733,286,"多球练习    G",-4)
+		if not draft.is_empty():
+			action(68,733,168,"取消   Esc",-2)
+			txt(265,767,"↑ ↓ 选属性    ← → 调整    Shift 加速",18,PALE)
+			action(794,733,252,"恢复预设   R",-6)
+			action(1086,733,286,"保存   Enter",-1,true)
+			return
+		if page==HOME:
+			var label:String=book.player(book.practice_id).name if book.practice_id>=0 else "默认"
+			action(506,733,250,"练习球员   "+label+"   C",-5)
+			action(776,733,260,"多球练习    G",-4)
+		if page==PLAYER: action(774,733,264,"调整属性    E",-6)
 		if page!=HOME: action(68,733,168,"返回   Esc",-2)
-		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击",17,PALE)
-		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else ("选择赛场     →" if page==PLAYER else "生成签表     →"),-1,true)
+		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击" if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
+		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else (("设为练习球员" if mode==Tour.PRACTICE else "选择赛场     →") if page==PLAYER else "生成签表     →"),-1,true)
 
 func icon(x:float,y:float,id:int,c:Color):
 	if id==0:
@@ -284,19 +360,44 @@ func home():
 	if not saved: txt(70,620,"每局 21 分    /    三局两胜",19,PALE)
 
 func stats(x:int,y:int,p:Dictionary,w:int):
-	var values=["%d cm"%p.height,"%.2f m"%(p.reach*.01),"%.2f m/s"%p.speed,str(p.stamina),str(p.power)]
-	for i in 5:
-		var yy:=y+i*48
-		txt(x,yy,["身高","臂展","移动速度","初始体力","力量"][i],18,PALE)
-		var fraction:float=[p.height/205.,p.reach/170.,p.speed/5.6,p.stamina*.01,p.power*.01][i]
-		panel(x+97,yy-11,w-203,6,RULE,3)
-		panel(x+97,yy-11,(w-203)*fraction,6,CYAN if i<3 else LIME,3)
-		txt(x+w-85,yy,values[i],18,WHITE,true)
+	for i in Tour.ATTRIBUTES.size():
+		var dx:=x+(w/2 if i>=4 else 0)
+		var yy:=y+(i-4 if i>=4 else i)*40
+		txt(dx,yy,Tour.LABELS[i],18,CYAN if i<4 else LIME)
+		txt(dx+88,yy,Book.value(p,i),18,WHITE,true)
+
+func player_stats():
+	var editing:=not draft.is_empty()
+	var p:=draft if editing else book.player(focus)
+	panel(942,117,452,566,Color("071a31f7"),14)
+	txt(970,163,"调整属性" if editing else p.name,27)
+	txt(1228,160,"自定义" if book.custom.has(focus) or editing else "预设",17,PALE)
+	txt(969,203,"身体参数",16,CYAN)
+	txt(1173,203,"覆盖半径   %.2f m"%Tour.coverage(p),16,CYAN)
+	for i in Tour.ATTRIBUTES.size():
+		var y:=233+i*40+(35 if i>=4 else 0)
+		if i==4: txt(969,y-32,"竞技能力",16,LIME)
+		var c:=CYAN if i<4 else LIME
+		var v:float=p[Tour.ATTRIBUTES[i]]
+		if editing:
+			areas.append([Rect2(958,y-25,420,38),10+i])
+			if i==stat_index: panel(958,y-25,420,38,Color("204468"),7)
+			txt(1060,y,"−",22,c,true,true)
+			txt(1347,y,"+",22,c,true,true)
+			txt(1198,y,Book.value(p,i),19,WHITE,true,true)
+		else:
+			var fraction:=inverse_lerp(Book.MINIMUM[i],Book.MAXIMUM[i],v)
+			panel(1070,y-10,168,6,RULE,3)
+			if fraction>0.: panel(1070,y-10,168*fraction,6,c,3)
+			txt(1264,y,Book.value(p,i),19,WHITE,true)
+		txt(971,y,Tour.LABELS[i],18,WHITE)
+	line(970,615,1366,615)
+	txt(970,651,Book.HINTS[stat_index] if editing else "体力下降会影响力量、速度、敏捷和技术",16,PALE)
 
 func selection():
 	var choose:=page==PLAYER
 	txt(68,151,"02    /    PLAYER" if choose else "03    /    VENUE",17,CYAN,true)
-	txt(64,219,"选择球员" if choose else "选择赛场",52)
+	txt(64,219,("练习球员" if mode==Tour.PRACTICE else "选择球员") if choose else "选择赛场",52)
 	for j in (4 if choose else 3):
 		var y:int=262+j*95
 		var on:=j==focus
@@ -307,11 +408,7 @@ func selection():
 		if choose: txt(364,y+48,Tour.HEROES[j][1],19,INK if on else PALE)
 		else: draw_circle(Vector2(438,y+40),13,Color(game.arena.SURFACES[j][0]))
 	if choose:
-		panel(950,238,422,346,Color("091a32f6"))
-		txt(980,291,"球员属性",25)
-		txt(1250,291,"右手持拍",17,CYAN)
-		line(980,312,1342,312)
-		stats(980,360,Tour.hero(focus),362)
+		player_stats()
 	else:
 		txt(70,615,"参赛球员    "+Tour.HEROES[hero_id][0]+"    /    "+Tour.HEROES[hero_id][1],21)
 		txt(70,654,"标准单打场地    13.40 m × 5.18 m",17,PALE)

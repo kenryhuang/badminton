@@ -17,6 +17,20 @@ static func movement_cost(delta:Vector3,dt:float,cadence:=0.)->float:
 	var turnover:=smoothstep(.94,1.18,cadence)
 	return .025*dt+distance*(.085+.070*sprint+.058*turnover)+maxf(0.,delta.y)*2.4
 
+# Acceleration work is charged on velocity changes, not on key repeats.
+# A reversal includes braking the old direction and launching the next.
+var velocity:=Vector3.ZERO
+
+func measure(delta:Vector3,dt:float,cadence:float,mass:float)->float:
+	if dt<=0.: return 0.
+	var next:=Vector3(delta.x,0.,delta.z)/dt
+	var prev:=velocity.length()
+	var speed:=next.length()
+	var launch:=maxf(0.,speed-prev)
+	var turn:=maxf(0.,(next-velocity).length()-absf(speed-prev))
+	velocity=next
+	return (movement_cost(delta,dt,cadence)+.043*launch+.036*turn)*mass/72.
+
 static func shot_cost(kind:int,charge:float)->float:
 	var exertion:=pow(clampf(charge,0.,1.),2.)
 	match kind:
@@ -37,6 +51,11 @@ static func fatigue(remaining:float)->float:
 
 static func speed_factor(remaining:float)->float:
 	return 1.-.28*fatigue(remaining)
+
+# The same opening reserve applies to the meter and the shuttle.
+static func charge_limit(rating:float,remaining:float)->float:
+	var effective:=rating*(1.-.20*fatigue(remaining/.95))
+	return clampf(.58+.005*effective,.58,1.)
 
 static func power_factor(remaining:float,kind:int)->float:
 	# Leave the opening exchanges at full power. Precision strokes have

@@ -22,6 +22,37 @@ const STEP_LIMIT:=1.80
 const SWING_LEAD:=.19
 const STEP_SPEED:=6.2
 var height_m:=1.80
+var weight_kg:=72.
+var wingspan_m:=1.84
+var leg_m:=.95
+var power_rating:=84.
+var agility:=84.
+var technique:=84.
+var pace:=5.58
+var fatigue:=0.
+var cadence_limit:=6.
+var base_push:=1.
+var base_brake:=1.
+
+# The split, braking and footfall limits use current rather than peak
+# performance. Never rescale the mesh or move the racket socket.
+func conditioning(loss:float):
+	fatigue=loss
+	var muscle:=power_rating*(1.-.20*loss)
+	var quick:=agility*(1.-.32*loss)
+	var inertia:=sqrt(72./weight_kg)
+	push_strength=base_push*clampf((1.+.006*(muscle-84.))*inertia,.60,1.35)
+	braking_strength=base_brake*clampf((1.+.004*(muscle-84.)+.005*(quick-84.))*inertia,.58,1.4)
+	max_step_hz=cadence_limit*clampf((1.+.16*(pace-5.58))*(1.-.28*loss),.50,1.25)
+
+func reaction_scale()->float:
+	return clampf(1.+.009*(84.-agility*(1.-.32*fatigue)),.80,1.75)
+
+func precision_step()->float:
+	return clampf(1.+.021*(84.-technique*(1.-.25*fatigue)),.60,2.)
+
+func stride_scale()->float:
+	return .25*height_m/1.80+.75*leg_m/.95
 var chasse_frequency:=1.
 var crossover_length:=1.
 var max_step_hz:=6.0
@@ -189,10 +220,10 @@ func rear_jump_height()->float:
 
 # Forward projection between consecutive alternating crossover plants.
 func crossover_limit()->float:
-	return minf(step_limit(),1.75*height_m/1.80*crossover_length)
+	return minf(step_limit(),1.75*stride_scale()*crossover_length)
 
 func step_limit()->float:
-	return clampf(height_m*step_ratio,0.,STEP_LIMIT)
+	return clampf(minf(height_m,1.80*stride_scale())*step_ratio,0.,STEP_LIMIT)
 
 func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta:float,speed:float,incoming:=0.,pad:=false,running_return:=false):
 	var carry:=0.
