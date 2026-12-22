@@ -385,7 +385,7 @@ func draw_footwork(incoming:bool,y:int):
 		var d=a.dive
 		label="鱼跃救球"
 		stage="开合蹬地" if d.age<d.opening else "伸拍前扑"
-		detail="预计触球高度   %.2f m"%d.target.y
+		detail="伸拍目标高度   %.2f m"%d.target.y
 		if d.age>=d.impact:
 			stage="落地缓冲" if d.age-d.impact<.28 else "撑地起身"
 			detail="距站稳   %.2f s"%(d.impact+d.RECOVERY-d.age)
@@ -441,6 +441,8 @@ func draw_footwork(incoming:bool,y:int):
 			if w.defense:
 				stage="开合 · 架拍" if w.age<w.drive_start else "蹬地 · 伸拍"
 				detail="一步接球   %.2f m"%w.length
+			if not g.assist and g.low_rescue and not g.close_ball and not g.jump_order and g.foot_phase!=g.FootPhase.PLANTED:
+				label+=" · 已按 E" if g.dive_requested else " · E 鱼跃"
 		if waiting and g.close_ball and not g.waiting_to_land and g.wrong_step==null:
 			stage="近身接球" if not g.jump_order else "起跳击球"
 			detail="直接选招 · 空格请求起跳"
@@ -889,8 +891,8 @@ func help_screen():
 		txt(816,y,["高弧线压后场","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
-		txt(356,534+j*32,["W A S D","左 Shift","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招。接远球时重新按方向启动。","辅助跑位、轨迹、对打速度。V 慢放。","本分回放 / 练习清零。回放中按回车暂停或继续。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+		txt(356,534+j*32,["W A S D","左 Shift  /  E","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
+		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","辅助跑位、轨迹、对打速度。V 慢放。","本分回放 / 练习清零。回放中按回车暂停或继续。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
 	txt(356,695,"U 调试面板    B 骨骼    空格发高球。近球可空格起跳，远球按方向启动后选招。",17,LIME)
 	txt(356,723,"Alt + Enter 全屏，Q 设置。比分下方显示体力 / 上限，疲劳会降低跑速和球速。",16,PALE)
 

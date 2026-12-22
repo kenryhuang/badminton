@@ -1460,12 +1460,15 @@ func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:fl
 	lead_time=impact_at-drive_start
 	land_at=impact_at+DEFENSE_PLANT
 
-func advance_defense(a,dt:float):
+func defense_progress(dt:float)->float:
 	var t:=clampf(age+dt-drive_start,0.,lead_time)
 	var ramp:=minf(t,DRIVE_RAMP)
 	var taper:=maxf(0.,t-lead_time+DRIVE_TAPER)
 	var integrated:=.5*ramp*ramp/DRIVE_RAMP+(t-ramp)-.25*taper*taper/DRIVE_TAPER
-	var u:=clampf(integrated/(lead_time-DRIVE_LOSS),0.,1.)
+	return clampf(integrated/(lead_time-DRIVE_LOSS),0.,1.)
+
+func advance_defense(a,dt:float):
+	var u:=defense_progress(dt)
 	var previous:Vector3=a.position
 	a.position=origin+end_offset*u
 	a.track_speed(a.position-previous,dt)

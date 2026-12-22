@@ -505,10 +505,37 @@ func check_dive_feet(t:float):
 			check(rotation.z.y>.98 and absf(angle-90.)<5.,"prone shoe angle "+side)
 
 func diving_saves():
-	for shot in [KEY_K,KEY_L,KEY_J]:
-		low_feed(-2.4 if shot==KEY_L else 2.4,3.4,.22)
-		check(a.dive==null,"manual dive without direction")
+	low_feed(2.4,3.4,.22)
+	g.assist=true
+	g.start_approach()
+	check(a.dive!=null,"assisted rescue should not require E")
+	low_feed(2.4,5.8,.29)
+	g.assist=true
+	g.start_approach()
+	check(a.dive==null,"assisted mode forced an impossible dive")
+	low_feed(2.4,3.4,.22)
+	tap(KEY_D)
+	tap(KEY_E)
+	tap(KEY_K)
+	for i in 150:
+		g.tick(F.DT,F.DT)
+		if g.rally>0 or a.dive!=null: break
+	check(g.rally==1 and a.dive==null,"E overrode a reachable final stride")
+	low_feed(2.4,3.4,.27)
+	tap(KEY_D)
+	tap(KEY_K)
+	for i in 150: g.tick(F.DT,F.DT)
+	check(a.dive==null and g.rally==0,"manual rescue without E")
+	for shot in [KEY_K,KEY_L,KEY_J,KEY_NONE]:
+		low_feed(-2.4 if shot==KEY_L else 2.4,3.4,.27)
+		if shot==KEY_L: press(KEY_E)
+		check(a.dive==null and not g.on_route(),"manual dive without direction")
 		tap(KEY_A if shot==KEY_L else KEY_D)
+		if shot==KEY_L: press(KEY_E,false)
+		else:
+			if shot==KEY_K:
+				for i in 6: g.tick(F.DT,F.DT)
+			tap(KEY_E)
 		var dive=a.dive
 		check(dive!=null and g.intercept.y<.88,"no low diving rescue")
 		if dive==null: return
@@ -516,7 +543,7 @@ func diving_saves():
 		tap(KEY_I)
 		tap(KEY_SPACE)
 		check(g.slot<0 and not g.jump_order,"overhead or jump during a dive")
-		tap(shot)
+		if shot!=KEY_NONE: tap(shot)
 		var landed:=false
 		var dt:=DT if shot==KEY_L else F.DT
 		for i in 420:
@@ -535,16 +562,29 @@ func diving_saves():
 			if a.dive==null: break
 			check(bone("WristR").y>.035 and bone("Grip").y>.035,"arm below court")
 		check(landed and a.dive==null and bone("Hip").y>.7,"failed to stand up")
-		check(dive.struck==(shot!=KEY_J),"missed K/L or allowed a diving clear")
-	low_feed(2.4,4.,.14)
+		check(dive.struck==(shot in [KEY_K,KEY_L]),"E needs a separate K/L stroke")
+	low_feed(2.4,4.,.20)
 	var height:float=a.height_m
 	a.height_m=1.60
 	tap(KEY_D)
-	check(a.dive==null,"ignored height limit")
+	tap(KEY_E)
+	tap(KEY_K)
+	var short_dive=a.dive
+	check(short_dive!=null,"height limit suppressed a manual attempt")
+	if short_dive!=null:
+		check(short_dive.travel+short_dive.REACH<=short_dive.limit(a.height_m),"ignored height limit")
+		for i in 420: g.tick(F.DT,F.DT)
+		check(not short_dive.struck and g.rally==0 and a.dive==null,"short dive returned or failed to recover")
 	a.height_m=height
-	low_feed(2.4,4.,.14)
+	low_feed(2.4,4.,.20)
 	tap(KEY_D)
-	check(a.dive!=null,"taller player lost reachable dive")
+	tap(KEY_E)
+	tap(KEY_K)
+	var tall_dive=a.dive
+	for i in 150:
+		g.tick(F.DT,F.DT)
+		if g.rally>0: break
+	check(tall_dive!=null and tall_dive.struck,"taller player lost reachable dive")
 	low_feed(2.4,5.8,.29)
 	tap(KEY_D)
 	tap(KEY_K)
@@ -562,9 +602,11 @@ func diving_saves():
 	check(first_step and g.rally==0,"missed step reached an impossible ball")
 	low_feed(2.4,3.4,.22,F.CLEAR)
 	tap(KEY_D)
+	tap(KEY_E)
 	check(a.dive==null,"dove at a high clear")
 	low_feed(2.4,3.4,.22)
 	tap(KEY_A)
+	tap(KEY_E)
 	check(a.dive==null and g.wrong_step!=null,"wrong key granted a dive")
 	# Four-line practice, straight smash to the right with the player off base.
 	g.start_multi(6)
@@ -575,6 +617,7 @@ func diving_saves():
 	g.fire(1,F.SMASH,1,.6)
 	tap(KEY_RIGHT)
 	tap(KEY_L)
+	tap(KEY_E)
 	var rescue=a.dive
 	check(rescue!=null,"four-line smash did not trigger a dive")
 	if rescue!=null:
@@ -583,11 +626,36 @@ func diving_saves():
 			if a.dive==null: break
 			check(g.multi.feeds==1,"new feed during recovery")
 		check(rescue.struck and a.struck_kind==F.DRIVE and a.dive==null,"practice dive failed")
+	# Request E after the lateral push has raised the heel. The planted
+	# forefoot can still drive a save without a second opening step.
+	for lane in [0,1]:
+		g.start_multi(g.MultiBall.DEFEND)
+		g.multi.bag.assign([lane])
+		g.multi.choose_feed()
+		a.position=Vector3(1.6 if lane==0 else -1.6,0.,3.45)
+		a.pose(0.)
+		g.ball.p=g.multi.source
+		g.fire(1,F.SMASH,1,.6)
+		tap(KEY_A if lane==0 else KEY_D)
+		tap(KEY_K)
+		for i in 36: g.tick(F.DT,F.DT)
+		check(a.dive==null and a.footwork.defense,"E test lost its lateral push")
+		tap(KEY_E)
+		for i in 100:
+			g.tick(F.DT,F.DT)
+			if a.dive!=null: break
+		var lateral=a.dive
+		check(lateral!=null and lateral.opening==0.,"no diving transition during a smash return")
+		if lateral==null: continue
+		for i in 120:
+			g.tick(F.DT,F.DT)
+			if lateral.struck: break
+		check(lateral.struck and a.to_global(a.sweet_spot).distance_to(g.start)<.006,"smash rescue missed the strings")
 	g.multi=null
 	g.split_only=false
 	g.reset()
 
-func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,reachable:=true):
+func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,reachable:=true,request:=true):
 	var tag:=" lane %d practice %s lag %.3f"%[lane,practice,lag]
 	g.assist=false
 	g.start_multi(g.MultiBall.FOUR)
@@ -613,6 +681,7 @@ func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,rea
 	var previous:Dictionary={}
 	var hit:=false
 	for i in ceili(1.8/dt):
+		if request and i==roundi(.125/dt): tap(KEY_E)
 		var before:Vector3=a.position
 		g.tick(dt,dt)
 		if a.dive!=null and rescue==null:
@@ -622,11 +691,15 @@ func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,rea
 			check(rescue.origin.distance_to(start)>.3 and rescue.origin.distance_to(before)<.001,"takeoff snap"+tag)
 			check(rescue.entry.dot(rescue.axis)>3. and before.distance_to(a.position)>dt*3.,"lost running speed"+tag)
 			check(rescue.travel+rescue.REACH<=rescue.limit(a.height_m),"exceeded dive range"+tag)
+			check(rescue.launch.length()<=a.STEP_SPEED*a.push_strength*rescue.PUSH_GAIN+.001,"exceeded push speed"+tag)
 		if not hit and g.receiver==1 and g.rally==2:
 			hit=true
 			check(a.to_global(a.sweet_spot).distance_to(g.start)<.006,"off strings"+tag)
 		if rescue==null and (hit or g.phase!=g.PLAY): break
 		if rescue!=null and a.dive==null: break
+		# A successful control shot can be returned live by the coach.
+		# Only a missed attempt should hold the next fresh feed.
+		if rescue!=null and practice and not hit: check(g.multi.feeds==1,"new feed during missed dive"+tag)
 		if rescue!=null and rescue.age>.06 and rescue.age<rescue.impact+.29:
 			check_dive_feet(rescue.age-rescue.impact)
 		for name in ["Hip","ShoeL","ShoeR","ArmR","Grip"]:
@@ -636,8 +709,10 @@ func running_save(lane:int,practice:bool,lag:float,dt:float,expect_dive:bool,rea
 			previous[name]=q
 	check((rescue!=null)==expect_dive,"ground/dive decision"+tag)
 	check(hit==reachable and a.dive==null,"unexpected return or recovery"+tag)
-	if rescue!=null:
+	if rescue!=null and reachable:
 		check(rescue.struck and a.struck_kind==(F.BLOCK if practice else F.DRIVE),"wrong diving return"+tag)
+	elif rescue!=null:
+		check(not rescue.struck and rescue.target.distance_to(g.intercept)>.055,"miss snapped to shuttle"+tag)
 	g.multi=null
 	g.split_only=false
 	g.reset()
@@ -654,7 +729,9 @@ func run():
 		running_save(lane,true,.375,F.DT,false)
 		running_save(lane,true,.400,F.DT,true)
 		running_save(lane,false,.450,DT,true)
-		running_save(lane,true,.550,DT,false,false)
+		running_save(lane,true,.400,F.DT,false,false,false)
+		running_save(lane,true,.550,DT,true,false)
+		running_save(lane,false,.550,F.DT,true,false)
 	for x in [-2.3,2.3]:
 		take(F.DRIVE,x,3.5)
 		take(F.SMASH,x,3.5,KEY_K,0,false,F.DT)

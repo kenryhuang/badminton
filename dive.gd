@@ -8,6 +8,8 @@ const REACH:=1.51
 const RAMP:=.085
 const MIN_FLIGHT:=.185
 const MAX_FLIGHT:=.44
+const CONTACT_RADIUS:=.055
+const PUSH_GAIN:=1.32
 const SOLE:=[Vector3(0,-W.FLOOR,W.HEEL_BACK),Vector3(0,-W.FLOOR,-.16),Vector3(0,-.095,-.218)]
 var origin:Vector3
 var axis:Vector3
@@ -30,60 +32,94 @@ var entry_flex:Dictionary={}
 static func limit(height:float)->float:
 	return 2.10*height
 
+static func push_speed(a,rate:float)->float:
+	return a.STEP_SPEED*rate/5.58*a.push_strength
+
 # Integrating the push ramp gives half a ramp at each endpoint speed.
 static func launch_velocity(motion:Vector3,duration:float,initial:Vector3)->Vector3:
 	return (motion-initial*(RAMP*.5))/(duration-RAMP*.5)
 
 # Only a grounded foot under the moving centre of mass can push off.
-static func support_foot(a)->String:
+static func support_foot(a,attempt:=false)->String:
 	var w=a.footwork
 	if not w.active or w.struck or w.china_jump or w.split_only or w.age<=w.drive_start: return ""
-	if w.step_velocity.length()<1. or w.distance<.15 or w.lunge>.5: return ""
+	if w.step_velocity.length()<1. or w.lunge>(.60 if attempt else .5): return ""
+	if w.distance<.15 and not (attempt and w.defense): return ""
 	var axis:Vector3=w.step_velocity.normalized()
 	var hip:Vector3=a.rig.get_bone_global_pose(a.bones.Hip).origin
 	var load:=W.flat(hip).lerp(a.weight_offset,.4)
+	# In a committed rescue the hip can finish crossing the grounded
+	# shoe during toe-off. Never use an airborne leg to make up time.
+	var lead:=clampf(w.step_velocity.length()*.02,.035,.11) if attempt else .035
+	var trail:=.60 if attempt else .36
 	var best:=""
 	var score:=INF
 	for side in ["L","R"]:
-		var ankle:Vector3=a.rig.get_bone_global_pose(a.bones["Shoe"+side]).origin
-		if ankle.y>W.FLOOR+.008: continue
+		var index:int=a.bones["Shoe"+side]
+		var shoe:Transform3D=a.rig.get_bone_global_pose(index)
+		var ankle:=shoe.origin
+		var clearance:=ankle.y-W.FLOOR
+		# The heel rises during a lateral push, but the forefoot is still
+		# loaded. Check the actual sole before ruling out that support.
+		if attempt and w.defense:
+			var rotation:Basis=shoe.basis*a.rest[index].transposed()
+			clearance=minf((ankle+rotation*SOLE[1]).y,(ankle+rotation*SOLE[2]).y)
+		if clearance>.008: continue
 		var offset:=load-W.flat(ankle)
-		# Wait for weight to pass over the foot. A reaching heel, a
-		# trailing toe and two airborne feet cannot launch a second push.
+		# A late push may finish on the trailing foot while it is planted.
 		var forward:=offset.dot(axis)
-		if forward<-.035 or forward>.36 or offset.slide(axis).length()>.36: continue
-		var cost:=offset.distance_to(axis*.12)+4.*absf(ankle.y-W.FLOOR)
+		if forward < -lead or forward>trail or offset.slide(axis).length()>.36: continue
+		var cost:=offset.distance_to(axis*.12)+4.*absf(clearance)
 		if cost<score:
 			score=cost
 			best=side
 	return best
 
+# Limit the push, not the incoming shuttle. The first half-ramp still
+# carries the runner's velocity, including its component across the dive.
+static func max_travel(axis:Vector3,duration:float,initial:Vector3,speed:float)->float:
+	var drift:=initial*(RAMP*.5)
+	var radius:=speed*(duration-RAMP*.5)
+	return drift.dot(axis)+sqrt(maxf(0.,radius*radius-drift.slide(axis).length_squared()))
+
 # Prefer any reachable grounded contact, including an earlier interception
-# or a longer running route. Never dive backwards or through the net.
-static func pick(g,running:=false)->Array:
+# or a longer running route. E permits a miss, never an extra-long push.
+static func pick(g,running:bool,split:float,attempt:bool)->Array:
 	var a=g.players[0]
 	var now:float=g.ball.elapsed+g.delay
-	var split:float=0. if running else g.defense_opening(0)
-	if g.candidates.is_empty() or g.candidates[-1][2]-now-split<MIN_FLIGHT: return []
+	if g.candidates.is_empty(): return []
+	var remaining:float=g.candidates[-1][2]-now
+	if not attempt and remaining-split<MIN_FLIGHT: return []
 	var rate:float=g.run_speed(0)
-	var push:float=a.STEP_SPEED*rate/5.58*a.push_strength
+	var push:=push_speed(a,rate)
 	var velocity:Vector3=a.footwork.step_velocity if running else Vector3.ZERO
 	var pace:float=push if a.footwork.defense else minf(rate,a.footwork.travel_limit)
 	var path:=W.flat(g.destination-a.position)
 	var center:Vector3=a.reach_center()
 	var best:=[]
 	var cost:=INF
+	var fallback:=[]
+	var shortfall:=INF
+	var wait_for_run:bool=not running and remaining+a.footwork.age>MAX_FLIGHT
 	for sample in g.candidates:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-now
-		if eta<=0. or sample[2]<maxf(g.earliest_hit,g.reaction+.05): continue
+		if eta<=0.: continue
+		if not attempt and sample[2]<maxf(g.earliest_hit,g.reaction+.05): continue
 		var required:=maxf(0.,W.flat(p-center).length()-a.reach_radius)
-		if running:
-			# The split is already paid for. Give the run its full remaining
-			# travel and the weight transfer available over the final step.
-			var run:=path.limit_length(eta*pace)
+		if attempt and a.footwork.defense:
+			# A one-step defense transfers its existing weight as the foot
+			# lands. It cannot add a running stride beyond the plant.
+			var w=a.footwork
+			var u:float=w.defense_progress(eta)
+			var stance:Vector3=w.origin+w.end_offset*u+w.start_weight*(1.-u)
+			if W.flat(p-stance).length()<=a.reach_radius: return []
+		elif running or attempt:
+			# Include the last stride and weight transfer before ruling out
+			# a ground pickup. A runner has already paid for the split.
+			var run:=path.limit_length(maxf(0.,eta-split)*pace)
 			if required<=run.length(): return []
-			var stride:Vector3=a.stride_offset(velocity,run.length())
+			var stride:Vector3=a.stride_offset(velocity if running else path.normalized()*pace,run.length())
 			var goal:Vector3=a.plant_offset(p-run,g.landing-run,stride)
 			var transfer:Vector3=a.weight_offset.move_toward(goal,eta*a.TRANSFER_SPEED)
 			if a.inside_radius(a.to_local(p-run)-transfer): return []
@@ -93,24 +129,40 @@ static func pick(g,running:=false)->Array:
 		if p.y>.88 or p.y<.22 or sample[1].y>=0.: continue
 		var delta:=W.flat(p-a.position)
 		var gap:=delta.length()
-		if delta.z>.12 or gap<1.95 or gap>limit(a.height_m): continue
+		if delta.z>.12 or gap<=REACH: continue
 		var flight:=eta-split
-		if flight<MIN_FLIGHT or flight>MAX_FLIGHT: continue
+		if flight>MAX_FLIGHT: continue
 		var axis:=delta/gap
-		if running and velocity.normalized().dot(axis)<.8: continue
-		if launch_velocity(axis*(gap-REACH),flight,velocity).length()>push*1.32: continue
+		if running and velocity.normalized().dot(axis)<(0. if attempt else .8): continue
+		# When there is still time to run, wait for a real loaded foot
+		# before committing to a short dive from outside the player's range.
+		if attempt and not wait_for_run:
+			var available:=maxf(MIN_FLIGHT,flight)
+			var reach:=minf(limit(a.height_m),REACH+max_travel(axis,available,velocity,push*PUSH_GAIN))
+			var miss:=maxf(0.,gap-reach)+maxf(0.,MIN_FLIGHT-flight)*push+absf(p.y-.52)*.1
+			if miss<shortfall:
+				shortfall=miss
+				fallback=sample
+		if gap<1.95 or gap>limit(a.height_m) or flight<MIN_FLIGHT: continue
+		if launch_velocity(axis*(gap-REACH),flight,velocity).length()>push*PUSH_GAIN: continue
 		var score:=absf(p.y-.52)+.22*flight
 		if score<cost:
 			best=sample
 			cost=score
-	return best
+	if not best.is_empty(): return best
+	# A player can still commit before the shuttle hits the floor, even
+	# after it has dropped below the lowest playable contact.
+	if attempt and fallback.is_empty() and remaining<MIN_FLIGHT and not g.ball.landed:
+		var delta:=W.flat(g.ball.p-a.position)
+		if g.ball.p.z>.32 and g.ball.p.y<.22 and delta.z<=.12 and delta.length()>REACH:
+			return [g.ball.p,g.ball.v,now]
+	return fallback
 
-func _init(a,point:Vector3,eta:float,split:float,foot:=""):
+func _init(a,point:Vector3,eta:float,split:float,foot:String,max_speed:float):
 	origin=a.position
-	target=point
-	axis=W.flat(target-origin).normalized()
-	travel=W.flat(target-origin).length()-REACH
-	impact=eta
+	var delta:=W.flat(point-origin)
+	axis=delta.normalized()
+	impact=maxf(eta,split+MIN_FLIGHT)
 	opening=split
 	support=foot
 	if not support.is_empty():
@@ -123,27 +175,38 @@ func _init(a,point:Vector3,eta:float,split:float,foot:=""):
 			var knee:Vector3=a.rig.get_bone_global_pose(a.bones["Calf"+side]).origin
 			entry_flex[side]=(knee-shoe.origin).angle_to(-plants[side].basis.z)
 		for i in a.rig.get_bone_count(): entry_pose.append(a.rig.get_bone_pose_rotation(i))
+	# The racket animation must aim at the physically reachable endpoint.
+	var reach:=minf(delta.length(),limit(a.height_m))
+	travel=minf(reach-REACH,max_travel(axis,impact-opening,entry,max_speed))
+	target=origin+axis*(travel+REACH)
+	target.y=maxf(.22,point.y)
 	launch=launch_velocity(axis*travel,impact-opening,entry)
 	var speed:=launch.length()
 	# Enter the slide at the same horizontal speed as the dive. A faster
 	# approach needs stronger braking to stop within half a metre.
-	brake_time=minf(.21,.98/speed)
+	brake_time=minf(.21,.98/maxf(speed,.001))
 	slide=speed*brake_time*.5
 	a.adjustment=null
 	a.recovery=a.Recovery.new()
-	a.footwork=W.new()
 	a.prep=0.
 	a.run=0.
 	if not support.is_empty():
+		a.footwork=W.new()
 		a.approaching=false
 		a.stride=Vector3.ZERO
 		a.approach_velocity=Vector3.ZERO
 		a.weight_offset=Vector3.ZERO
 		return
-	a.footwork.split_only=true
-	a.footwork.begin_split(a,point)
-	a.footwork.split_time=split
-	a.footwork.drive_start=split
+	if not a.footwork.active or a.footwork.age==0. or a.footwork.struck:
+		a.footwork=W.new()
+		a.footwork.split_only=true
+		a.footwork.begin_split(a,point)
+	else:
+		# E arrived during the opening. Keep the original ankle marks and clock.
+		a.footwork.defense=false
+		a.footwork.split_only=true
+	a.footwork.split_time=a.footwork.age+split
+	a.footwork.drive_start=a.footwork.split_time
 	a.approaching=true
 	a.target=axis+Vector3.UP
 	a.time_to=.55
@@ -172,6 +235,9 @@ func advance(a,dt:float):
 	forward+=entry*(ramp-.5*ramp*ramp/RAMP)
 	var brake:=clampf((age-impact)/brake_time,0.,1.)
 	a.position=origin+forward+launch.normalized()*(slide*brake*(2.-brake))
+	# Collision runs before the normal end-of-tick pose pass. Solve this
+	# frame's strings now, including the arm and racket extension limits.
+	if age==impact: apply(a)
 	if age>=impact+RECOVERY:
 		a.dive=null
 
@@ -181,8 +247,10 @@ static func shoe_height(rotation:Basis)->float:
 		height=maxf(height,-(rotation*point).y)
 	return height
 
-func can_hit(point:Vector3)->bool:
-	return not struck and absf(age-impact)<=.012 and point.distance_to(target)<.055
+func can_hit(a,point:Vector3)->bool:
+	if struck or age!=impact or point.y<.22 or point.y>.88: return false
+	if W.flat(point-origin).length()>limit(a.height_m): return false
+	return point.distance_to(a.to_global(a.sweet_spot))<CONTACT_RADIUS
 
 # Roll over the planted forefoot as the pelvis moves past it. Keep the
 # knee plane from the blended gait and release the toe into the flight.

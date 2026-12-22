@@ -105,6 +105,7 @@ var drive_samples:Array=[]
 var defense_samples:Array=[]
 var incoming_smash:=false
 var low_rescue:=false
+var dive_requested:=false
 var ai_drive:=false
 var timing_points:Array=[]
 var timing_choice:=-1
@@ -427,6 +428,7 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,st
 	return base*Stamina.power_factor(stamina_ratio(i),kind)
 
 func reset(keep_stamina:=false):
+	dive_requested=false
 	return_requested=false
 	wrong_step=null
 	awaiting_direction=false
@@ -541,6 +543,7 @@ func clear_choice(keep_route:=false,keep_directions:=false):
 	drill_charge_key=0
 
 func cancel_shot(resume_movement:bool):
+	dive_requested=false
 	if receiver==0 and players[0].dive!=null:
 		clear_choice(true)
 		return
@@ -630,6 +633,7 @@ func begin_charge(which:int):
 
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		dive_requested=false
 		start_key=0
 		rear_key_age=INF
 		steer_keys.clear()
@@ -1003,19 +1007,27 @@ func try_defense(index:int)->bool:
 	return true
 
 func try_dive(running:=false)->bool:
+	if not assist and not dive_requested: return false
 	if not low_rescue or close_ball or jump_order or inspecting_split(): return false
 	var a=players[0]
 	if a.dive!=null or landing_jump(a) or waiting_to_land: return false
 	var support:=""
+	var split:=defense_opening(0)
 	if running:
 		if wrong_step!=null or a.jump_active or a.adjustment!=null: return false
-		support=Athlete.Dive.support_foot(a)
+		support=Athlete.Dive.support_foot(a,not assist)
 		if support.is_empty(): return false
-	var pick:=Athlete.Dive.pick(self,running)
+		split=0.
+	elif not assist:
+		split=a.footwork.split_time-a.footwork.age
+		if split<=0.: return false
+	var pick:=Athlete.Dive.pick(self,running,split,not assist)
 	if pick.is_empty(): return false
+	dive_requested=false
 	if slot>=0 and slot not in [2,3]: clear_choice(true)
 	set_contact(pick)
-	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,0. if running else defense_opening(0),support)
+	var max_speed:=Athlete.Dive.push_speed(a,run_speed(0))*Athlete.Dive.PUSH_GAIN
+	a.dive=Athlete.Dive.new(a,intercept,meet-ball.elapsed-delay,split,support,max_speed)
 	plan_timing()
 	route_start=a.position
 	destination=a.position+a.dive.axis*a.dive.travel
@@ -1037,7 +1049,7 @@ func begin_route(index:int,landing_target:=false):
 		multi.plan_coach(self)
 		return
 	var a=players[index]
-	if index==0 and not landing_target and try_dive(): return
+	if index==0 and assist and not landing_target and try_dive(): return
 	if not landing_target and try_defense(index): return
 	var delta:Vector3=Athlete.Footwork.flat(landing-a.reach_center())*a.side
 	var jumping:=delta.x>0.
@@ -1300,8 +1312,9 @@ func _input(event):
 		return
 	if not pause and arena.camera_input(self,event): return
 	if not event is InputEventKey or event.echo: return
-	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS else event.keycode
+	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS or event.physical_keycode==KEY_E else event.keycode
 	if not event.pressed:
+		if key==KEY_E and not on_route(): dive_requested=false
 		if key==start_key:
 			if manual_smash_return() and key in SLOTS: start_released=start_age
 			else: start_key=0
@@ -1336,6 +1349,7 @@ func _input(event):
 		menu.open_home()
 		return
 	if key in [KEY_ESCAPE,KEY_P]:
+		dive_requested=false
 		start_key=0
 		rear_key_age=INF
 		steer_keys.clear()
@@ -1362,6 +1376,14 @@ func _input(event):
 		else: start_multi()
 		return
 	if split_input(key,event.shift_pressed,event.ctrl_pressed): return
+	if key==KEY_E:
+		# E can overlap the direction key but cannot start the feet. Once
+		# moving, remember a tap until a loaded foot can make the push.
+		if not assist and phase==PLAY and receiver==0 and low_rescue and not close_ball \
+				and not inspecting_split() and wrong_step==null and players[0].dive==null:
+			dive_requested=true
+			if foot_phase==FootPhase.SPLIT: try_dive()
+		return
 	if key in [KEY_1,KEY_2,KEY_3]:
 		start_key=0
 		choose_timing(key-KEY_1)
@@ -1528,6 +1550,10 @@ func player_flight(origin:Vector3,kind:int,strength:float):
 func update_aim_preview(dt:float):
 	# A preselected shot has no contact point until the AI has returned.
 	if not aiming() or (phase==PLAY and (receiver!=0 or meet<maxf(earliest_hit,ball.elapsed))):
+		aim_path.clear()
+		return
+	var dive=players[0].dive
+	if dive!=null and (dive.target.distance_to(intercept)>=dive.CONTACT_RADIUS or dive.impact-dive.age>meet-ball.elapsed-delay+.001):
 		aim_path.clear()
 		return
 	preview_wait-=dt
@@ -1713,6 +1739,7 @@ func read_direction(key:int,hold:=false):
 	begin_misread(key,hold)
 
 func begin_misread(key:int,hold:bool):
+	dive_requested=false
 	awaiting_direction=false
 	close_ball=false
 	close_direction=Vector3.ZERO
@@ -1901,9 +1928,12 @@ func start_approach(hold_split:=false):
 		if a.footwork.active: a.footwork.replant_split()
 		else: a.footwork=previous
 	if not a.footwork.active or a.footwork.hold_brake(): foot_phase=FootPhase.WAIT
+	# Resolve E + direction in either order against the same planned step.
+	if not assist and dive_requested and foot_phase==FootPhase.SPLIT: try_dive()
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
+	dive_requested=false
 	incoming_smash=incoming_kind==F.SMASH
 	low_rescue=receiver==0 and incoming_kind in [-1,F.SMASH,F.KILL,F.DROP,F.SLICE,F.BLOCK,F.NET,F.CROSS,F.DRIVE]
 	rear_key_age=INF
@@ -2367,7 +2397,7 @@ func plan_stance(hand:int):
 # a forecast of the feet or a hand-dependent horizontal cutoff.
 func in_reach(index:int,p:Vector3,rise:float)->bool:
 	var a=players[index]
-	if a.dive!=null: return a.dive.can_hit(p)
+	if a.dive!=null: return a.dive.can_hit(a,p)
 	if p.z*a.side<.22 or p.y<.19 or p.y-rise>(NORMAL_REACH if index==0 else 2.67)+height_delta(index): return false
 	return a.covers(p)
 
@@ -2718,6 +2748,7 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 	return [kind,strength,steer,depth]
 
 func finish(fault:bool,reason:String):
+	dive_requested=false
 	# Scoring ends immediately. A late defensive push still needs to land.
 	var player=players[0]
 	if receiver==0 and player.approaching and player.dive==null and player.footwork.active and not player.footwork.china_jump:
