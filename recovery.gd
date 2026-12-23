@@ -37,6 +37,8 @@ var flight:=[0.,0.]
 var touchdown:=[Vector3.ZERO,Vector3.ZERO]
 var stop_origin:=Vector3.ZERO
 var finish_exchange:=false
+var clear_landing:=Vector3.ZERO
+var clear_start:=0.
 var first_lift:=0.
 
 static func near_base(point:Vector3,centre:Vector3)->Vector3:
@@ -73,6 +75,10 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	quick_chasse=manual and (fast or a.struck_kind==F.DRIVE)
 	var urgent:=fast or remaining<.35
 	if not carry: crossing=easy and distance>1.1
+	# Keep the left support down while the racket foot finishes
+	# landing on a short first crossover after a grounded clear.
+	if crossing and not extend and lead==1 and a.footwork.exchange and a.landing_span==0.:
+		first_lift=.015
 	var stride:float=a.stride_scale()
 	if extend:
 		pairs=1
@@ -100,6 +106,14 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 		start[i]=pose.origin
 		shoes[i]=pose.origin
 		yaw_from[i]=W.yaw(-(pose.basis*a.rest[bone].transposed()).z)
+	# A return can start while the racket foot is still in the air,
+	# even on a stationary clear with no approach or scissor exchange.
+	clear_landing=Vector3.ZERO
+	if not extend and a.struck_kind==F.CLEAR and a.struck_hand>0 and a.landing_span==0. and not a.around_head and start[1].y>W.FLOOR+.01:
+		clear_start=W.clear_progress(a.strike_age)
+		if clear_start<1.:
+			clear_landing=start[1]
+			finish_exchange=false
 	settle=0.
 	interrupted=false
 	active=true
@@ -128,6 +142,14 @@ func spring_height()->float:
 func advance(a,dt:float):
 	var travel:Vector3=W.flat(a.position-origin)*a.side
 	var previous:=axis*(progress*span)
+	if clear_landing!=Vector3.ZERO:
+		var u:=W.clear_progress(a.strike_age)
+		# Land a little farther forward when the left shin must pass behind.
+		var target_foot:=W.CLEAR_LAND
+		if crossing and lead==1: target_foot.z-=.085
+		start[1]=clear_landing.lerp(target_foot,inverse_lerp(clear_start,1.,u))
+		if not crossing: first_lift=minf(.23,progress+.08)
+		if u>=1.: clear_landing=Vector3.ZERO
 	# In the left rear corner the right shoe can still be descending as
 	# the return starts. Keep the live scissor as the first swing's base.
 	if finish_exchange and a.footwork.active and progress<1.:
@@ -151,9 +173,9 @@ func advance(a,dt:float):
 			# Pass the support foot, plant, then leave only as the other
 			# shoe lands. Gather into the ready stance on the final pair.
 			var pass_at:=axis*(span*(pair+.56))+lane*(.105*s)+Vector3.UP*W.FLOOR
-			var lift:=.0 if pair==0 else -.15
+			var lift:=first_lift if pair==0 else -.15
 			if phase<.42:
-				foot=swing(before,pass_at,(phase-lift)/(.42-lift),.105)
+				foot=swing(before,pass_at,maxf(0.,phase-lift)/(.42-lift),.105)
 			elif pair==pairs-1:
 				foot=swing(pass_at,after,clampf((phase-.79)/.21,0.,1.),.048)
 			else:

@@ -11,6 +11,7 @@ const FLOOR:=.11
 const HEEL_BACK:=.085
 const HEEL_PITCH:=.21
 const REAR_STANCE:=Vector3(.178,FLOOR,.204)
+const CLEAR_LAND:=Vector3(.18,FLOOR,-.115)
 const BALL_OF_FOOT:=Vector3(0.,-.069,-.116)
 const PIVOT_YAW:=-.58
 const DIRECT_RANGE:=1.04
@@ -1819,7 +1820,9 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			if i==1 and distance>.12:
 				entry_velocity=((shoes[i]-previous+delta)/maxf(.0001,dt)).limit_length(10.)
 			if left_pivot:
-				retreat_heading(i,opening,a.time_to)
+				# Standing clears roll the heel in the stroke itself.
+				var hold:bool=a.kind==a.F.CLEAR and a.hand>0 and not a.jump_active and a.target.x>=0.
+				retreat_heading(i,opening,.20 if hold else a.time_to)
 				continue
 			var facing:=clampf(yaw(direction),-1.24,1.24)
 			if entry==MALAY: facing=lerp_angle(facing,-.64,smoothstep(.0,.46,distance))
@@ -2021,7 +2024,18 @@ func begin_exchange(a):
 		base_angle[i]=yaw(-(shoe.basis*a.rest[a.bones[bone]].transposed()).z)
 		entry_knee[i]=knee_yaw[i]
 
-func exchange_feet(a,t:float):
+# A standing clear finishes over the left foot. The trailing foot
+# takes a short step after contact, without a scissor kick.
+static func clear_progress(t:float)->float:
+	return smoothstep(.018,.165,t)
+
+static func clear_step(anchor:Vector3,t:float)->Vector3:
+	var u:=clear_progress(t)
+	var foot:=anchor.lerp(CLEAR_LAND,u)
+	foot.y+=.05*sin(PI*u)
+	return foot
+
+func exchange_feet(a,t:float,clear:=0.):
 	var shift:Vector3=flat(a.position-strike_origin)*a.side
 	var land:=t-support_at
 	for i in 2:
@@ -2032,6 +2046,12 @@ func exchange_feet(a,t:float):
 		shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)
 		knee_yaw[i]=lerp_angle(entry_knee[i],.27 if i==0 else -.12,u)
+		if clear>0.:
+			var step:=clear_progress(t) if i==1 else 0.
+			var support:=clear_step(anchors[i],t) if i==1 else anchors[i]
+			shoes[i]=shoes[i].lerp(support-shift,clear)
+			angles[i]=lerp_angle(angles[i],lerp_angle(base_angle[i],-.19,step),clear)
+			knee_yaw[i]=lerp_angle(knee_yaw[i],lerp_angle(entry_knee[i],-.12,step),clear)
 	amount=1.-smoothstep(.064,.16,land-brake_extra-balance_extra)
 	if amount<=0.: active=false
 

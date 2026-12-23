@@ -66,6 +66,7 @@ def bind(sleeve_blends):
         bone('Wrist'+suffix,'Arm'+suffix,(sx,1.034,0),(sx,.744,0))
         bone('Hand'+suffix,'Wrist'+suffix,(sx,.744,0),(sx,.655,0))
         bone('Thigh'+suffix,'Hip',(lx,.95,0),(lx,.53,0))
+        bone('Seat'+suffix,'Hip',(lx,.95,0),(lx,.83,0))
         bone('Calf'+suffix,'Thigh'+suffix,(lx,.53,0),(lx,.11,0))
         bone('Shoe'+suffix,'Calf'+suffix,(lx,.11,0),(lx,.041,-.116))
         bone('Toe'+suffix,'Shoe'+suffix,(lx,.041,-.116),(lx,.041,-.215))
@@ -106,7 +107,12 @@ def bind(sleeve_blends):
                         weight(v,prev+side,strength)
                         return
                     t=min(1,max(0,(d-a)/(b-a)))
-                    t=t*t*(3-2*t)
+                    # Ease the last part of the bend into the forearm
+                    # and calf with zero slope and curvature at the end.
+                    if prev in ('Elbow','Knee'):
+                        t=t*t*(6-8*t+3*t*t)
+                    else:
+                        t=t*t*(3-2*t)
                     weight(v,prev if prev=='Hip' else prev+side,(1-t)*strength)
                     weight(v,nxt+side,t*strength)
                     return
@@ -127,7 +133,10 @@ def bind(sleeve_blends):
                             (1.245,'Chest'),(1.375,'Thorax')],strength=1-.84*seam)
                 blend(v,abs(x),[(.13,'Collar'),(.23,'Scapula')],side,.84*seam)
             elif n.startswith('Arm'):
-                blend(v,1.374-z,[(.280,'Arm'),(.34,'Elbow'),(.400,'ForeTwist'),
+                # On the inside the skin must travel further along the
+                # bisector before it can safely follow the flexing limb.
+                band=.077+.027*min(1,max(0,.5+y/.08))
+                blend(v,1.374-z,[(.34-band,'Arm'),(.34,'Elbow'),(.34+1.22*band,'ForeTwist'),
                       (.516,'Pronator')],n[-1])
             elif n.startswith('Wrist'):
                 blend(v,1.374-z,[(.606,'Wrist'),(.663,'Hand')],n[-1])
@@ -136,16 +145,25 @@ def bind(sleeve_blends):
                 # share the load between hips, then follow each thigh
                 # fully at the cuff, even on the inside of the leg.
                 drop=.95-z
-                t=min(1,max(0,(drop-.027)/.148))
-                leg=t*t*(3-2*t)
-                span=max(.0005,.084*(1-t))
+                # Intermediate rotations keep the seat round through
+                # flexion. Share both sides only near the saddle.
+                t=min(1,max(0,(drop-.003)/.184))
+                span=max(.0005,.080*(1-t))
                 right=min(1,max(0,.5+.5*x/span))
-                weight(v,'Hip',1-leg)
-                weight(v,'ThighL',leg*(1-right))
-                weight(v,'ThighR',leg*right)
+                # Overlap the two transitions on the outside of the
+                # leg. At the centre keep at most four influences.
+                overlap=.19*min(1,max(0,(abs(x)-.06)/.04))
+                u=min(1,t/(.5+overlap))
+                vleg=max(0,(t-.5+overlap)/(.5+overlap))
+                hip=1-u*u*(3-2*u)
+                thigh=vleg*vleg*(3-2*vleg)
+                weight(v,'Hip',hip)
+                for side,share in [('L',1-right),('R',right)]:
+                    weight(v,'Seat'+side,share*(1-hip-thigh))
+                    weight(v,'Thigh'+side,share*thigh)
             elif n.startswith('Thigh'):
-                blend(v,.95-z,[(-.065,'Hip'),(.084,'Thigh'),(.35,'Thigh'),
-                                (.42,'Knee'),(.49,'Calf')],n[-1])
+                band=.114+.037*min(1,max(0,.5-y/.114))
+                blend(v,.95-z,[(.42-band,'Thigh'),(.42,'Knee'),(.42+1.22*band,'Calf')],n[-1])
             elif n.startswith('Shoe'):
                 blend(v,y,[(.082,'Shoe'),(.152,'Toe')],n[-1])
             elif n=='Neck':

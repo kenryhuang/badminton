@@ -369,6 +369,10 @@ func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 	var floor_time:=0.
 	var plant_low:=INF
 	var plant_height:=0.
+	var left_support:=Vector3.ZERO
+	var rear_load:=Vector3.ZERO
+	var drop_hip:=Vector3.ZERO
+	var drop_elbow:=Vector3.ZERO
 	for j in 680:
 		advance(1)
 		if jump and not lifted and w.finish>.99 and a.launch_time<-.10:
@@ -382,6 +386,23 @@ func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 			if a.knee_bend>.04: bent=true
 			if a.position.y>.01: lifted=true
 			if not lifted: floor_time+=DT
+			if high:
+				var t:float=a.stroke_time
+				if t<-.22 and t>-.27:
+					left_support=a.to_global(bone("ShoeL"))
+					rear_load=bone("Hip")
+				if absf(t+.10)<DT*.5:
+					drop_hip=bone("Hip")
+					drop_elbow=a.shape.get_bone_global_pose(a.bones.WristR).origin
+				if t>=-.10 and t<=0.:
+					var spine:=bone("Neck")-bone("Hip")
+					check(absf(spine.z)<.055,"clear leaned during pronation")
+					check(absf(bone("CalfL").z-bone("ShoeL").z)<.10,"front shin pitched forward")
+					var elbow:Vector3=a.shape.get_bone_global_pose(a.bones.WristR).origin
+					check(elbow.distance_to(drop_elbow)<.03,"visible elbow moved during clear pronation")
+					var wrist:Vector3=a.shape.get_bone_global_pose(a.bones.HandR).origin
+					check(absf(wrist.x-elbow.x)<.06,"clear forearm flared sideways")
+					check(a.sweet_spot.x<drop_elbow.x+.03,"clear racket swung outside elbow")
 			check((a.position-set_at).slide(Vector3.UP).length()<.002,"drift after right plant")
 		if game.rally: break
 	check(game.rally==1 and game.last_jump==jump,"missing drill contact "+str(i))
@@ -390,6 +411,28 @@ func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 	check(lifted==jump and (not jump or (bent and floor_time>.145)),"jump before plant")
 	if jump and queued: check(plant_height-plant_low>.045,"missing load on final step")
 	check(a.to_global(a.sweet_spot).distance_to(game.start)<.003,"off strings in drill")
+	if high:
+		var hip:=bone("Hip")
+		var head:Vector3=a.shape.get_bone_global_pose(a.bones.Head).origin
+		var contact:Vector3=a.sweet_spot-head
+		check(contact.x>.10 and contact.x<.38 and contact.z>-.25 and contact.z<0.,"clear too far from head")
+		check(drop_elbow.y>head.y+.04,"clear elbow below head at drop")
+		var shoulder:Vector3=a.shape.get_bone_global_pose(a.bones.ArmR).origin
+		var elbow:Vector3=a.shape.get_bone_global_pose(a.bones.WristR).origin
+		var wrist:Vector3=a.shape.get_bone_global_pose(a.bones.HandR).origin
+		var bend:=rad_to_deg((shoulder-elbow).angle_to(wrist-elbow))
+		check(absf(bend-135.)<5.,"visible clear elbow angle %.1f"%bend)
+		check((wrist-elbow).angle_to(Vector3.UP)<deg_to_rad(15.),"clear forearm did not rise vertically")
+		check(rear_load.z>.06 and rear_load.x>.05 and hip.x<0. and hip.z<0.,"missing transfer to left foot")
+		check(hip.y>rear_load.y+.055 and bone("ShoeR").y>.14,"missing rear leg extension")
+		check(hip.distance_to(drop_hip)<.035,"hips surged between drop and contact")
+		var rear:Vector3=a.to_global(bone("ShoeR"))
+		check(rear.z>left_support.z+.26,"rear foot came through before contact")
+		# The automatic return can lift the support once push_at is reached.
+		advance(18)
+		check(a.to_global(bone("ShoeL")).distance_to(left_support)<.01,"left support moved in follow-through")
+		advance(17)
+		check(a.to_global(bone("ShoeR")).z<rear.z-.18,"missing follow-through step")
 	if i<2:
 		var foot:Vector3=a.to_global(bone("ShoeR"))
 		var hip:=bone("Hip")
@@ -742,6 +785,7 @@ func run():
 		finish_drill(0,false,queued)
 		finish_drill(1,false,queued)
 		finish_drill(2,false,queued)
+		finish_drill(2,false,queued,true)
 		finish_drill(2,true,queued)
 		finish_drill(3,false,queued)
 		finish_drill(3,false,queued,true)

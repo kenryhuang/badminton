@@ -28,13 +28,13 @@ c=Matrix.Rotation(math.pi/2,3,'X')
 ci=c.transposed()
 rest=grip.matrix_local.to_3x3()
 racket.matrix_basis=Matrix.Translation((0,-grip.length,0)) @ (rest.transposed() @ c @ Quaternion(data['grip']).to_matrix() @ ci).to_4x4()
-assert len(bones)==38
+assert len(bones)==40
 assert all(1<=len(v.groups)<=4 for v in body.data.vertices)
 weighted={body.vertex_groups[g.group].name for v in body.data.vertices for g in v.groups if g.weight>0}
 assert weighted==set(bones.keys()),set(bones.keys())-weighted
 assert set(data['names'])==set(bones.keys())
 assert all(abs(sum(g.weight for g in v.groups)-1)<.0001 for v in body.data.vertices)
-for n in ['Elbow','Knee','ForeTwist','Scapula','Deltoid','UpperTwist','Pronator','Toe']:
+for n in ['Elbow','Knee','ForeTwist','Scapula','Deltoid','UpperTwist','Pronator','Toe','Seat']:
     for side in 'LR':
         group=body.vertex_groups[n+side].index
         assert any(any(g.group==group and .01<g.weight<.99 for g in v.groups) for v in body.data.vertices)

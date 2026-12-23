@@ -162,14 +162,17 @@ static func held(upper:Vector3,fore:Vector3,back:Vector3,tilt:float,turn:float)-
 # If the feed is too deep, pitch that plane just enough to reach it.
 const ELBOW_LEAD=.078
 const SET_REACH=1.10
-static func forehand_impact(line:Vector3)->Chain:
+static func forehand_impact(line:Vector3,clear:=0.)->Chain:
 	var d:=line.length()
 	if d<.78:
 		var short:=impact(line,1,OVERHEAD)
 		align_contact(short,Vector3.BACK)
 		return short
 	var axis:=line/d
-	var lead:=minf(ELBOW_LEAD,sqrt(maxf(.0001,(UPPER+FOREARM+LENGTH-d)*.82)))
+	# An upright clear reaches forward with the elbow. Keep the forearm
+	# and racket in the plane of the strings at contact.
+	var forward:=lerpf(ELBOW_LEAD,clampf(-line.z,0.,.245),clear)
+	var lead:=minf(forward,sqrt(maxf(.0001,(UPPER+FOREARM+LENGTH-d)*.82)))
 	var reach:=sqrt(d*d-lead*lead)
 	var flat:=line.slide(Vector3.BACK)
 	if flat.is_zero_approx(): flat=Vector3.UP
@@ -178,7 +181,10 @@ static func forehand_impact(line:Vector3)->Chain:
 	var arm:=sqrt(UPPER*UPPER-lead*lead)
 	# Keep the elbow outside the line of extension through the hit.
 	# Collapse this offset only at the limit of the available reach.
-	var flare:=.335*(1.-smoothstep(SET_REACH,1.21,d))
+	# The forward component already bends the arm out of the string
+	# plane. Solve the remaining angle in that plane for a 135° elbow.
+	var bend:=acos(minf(1.,cos(PI/4.)*UPPER/arm))
+	var flare:=lerpf(.335,bend,clear)*(1.-smoothstep(SET_REACH,1.21,d))
 	var side:=arm*sin(flare)
 	var along:=arm*cos(flare)+FOREARM
 	var span:=Vector2(side,along).length()
@@ -189,8 +195,11 @@ static func forehand_impact(line:Vector3)->Chain:
 	return Chain.new(upper,fore,line-upper-fore*FOREARM,0.)
 
 # All overhead forehands use the same joint order, including jump smashes.
-static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:float)->Chain:
+static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:float,clear:=0.)->Chain:
 	var drop_u:=Vector3(.46,.84,-.29).normalized()
+	# Set the upper arm at the drop. The forearm then rotates about
+	# this elbow all the way through the square contact and turnover.
+	if clear>0.: drop_u=drop_u.slerp(hit.upper,clear*smoothstep(-.15,-.10,t))
 	var drop_f:=Vector3(0,.26,.966).normalized()
 	var cock:=deg_to_rad(82.)
 	if t<-.10:
@@ -217,7 +226,8 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 		var spin:=start.signed_angle_to(end,f)
 		var u:=1.+t/.10
 		var roll:=spin*(.13*reach+.87*pow(u,6.1))
-		var open:=lerpf(cock,tilt,smoothstep(-.042,0.,t))
+		# Uncock in the vertical plane before the final axial turn.
+		var open:=lerpf(cock,tilt,smoothstep(-.042-.003*clear,-.005*clear,t))
 		return held(upper,f,start,open,roll)
 
 	# Continue through the shuttle on the racket side. Turn the palm

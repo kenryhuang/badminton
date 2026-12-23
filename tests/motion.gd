@@ -31,6 +31,29 @@ func check_guard(player,label:String):
 	check(grip.basis.z.x>.9 and absf(grip.basis.z.z)<.15,"guard palm should face inward")
 	check_grip(player,grip.basis)
 
+func check_skin(player):
+	var rig:Skeleton3D=player.rig
+	var shape:Skeleton3D=player.shape
+	var ids:Dictionary=player.bones
+	var hip:Basis=rig.get_bone_global_pose(ids.Hip).basis*player.rest[ids.Hip].transposed()
+	for side in ["L","R"]:
+		var t:int=ids["Thigh"+side]
+		var s:int=ids["Seat"+side]
+		var thigh:Basis=rig.get_bone_global_pose(t).basis*player.rest[t].transposed()
+		var seat:Basis=rig.get_bone_global_pose(s).basis*player.rest[s].transposed()
+		check(seat.y.distance_to((hip.y+thigh.y).normalized())<.001,"seat must bisect hip flexion")
+		check(shape.get_bone_global_pose(s).origin.distance_to(shape.get_bone_global_pose(t).origin)<.001,"seat lost hip socket")
+		for chain in [["Arm","Wrist","Hand","Elbow"],["Thigh","Calf","Shoe","Knee"]]:
+			var start:=shape.get_bone_global_pose(ids[chain[0]+side]).origin
+			var joint:=shape.get_bone_global_pose(ids[chain[1]+side]).origin
+			var end:=shape.get_bone_global_pose(ids[chain[2]+side]).origin
+			var helper:=shape.get_bone_global_pose(ids[chain[3]+side])
+			var inside:=(start-joint).normalized()+(end-joint).normalized()
+			var shift:=helper.origin-joint
+			check(helper.basis.determinant()>0. and shift.length()<.07,"invalid bend correction")
+			if inside.length()>1.:
+				check(shift.dot(inside.normalized())>.004,"bend must fill the inside of the joint")
+
 func check_overhead_turn(player,j:int):
 	var rig:Skeleton3D=player.rig
 	var line:=rig.get_bone_global_pose(player.bones["ArmR"]).origin-rig.get_bone_global_pose(player.bones["ArmL"]).origin
@@ -236,9 +259,9 @@ func run_test():
 		var player=Player.new(team)
 		root.add_child(player)
 		var rig:Skeleton3D=player.rig
-		check(rig.get_bone_count()==38,"rig size")
+		check(rig.get_bone_count()==40,"rig size")
 		for side in ["L","R"]:
-			for joint in ["Elbow","Knee","ForeTwist","UpperTwist","Deltoid","Pronator","Toe","Scapula"]:
+			for joint in ["Elbow","Knee","ForeTwist","UpperTwist","Deltoid","Pronator","Toe","Scapula","Seat"]:
 				check(rig.find_bone(joint+side)>=0,"missing deform bone "+joint+side)
 		for service in [false,true]:
 			player.reset_motion()
@@ -265,6 +288,7 @@ func run_test():
 					if j<0: player.prepare(world,h,-STEP*j,shot,.78,true,outgoing)
 					if j==0: player.strike(world,h,shot,.78,outgoing)
 					player.pose(STEP)
+					if j in [-35,0,30]: check_skin(player)
 					if h==1 and shot in [F.CLEAR,F.FLAT_CLEAR,F.SMASH]: check_overhead_turn(player,j)
 					var socket:=rig.get_bone_global_pose(rig.find_bone("Grip"))
 					var id:int=player.bones["HandR"]

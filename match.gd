@@ -105,6 +105,7 @@ var expected_velocity:=Vector3.ZERO
 var planned_hand:=FOREHAND
 var locked_hand:=0
 var candidates:Array=[]
+var clear_samples:Array=[]
 var drive_samples:Array=[]
 var defense_samples:Array=[]
 var incoming_smash:=false
@@ -966,6 +967,15 @@ func plan_running_contact(index:int)->bool:
 		if best.ok and (top.is_empty() or best.score>top.score): top=best
 	if index==0: approach_options=options
 	if top.is_empty(): return false
+	# Choose the route before refining the last step. When there is
+	# time to set up, leave the shuttle above the racket shoulder even
+	# if the shot key comes after the plant. Keep late pickups unchanged.
+	if index==0 and top.mode==0 and not jump_order and slot in [-1,F.HIGH_CLEAR_SLOT]:
+		var closer:=Athlete.Footwork.flat(top.point)-Vector3(.24,0.,-.30)
+		var extra:=approach_time(a,start_pos.distance_to(closer),speed)
+		extra-=approach_time(a,start_pos.distance_to(top.mark),speed)
+		if top.eta>=top.need+.10+maxf(extra,0.) and absf(closer.x)<=2.76 and closer.z>=.62:
+			top.mark=closer
 	for choice in options:
 		choice.chosen=choice.mode==top.mode
 		if choice.ok and not choice.chosen:
@@ -1223,6 +1233,7 @@ func play_drill_shot():
 		planned_hand=a.hand
 		locked_hand=a.hand
 		slot=(4 if rear else 1) if drill_choice==KEY_SPACE else SLOTS.find(drill_choice)
+		if rear: refine_clear_contact()
 		drill_playing=true
 		if rear and slot==4: request_jump()
 		return
@@ -2052,6 +2063,7 @@ func plan(incoming_kind:=-1):
 	reading_return=receiver==1
 	ai_choice=[]
 	candidates.clear()
+	clear_samples.clear()
 	defense_samples.clear()
 	# Direct feeds have no stroke metadata. Match play also rules out
 	# drops and high clears that start fast but give time to run.
@@ -2068,10 +2080,16 @@ func plan(incoming_kind:=-1):
 	rear_points.clear()
 	var samples=[]
 	var step:=0
+	var clear_ceiling:=NORMAL_REACH+height_delta(0)
 	# Keep the same low-ball samples even if M changes during the flight.
 	while not (ghost.landed or ghost.hit_net) and ghost.elapsed<5:
 		ghost.step()
 		step+=1
+		# A grounded clear can meet the descending shuttle between two
+		# ordinary 60 Hz samples. Keep the actual last few reachable ticks.
+		if receiver==0 and ghost.v.y<0. and ghost.p.z>=2.18:
+			var gap:float=clear_ceiling-ghost.p.y
+			if gap>=0. and gap<.10: clear_samples.append([ghost.p,ghost.v,ghost.elapsed])
 		# A short rear jump may take the shuttle a little lower to leave
 		# time to turn. Keep the full flight resolution for this choice.
 		if receiver==0 and ghost.v.y<0. and ghost.p.z>=2.18 and ghost.p.y>=jump_base(0)+.19 and ghost.p.y<=JUMP_REACH+height_delta(0):
@@ -2624,6 +2642,20 @@ func timing_reachable(sample:Array,index:=0)->bool:
 		travel=Athlete.Footwork.flat(destination-a.position)
 	return a.inside_radius(a.contact_offset(p,landing,eta,travel))
 
+func refine_clear_contact():
+	if slot!=F.HIGH_CLEAR_SLOT or jump_order or round_head or locked_hand!=FOREHAND: return
+	var a=players[0]
+	if not a.footwork.rear_forehand or intercept.y<jump_base(0)-.10: return
+	# Only refine within the existing sample interval. Above 2.56 m
+	# the standing rig would need to extend the elbow to reach higher.
+	for sample in clear_samples:
+		if sample[2]>=meet: break
+		if sample[0].y>2.56: continue
+		if meet-sample[2]>4.*F.DT or not timing_reachable(sample): continue
+		if sample[2]-ball.elapsed-delay<maxf(Athlete.SWING_LEAD,time_to_plant()+.14): continue
+		set_contact(sample)
+		return
+
 func drive_contact(index:int)->Array:
 	var best:=[]
 	var error:=INF
@@ -2647,6 +2679,7 @@ func plan_timing():
 	if slot<0 or jump_order or waiting_to_land or (split_only and not multi) or sound_sent: return
 	if on_route() and players[0].footwork.defense: return
 	timing_default=[intercept,expected_velocity,meet]
+	refine_clear_contact()
 	# Keep the three manual height choices independent of the default
 	# drive point, which can be well below all three overhead samples.
 	var drive_planned:=false

@@ -367,9 +367,7 @@ func push_off(a,rig:Skeleton3D,side:String):
 	thigh=Basis(Quaternion((knee-top).normalized(),(joint-top).normalized()))*thigh
 	shin=Basis(Quaternion((ankle-knee).normalized(),(goal-joint).normalized()))*shin
 	a.absolute[a.bones.Hip]=rig.get_bone_global_pose(a.bones.Hip).basis
-	a.orient("Thigh"+side,thigh)
-	a.orient("Knee"+side,a.bend_frame(thigh,shin))
-	a.orient("Calf"+side,shin)
+	a.skin_leg(side,thigh,shin)
 	a.orient("Shoe"+side,shoe)
 	a.orient("Toe"+side,shoe)
 
@@ -433,9 +431,7 @@ func apply(a):
 			ankle.y=support
 		var thigh:Basis=a.down_axis(knee-top)*turn
 		var shin:Basis=a.down_axis(ankle-knee)*turn
-		a.orient("Thigh"+suffix,thigh)
-		a.orient("Knee"+suffix,a.bend_frame(thigh,shin))
-		a.orient("Calf"+suffix,shin)
+		a.skin_leg(suffix,thigh,shin)
 		var shoe:=turn*Basis(Vector3.RIGHT,-toe_down)
 		a.orient("Shoe"+suffix,shoe)
 		a.orient("Toe"+suffix,shoe)

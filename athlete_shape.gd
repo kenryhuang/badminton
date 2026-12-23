@@ -87,6 +87,18 @@ func turn_to(from:Vector3,to:Vector3)->Basis:
 	if from.length_squared()<.000001 or to.length_squared()<.000001: return Basis.IDENTITY
 	return Basis(Quaternion(from.normalized(),to.normalized()))
 
+# Restore volume on the compressed side of a bend. Expand from the
+# outside of the joint so the bony tip stays on its original arc.
+func fit_bend(id:int,start:Vector3,joint:Vector3,end:Vector3,turn:Basis,width:float,length:float,radius:float):
+	var frame:=turn*original[id].basis
+	var inside:=(start-joint).normalized()+(end-joint).normalized()
+	var flex:=frame.transposed()*inside
+	var amount:=.12+.021*flex.length_squared()
+	var fill:=amount*flex.length_squared()
+	var offset:=inside.normalized()*radius*width*fill
+	var size:=Vector3(width*(1.+amount*flex.x*flex.x),length*(1.-.88*fill),width*(1.+amount*flex.z*flex.z))
+	put(id,joint+offset,size,turn)
+
 func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 	var t:int=ids["Thigh"+side]
 	var c:int=ids["Calf"+side]
@@ -115,9 +127,12 @@ func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 	var thigh:=turn_to(knee-root,joint-start)
 	var shin:=turn_to(ankle-knee,plant-joint)
 	var width:=lerpf(1.,girth,.84)
-	put(t,start,Vector3(width,start.distance_to(joint)/.42,girth),thigh)
+	var thigh_size:=Vector3(width,start.distance_to(joint)/.42,girth)
+	put(t,start,thigh_size,thigh)
+	# Keep the half-angle support centred on the fitted hip socket.
+	put(ids["Seat"+side],start,Vector3(waist,trunk,waist).lerp(thigh_size,.5),pelvis.slerp(thigh,.5))
 	put(c,joint,Vector3(width,joint.distance_to(plant)/.42,width),shin)
-	put(ids["Knee"+side],joint,Vector3.ONE*lerpf(1.,width,.62),thigh.slerp(shin,.5))
+	fit_bend(ids["Knee"+side],start,joint,plant,thigh.slerp(shin,.5),lerpf(1.,width,.62),leg_scale,.066)
 	var toe:int=ids["Toe"+side]
 	if cross_pose==null or (cross_pose.yaw[i]==0. and cross_pose.tuck[i]==0. and plant==ankle):
 		set_bone_pose(foot,original[foot])
@@ -126,7 +141,7 @@ func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 	put(foot,plant,Vector3.ONE,shoe_turn)
 	put(toe,plant+shoe_turn*(original[toe].origin-ankle),Vector3.ONE,shoe_turn)
 
-func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.):
+func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.,elbow_hold:=0.):
 	var collar:int=ids["Collar"+side]
 	var blade:int=ids["Scapula"+side]
 	var arm:int=ids["Arm"+side]
@@ -145,6 +160,19 @@ func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.):
 		if dive_mix<1.:
 			var fitted:=hinge(root,elbow,wrist,shoulder,end,UPPER*arm_scale,LOWER*arm_scale)
 			joint=fitted.lerp(joint,dive_mix)
+			if elbow_hold>0.:
+				# During the clear, fit from the pinned wrist back to the
+				# raised elbow. Absorb differences in span at the shoulder.
+				var pivot:=elbow+Vector3(.35,.93,.78)*LOWER*(1.-arm_scale)
+				var fixed:=end+(pivot-end).normalized()*LOWER*arm_scale
+				joint=end+(joint-end).slerp(fixed-end,elbow_hold)
+				# Transport both segments through the same change of axis
+				# so fitting a different wingspan preserves the elbow angle.
+				var axis:=turn_to(wrist-elbow,end-joint)
+				var upper_arm:Vector3=(shoulder-joint).normalized().slerp(axis*(root-elbow).normalized(),elbow_hold)
+				var offset:=joint+upper_arm*UPPER*arm_scale-shoulder
+				shoulder+=offset
+				extra+=offset
 	var upper:=turn_to(elbow-root,joint-shoulder)
 	var lower:=turn_to(wrist-elbow,end-joint)
 	var upper_size:=Vector3(girth,shoulder.distance_to(joint)/UPPER,girth)
@@ -156,7 +184,7 @@ func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.):
 	put(arm,shoulder,upper_size,upper)
 	put(ids["UpperTwist"+side],shoulder,upper_size,upper)
 	put(ids["Deltoid"+side],shoulder,upper_size,Basis.IDENTITY.slerp(upper,.5))
-	put(ids["Elbow"+side],joint,Vector3.ONE*lerpf(1.,girth,.70),upper.slerp(lower,.5))
+	fit_bend(ids["Elbow"+side],shoulder,joint,end,upper.slerp(lower,.5),lerpf(1.,girth,.70),arm_scale,.045)
 	put(fore,joint,lower_size,lower)
 	put(ids["ForeTwist"+side],joint,lower_size,lower)
 	put(ids["Pronator"+side],joint,lower_size,lower)
@@ -181,7 +209,7 @@ func balanced_hip(hip:Vector3,old_hip:Vector3,pelvis:Basis)->Vector3:
 		correction+=delta.normalized()*yield_amount
 	return centre+correction*leg_scale*cross_pose.chasse_flex
 
-func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null):
+func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null,elbow_hold:=0.):
 	cross_pose=crossing
 	for i in original.size(): original[i]=source.get_bone_global_pose(i)
 	var old_hip:=original[ids.Hip].origin
@@ -237,4 +265,4 @@ func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null):
 	fit_leg("L",support,pelvis)
 	fit_leg("R",support,pelvis)
 	fit_arm("L",centre+extend*.52,Vector3.ZERO,false)
-	fit_arm("R",centre+extend*.52,extend*.48,pin_grip,dive_mix)
+	fit_arm("R",centre+extend*.52,extend*.48,pin_grip,dive_mix,elbow_hold)

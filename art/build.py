@@ -60,6 +60,19 @@ def loft(p,sections,c,n=16,shape=None):
                 faces.append((k,h,h+n,k+n))
     faces.extend([tuple(reversed(range(n))),tuple(range(len(pts)-n,len(pts)))])
     add(pts,faces,c)
+
+def muscle(sections,skin,shape):
+    # Interpolate the longitudinal profile before skinning. Extra loops
+    # can take their own bend weights instead of spanning the joint.
+    rows=[(*r,0,0) if len(r)==3 else r for r in sections]
+    refined=[]
+    for i,(a,b) in enumerate(zip(rows,rows[1:])):
+        prev=rows[max(i-1,0)]
+        nxt=rows[min(i+2,len(rows)-1)]
+        refined.append(a)
+        refined.append(tuple((9*(u+v)-p-q)/16 for p,u,v,q in zip(prev,a,b,nxt)))
+    loft((0,0,0),refined+[rows[-1]],skin,32,shape)
+
 def ell(p,s,c,n=14):
     x,y,z=s
     loft(p,[(y*sin(a*pi/8),x*max(.015,cos(a*pi/8)),z*max(.015,cos(a*pi/8))) for a in range(-4,5)],c,n)
@@ -367,14 +380,14 @@ def shorts_mesh(base,shade):
             F.append(quad if side>0 else quad[::-1])
             C.append(shade if hem else base if len(top)==32 and i==8 else dark)
     ring=[]
-    for drop,w,d,offset in [(-.012,.165,.111,.003),(.025,.178,.12,.006),
-                             (.052,.188,.127,.009),(.080,.197,.128,.010)]:
+    for drop,w,d,offset in [(-.012,.165,.111,.003),(.018,.179,.119,.006),
+                             (.048,.192,.126,.009),(.080,.199,.128,.011)]:
         row=[]
         for i in range(48):
             a=i*pi/24
             x=w*sin(a)
             rear=max(0,cos(a))
-            z=offset+d*cos(a)+.014*rear*bulge(abs(x),.097,.055)
+            z=offset+d*cos(a)+.021*rear*bulge(abs(x),.091,.063)
             row.append(vertex(x,-drop-.026*rear**4*(drop/.08)**2,z))
         if ring: strip(ring,row)
         ring=row
@@ -384,13 +397,16 @@ def shorts_mesh(base,shade):
         bridge.append(vertex(0,-.080-.026*t-.037*sin(pi*t),.010-.128*cos(pi*t)))
     for s in (-1,1):
         top=[ring[s*i] for i in range(25)]+bridge
-        for drop,w,d,offset in [(.121,.101,.121,.010),(.155,.103,.119,.006),
-                                 (.181,.104,.116,.002),(.205,.104,.115,0),
-                                 (.222,.105,.116,0)]:
+        # Taper into the quadriceps, then turn the fabric under the
+        # opening. The return sits inside the upper leg even from below.
+        for drop,w,d,offset in [(.118,.102,.127,.009),(.154,.103,.119,.004),
+                                 (.181,.101,.112,0),(.203,.099,.108,-.002),
+                                 (.216,.099,.108,-.002),(.220,.098,.107,-.002),
+                                 (.221,.094,.103,-.002),(.218,.086,.093,-.002)]:
             row=[]
             for i in range(32):
                 a=(i-4)*pi/16
-                x=.106+w*sin(a)
+                x=.104+w*sin(a)
                 y=-drop+.016*max(0,sin(a))**3*bulge(drop,.22,.058)
                 # Follow the seat into the back of each thigh. Lower
                 # the inner seam gradually as it leaves the shared saddle.
@@ -398,7 +414,11 @@ def shorts_mesh(base,shade):
                 row.append(vertex(s*x,y,offset+d*cos(a)))
             strip(top,row,s,drop>.21)
             top=row
-    finish('Hip')
+    shorts=finish('Hip')
+    bpy.context.view_layer.objects.active=shorts
+    surface=shorts.modifiers.new('Seat and rolled hems','SUBSURF')
+    surface.levels=1
+    bpy.ops.object.modifier_apply(modifier=surface.name)
 
 def export(name):
     if '--court' not in sys.argv or name=='court':
@@ -419,22 +439,25 @@ for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','
             back=max(0,-z/.055)
             z+=.007*front*bulge(y,.212,.043)*bulge(x,-s*.010,.031)
             z-=.006*back*bulge(y,.180,.058)*bulge(x,s*.012,.037)
-            z-=.006*back*bulge(y,.341,.018)*bulge(x,0,.019)
-            x+=s*.004*bulge(y,.415,.050)*bulge(x,s*.039,.016)
+            z-=.005*back*bulge(y,.341,.024)*bulge(x,0,.022)
+            # Brachialis runs past the biceps into the outer forearm.
+            x+=s*.0025*bulge(y,.366,.082)*bulge(x,s*.039,.024)
+            z+=.003*front*bulge(y,.301,.044)*bulge(x,-s*.019,.024)
+            z+=front*(.004*bulge(y,.304,.023)+.0018*bulge(y,.377,.036))
             return x,y,z
-        loft((0,0,0),[
+        muscle([
             (.112,.052,.054),(.125,.055,.058),
             (.148,.056,.058),(.166,.055,.058),
             (.188,.054,.058),(.207,.053,.057,0,.002),
             (.224,.049,.054,0,.003),(.244,.047,.052,0,.003),
-            (.266,.044,.047,0,.002),(.287,.040,.042),
-            (.304,.038,.038,0,-.002),(.316,.039,.036,0,-.004),
-            (.329,.041,.036,0,-.005),(.340,.042,.036,0,-.006),
-            (.351,.041,.037,0,-.005),(.364,.041,.040,0,-.002),
-            (.380,.042,.043),(.399,.044,.046,0,.002),
-            (.418,.044,.047,0,.003),(.438,.043,.047,0,.003),
-            (.458,.041,.045,0,.003),(.485,.038,.042,0,.002),
-            (.508,.035,.038),(.533,.032,.034),(.561,.030,.030)],skin,32,arm)
+            (.266,.045,.049,0,.002),(.287,.043,.046,0,.001),
+            (.304,.042,.044),(.316,.042,.043,0,-.001),
+            (.329,.043,.042,0,-.002),(.340,.043,.042,0,-.002),
+            (.351,.0425,.0425,0,-.001),(.364,.0424,.043),
+            (.380,.0425,.0438,0,.0007),(.399,.0425,.0445,0,.0013),
+            (.418,.042,.0446,0,.0016),(.438,.041,.044,0,.0017),
+            (.458,.0395,.0427,0,.0015),(.485,.037,.040,0,.001),
+            (.508,.0345,.037,0,.0005),(.533,.032,.0336),(.561,.030,.030)],skin,arm)
         finish('Arm'+side)
         loft((0,0,0),[(.196,.032,.034),(.227,.029,.028),(.259,.029,.025),
                        (.278,.030,.024),(.289,.031,.025),(.308,.030,.026)],skin,24)
@@ -471,24 +494,25 @@ for j,(base,accent,shade) in enumerate([('0988FC','50F5FF','0948B8'),('FF483D','
             outer=bulge(x,s*.055,.040)
             z+=max(0,z/.08)*(.009*inner*bulge(y,.348,.034)
                 +.008*outer*bulge(y,.275,.063)
-                +.009*bulge(x,0,.030)*bulge(y,.405,.021))
-            z-=max(0,-z/.07)*(.008*inner*bulge(y,.538,.038)
-                +.005*outer*bulge(y,.512,.046))
+                +.010*bulge(x,0,.034)*bulge(y,.404,.027))
+            z-=max(0,-z/.07)*(.0035*inner*bulge(y,.524,.066)
+                +.0025*outer*bulge(y,.507,.070)
+                +.004*bulge(y,.358,.035)+.002*bulge(y,.457,.046))
             return x,y,z
-        loft((0,0,0),[
-            (.175,.084,.092,-s*.010,0),(.191,.089,.098,-s*.009,.003),
-            (.223,.087,.095,-s*.008,.005),(.258,.083,.091,-s*.006,.006),
-            (.280,.079,.086,-s*.005,.006),(.304,.074,.080,-s*.004,.006),
+        muscle([
+            (.163,.089,.096,-s*.005,0),(.184,.094,.101,-s*.005,.002),
+            (.211,.093,.099,-s*.005,.003),(.235,.090,.097,-s*.005,.004),
+            (.258,.086,.092,-s*.005,.005),(.280,.081,.087,-s*.005,.006),(.304,.075,.081,-s*.004,.006),
             (.325,.069,.075,-s*.003,.005),(.342,.066,.070,-s*.003,.005),
-            (.358,.062,.065,-s*.002,.005),(.373,.059,.061,0,.005),
-            (.388,.058,.059,0,.006),(.400,.058,.059,0,.007),
-            (.411,.057,.058,0,.007),(.424,.055,.056,0,.005),
-            (.439,.054,.055,0,.001),(.454,.054,.056,0,-.002),
-            (.476,.056,.060,0,-.008),(.495,.058,.064,0,-.012),
-            (.517,.059,.067,-s*.002,-.015),(.541,.058,.066,-s*.003,-.016),
-            (.563,.055,.061,-s*.003,-.015),(.586,.051,.056,-s*.002,-.014),
-            (.606,.047,.051,0,-.013),(.632,.042,.046,0,-.010),
-            (.655,.039,.042,0,-.009),(.680,.036,.039,0,-.007)],skin,32,leg)
+            (.358,.064,.068,-s*.002,.005),(.373,.062,.065,-s*.001,.004),
+            (.388,.061,.063,0,.004),(.400,.061,.062,0,.004),
+            (.411,.061,.062,0,.003),(.424,.060,.061,0,.001),
+            (.439,.0585,.061,0,-.002),(.454,.0576,.061,0,-.0045),
+            (.476,.057,.0615,-s*.0005,-.0075),(.495,.0567,.062,-s*.001,-.0095),
+            (.517,.056,.062,-s*.0015,-.011),(.541,.0546,.0605,-s*.002,-.012),
+            (.563,.0524,.0578,-s*.002,-.0125),(.586,.0496,.0544,-s*.0015,-.0124),
+            (.606,.0465,.0508,-s*.0008,-.0117),(.632,.0423,.046,0,-.010),
+            (.655,.039,.042,0,-.009),(.680,.036,.039,0,-.007)],skin,leg)
         finish('Thigh'+side)
         # Taper the sock into the Achilles and flare over the ankle.
         loft((0,0,0),[(.229,.046,.051,0,-.010),(.249,.044,.047,0,-.009),
