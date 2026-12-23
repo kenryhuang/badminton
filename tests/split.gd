@@ -405,11 +405,20 @@ func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 				carry_depth=grip.z
 			if carry_depth!=-INF and a.stroke_time>-.44:
 				check(grip.z>carry_depth-.025 and grip.z<carry_depth+.12,"extra backswing during guard lift")
-		if jump and not lifted and w.finish>.99 and a.launch_time<-.10:
+		# A queued jump used to stand up during the last shoe swing,
+		# before the old fully-planted check started sampling.
+		if jump and not lifted and w.finish>(.28 if queued else .99) and a.launch_time<-.10:
 			var height:=bone("Hip").y
 			if plant_low==INF: plant_height=height
 			plant_low=minf(plant_low,height)
 			check(height<plant_low+.005,"second dip between confirmation step and jump")
+			var right:Vector3=a.shape.get_bone_global_pose(a.bones.ArmR).origin
+			var left:Vector3=a.shape.get_bone_global_pose(a.bones.ArmL).origin
+			var across:=(right-left).slide(Vector3.UP).normalized()
+			var hand:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).origin
+			var free:Vector3=a.shape.get_bone_global_pose(a.bones.HandL).origin
+			check(hand.z>right.z+.06 and (hand-right).dot(across)>.14,"jump reset the racket guard")
+			check((left-free).dot(across)>.14,"jump folded the free arm")
 		if game.drill_playing:
 			check(a.footwork==w,"shot restarted split")
 			if set_at==Vector3.ZERO: set_at=a.position

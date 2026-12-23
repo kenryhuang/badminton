@@ -213,12 +213,14 @@ func jump_pose(height:float,time_from_apex:float)->float:
 
 # Approach and takeoff share one compression, even when a high clear
 # leaves a long wait between the right shoe landing and the upward drive.
-func rear_jump_height()->float:
+func planted_jump_height()->float:
 	var entry:=footwork.jump_plant_height
 	var settle:=smoothstep(0.,.32,footwork.age-footwork.jump_plant_age)
 	# As the pelvis turns off the right leg, keep that knee loaded.
 	var start:=entry-.005*settle-.017*launch_weight
-	var bottom:=minf(.776,entry-.022)
+	# A late order can start from an already flexed leg. Shorten the
+	# dip there rather than rising to the height of an early plant.
+	var bottom:=start-lerpf(.022,.068,smoothstep(.76,.85,entry))
 	var loaded:=lerpf(start,bottom,smoothstep(LOAD_START,PUSH_START,launch_time))
 	if footwork.malay_jump:
 		# A late pivot may plant partway through the normal load window.
@@ -850,7 +852,14 @@ func standing_pose(dt:float,jump_planned:bool):
 		goal=0. # Let the stride finish placing the right shoe.
 	elif rear_step:
 		goal=minf(goal,footwork.finish)
-	if not jump_step: footwork.jump_plant_height=0.
+	var set_smash:=smash and jump_planned and not follow and not footwork.china_jump
+	var standing_load:=set_smash and not rear_step and raising and launch_time<0.
+	if standing_load and footwork.jump_plant_height==0.:
+		# A stationary jump starts at the current hip height, even when
+		# the command arrives after the racket has already been raised.
+		footwork.jump_plant_height=rig.get_bone_pose_position(bones["Hip"]).y
+		footwork.jump_plant_age=footwork.age
+	if not jump_step and not standing_load: footwork.jump_plant_height=0.
 	launch_weight=move_toward(launch_weight,goal,dt*10.)
 	var jump_legs:=launch_weight
 	if follow: jump_legs=1.-smoothstep(.42,.51,strike_age) if landing_span>0. and h>0 else 0.
@@ -900,6 +909,11 @@ func standing_pose(dt:float,jump_planned:bool):
 	# Let the hips unwind first, keeping the hitting shoulder behind
 	# until the elbow comes up. Do not lock the chest after impact.
 	if smash:
+		# Keep the side-on guard while the leg solver takes over from
+		# the last step. Release the shoulders only on the way up.
+		if set_smash and rear_step and raising:
+			var hold:=1.-smoothstep(PUSH_START,.070,launch_time)
+			chest_set=lerp_angle(chest_set,-deg_to_rad(80. if footwork.left_cross else 72.),hold)
 		var uncoil:=lerpf(smoothstep(-.199,-.051,t),smoothstep(-.211,-.042,t),smash_air)
 		var turn:=smoothstep(-.02,.168,t)
 		yaw=lerpf(chest_set,.266*weight,uncoil)+.50*turn*weight
@@ -1144,15 +1158,15 @@ func standing_pose(dt:float,jump_planned:bool):
 			var set_right:=footwork.finish*foot_mix*(1.-smoothstep(-.30,-.13,t))
 			hip.x=lerpf(hip.x,.094,set_right)
 			hip.z=lerpf(hip.z,.093,set_right)
-		if jump_step and footwork.finish>0. and footwork.jump_plant_height==0.:
-			# Carry the last stride over the support leg while the right
-			# shoe is swinging. A late order must not stand the player up.
+		if jump_step and footwork.jump_plant_height==0.:
+			# Carry the height of the last travelling stride into the
+			# plant. Once the final shoe swings, only allow compression.
 			var previous:=rig.get_bone_pose_position(bones["Hip"]).y
-			var carry:=smoothstep(0.,.55,footwork.finish)
-			hip.y=lerpf(hip.y,minf(.868,previous+dt*1.4),carry)
-			if footwork.finish>.85 and footwork.shoes[1].y<=Footwork.FLOOR+.002:
-				footwork.jump_plant_height=previous
-				footwork.jump_plant_age=footwork.age
+			var travel:=footwork.distance/maxf(.01,footwork.length)
+			var carry:=smoothstep(.42,.70,travel)
+			hip.y=lerpf(hip.y,.868,carry)
+			if carry>0.:
+				hip.y=minf(hip.y,previous+dt*1.1)
 		var forward:=footwork.lunge*foot_mix
 		if forward>0.:
 			var heading:=footwork.defense_heading() if footwork.defense else Footwork.yaw(footwork.reach)
@@ -1210,6 +1224,12 @@ func standing_pose(dt:float,jump_planned:bool):
 			var soften:=maxf(0.,.056-absf(hip.y-ceiling))
 			var height:=minf(hip.y,ceiling)-soften*soften/(4.*.056)
 			hip.y=lerpf(hip.y,height,foot_mix)
+		if jump_step and footwork.finish>0. and footwork.jump_plant_height==0.:
+			var previous:=rig.get_bone_pose_position(bones["Hip"]).y
+			hip.y=minf(hip.y,previous)
+			if footwork.finish>.85 and footwork.shoes[1].y<=Footwork.FLOOR+.002:
+				footwork.jump_plant_height=hip.y
+				footwork.jump_plant_age=footwork.age
 	# Open the chest over the lunge without moving the planted feet.
 	if side_drive:
 		var close:=smoothstep(-.114,-.048,t)*(1.-smoothstep(.061,.248,t))
@@ -1278,7 +1298,7 @@ func standing_pose(dt:float,jump_planned:bool):
 			var plant_load:=launch_weight*(1.-smoothstep(.0,.13,launch_time))
 			var flex:=knee_bend/LOAD_DEPTH
 			var push:=smoothstep(PUSH_START,0.,launch_time)
-			if not jump_step:
+			if not jump_step and not standing_load:
 				hip.y=lerpf(hip.y,.883-knee_bend+.026*push,plant_load)
 			hip.x=lerpf(hip.x,weight_offset.x+.014+.011*flex,plant_load)
 			hip.z=lerpf(hip.z,weight_offset.z+.014+.045*flex,plant_load)
@@ -1290,8 +1310,8 @@ func standing_pose(dt:float,jump_planned:bool):
 			hip.z-=.033*open*launch_weight
 		hip.z-=.062*bow
 		hip.y+=.059*bow
-		if jump_step and footwork.jump_plant_height>0.:
-			hip.y=rear_jump_height()
+		if (jump_step or standing_load) and footwork.jump_plant_height>0.:
+			hip.y=planted_jump_height()
 		pelvis_yaw+=.18*bow
 		waist=Basis.from_euler(Vector3(-.085*bow,pelvis_yaw,.072*bow-.08*recoil))
 	if clear>0.:
@@ -1494,10 +1514,10 @@ func standing_pose(dt:float,jump_planned:bool):
 		var draw:=0.
 		# Open with the shoulders on the side step. The China jump
 		# has its own low-arm preparation during the take-off.
-		if (adjusting or travelling) and not footwork.china_jump:
+		if (adjusting or travelling or set_smash) and not footwork.china_jump:
 			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
 		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift),draw)
-	if not follow and smash_air>0. and t<0.:
+	if not follow and smash_air>0. and t<0. and not set_smash:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
 	# A close pivot can turn the shoulders before a shot is selected.
 	# It has its own clock and never starts the full approach.

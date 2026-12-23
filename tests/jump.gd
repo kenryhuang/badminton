@@ -120,6 +120,26 @@ func check_takeoff(code:int):
 	check(set_height-lowest>.065 and set_height-lowest<.105,"missing shallow countermovement")
 	check(plant_low<INF and extended and arched and g.last_jump,"incomplete jump preparation or arch")
 
+func check_standing_smash():
+	nearby(6.12)
+	key(KEY_I)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	var a=g.players[0]
+	var low:=INF
+	var entry:=0.
+	for i in 480:
+		g.tick(DT,DT)
+		if a.launch_time>=a.PUSH_START: break
+		if a.launch_time<-.40: continue
+		var height:float=a.rig.get_bone_global_pose(a.bones.Hip).origin.y
+		if low==INF: entry=height
+		low=minf(low,height)
+		check(height<low+.005,"standing smash rose before compression")
+		check(a.grip_position.x>a.shoulder_position.x+.18,"standing smash closed the guard")
+	check(entry-low>.02 and entry-low<.105,"missing single standing load")
+	key(KEY_I,false)
+
 func check_late_load():
 	nearby(6.12)
 	key(KEY_I)
@@ -261,6 +281,7 @@ func run():
 	g.assist=true
 	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)
+	check_standing_smash()
 	check_late_load()
 	for depth in [4.4,6.12]:
 		var ground:=take(depth,false,KEY_S)
