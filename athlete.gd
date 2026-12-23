@@ -726,8 +726,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	orient("Shoe"+key,facing*Basis(Vector3.RIGHT,-heel))
 	orient("Toe"+key,facing*Basis(Vector3.RIGHT,-toe))
 
-func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float,ribs:Basis,support:float):
-	# Ease into full extension as the balance arm rises to guide a high ball.
+func free_arm(shoulder:Vector3,goal:Vector3,ribs:Basis,support:float,guide:float,lift:float,fold:float):
 	var reach_to:=goal-shoulder
 	var extra:=reach_to.length()-(Stroke.ARM-.031)
 	if extra>0.:
@@ -736,15 +735,24 @@ func free_arm(shoulder:Vector3,goal:Vector3,guide:float,fold:float,ribs:Basis,su
 	var elbow:=joint(shoulder,grip,Vector3(-.78,-.88,.56),Stroke.UPPER,Stroke.FOREARM)
 	var arm:=(elbow-shoulder).normalized()
 	var fore:=(grip-elbow).normalized()
-	if guide>0.:
-		# When the hand comes in toward the shoulder the old elbow
-		# pole became parallel to the target. Rotate the segments
-		# through that interval, keeping the elbow outside the chest.
-		var u:=Vector3(-.30,.68,-.67).normalized().slerp(Vector3(-.42,-.89,-.16).normalized(),fold)
-		var f:=Vector3(.18,.85,-.50).normalized().slerp(Vector3(.69,.29,-.67).normalized(),fold)
-		arm=arm.slerp(u,guide)
-		fore=fore.slerp(f,guide)
 	var wrist_frame:=Basis.IDENTITY
+	if guide>0.:
+		# Carry a relaxed bend on the open side of the chest. The
+		# confirmation step and the wait for a shot share this pose.
+		var heading:=Basis(Vector3.UP,atan2(-ribs.x.z,ribs.x.x))
+		var sway:=.08*sin(gait)*run
+		var upper:=heading*Vector3(-.69,-.72,.02+sway).normalized()
+		var lower:=heading*Vector3(-.14,.38+sway,-.91).normalized()
+		# Raise the two segments separately, leaving about 140 degrees
+		# at the elbow. Pull the elbow down first, then tuck the hand.
+		upper=upper.slerp(Vector3(-.33,.45,-.83).normalized(),lift)
+		lower=lower.slerp(Vector3(.20,.83,-.52).normalized(),lift)
+		upper=upper.slerp(heading*Vector3(-.39,-.90,-.18).normalized(),fold)
+		lower=lower.slerp(heading*Vector3(.74,.29,-.60).normalized(),fold*fold)
+		arm=arm.slerp(upper,guide)
+		fore=fore.slerp(lower,guide)
+		# Turn the palm in towards the ribs as the elbow comes down.
+		wrist_frame=Basis(Vector3.UP,-1.15*fold*guide)
 	if support>0.:
 		# Use the chest's horizontal axes, so a low reach does not swing
 		# the free hand across the spine. Flex the elbow toward the front.
@@ -1378,6 +1386,17 @@ func standing_pose(dt:float,jump_planned:bool):
 		shoulders+=shift
 		right+=shift
 	t=stroke_time
+	# The right guard tracks the turn of the chest, independently of
+	# the left clavicle rising and dropping during the overhead stroke.
+	var guard_line:=right-(shoulders-free_collar.x*.145-free_scapula.x*.086)
+	var guiding:=overhead and h==1 and not compact
+	var guide_lift:=smoothstep(-.365,-.218,t)
+	var guide_fold:=smoothstep(-.193,lerpf(-.042,-.074,smash_air),t)
+	if guiding:
+		var lead:=smoothstep(-.406,-.245,t)*(1.-smoothstep(-.195,-.085,t))
+		var raise_shoulder:=Basis(Vector3.UP.cross(free_collar.x).normalized(),.20*lead)
+		free_collar=raise_shoulder*free_collar
+		free_scapula=raise_shoulder*free_scapula
 	rig.set_bone_pose_position(bones["Hip"],hip)
 	orient("Hip",waist)
 	orient("Spine",spine)
@@ -1435,18 +1454,14 @@ func standing_pose(dt:float,jump_planned:bool):
 	var balance:=Vector3(-.39,.99,-.43+sway)
 	balance+=Vector3(-.105*step_drive.length(),.055*step_swing,-.105*step_swing)
 	var support:=0.
+	var guide_weight:=0.
 	if service:
 		balance=balance.lerp(Vector3(.206,1.09,-.575).lerp(Vector3(-.38,1.03,-.21),release),maxf(weight,1.-release))
-	elif overhead and h==1 and not compact:
+	elif guiding:
+		guide_weight=weight
 		if footwork.active and approaching:
-			support=smoothstep(.0,.10,footwork.age)*(1.-smoothstep(-.68,-.37,t))
-		var guide:=Vector3(-.21,1.77,-.52)
-		balance=balance.lerp(guide.lerp(Vector3(-.38,1.03,-.21),release),weight)
-		var guide_up:=left+Vector3(-.07,.552,-.366)
-		var fold:=left+ribs*Vector3(.19,-.242,-.233)
-		balance=balance.lerp(guide_up,clampf(load+.50*bow,0,1))
-		var draw_in:=smoothstep(-.164,-.04,t) if smash else smoothstep(-.145,-.028,t)
-		balance=balance.lerp(fold,draw_in*(1.-smoothstep(.04,.275,t)))
+			guide_weight=maxf(guide_weight,smoothstep(.0,.10,footwork.age))
+		guide_weight*=1.-smoothstep(.06,.32,t)
 	else:
 		support=smoothstep(.0,.58,weight)
 		# A long braking lunge can outlast the swing. Keep the free arm
@@ -1455,17 +1470,15 @@ func standing_pose(dt:float,jump_planned:bool):
 		if footwork.active and approaching:
 			support=maxf(support,smoothstep(0.,minf(.078,footwork.split_time*.73),footwork.age))
 		if high_back: support=maxf(support,smoothstep(.0,.4,pivot))
-	var pointing:=smoothstep(-.405,-.235,t)*(1.-smoothstep(.09,.32,t)) if smash else 0.
-	var fold_arm:=smoothstep(-.196,-.025,t)
-	# The guide hand comes down while the racket is still pointing up.
-	fold_arm=lerpf(fold_arm,smoothstep(-.193,-.074,t),smash_air)
-	free_arm(left,balance,pointing,fold_arm,ribs,support)
+	free_arm(left,balance,ribs,support,guide_weight,guide_lift,guide_fold)
 	var load_weight:=weight if t<0 else 0.0
 	var frame:=Stroke.guard_frame(style,h,load_weight)
 	if high_back:
 		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
 	var setting:=overhead and h>0 and t<0.
+	var adjusting:=adjustment_weight>0.
+	var travelling:=approaching and footwork.active and not footwork.struck
 	var carry_weight:=1. if setting else 1.-smoothstep(0.,.6,load_weight)
 	var guard_frame:=Basis.IDENTITY if setting else frame
 	if adjustment_weight>0.:
@@ -1478,18 +1491,21 @@ func standing_pose(dt:float,jump_planned:bool):
 		# Preserve the carrying pose and the raised guard at either
 		# end of the lift. Lead with the arm sooner for a loaded stroke.
 		var lift:=smoothstep(-.43,-.22,t)
-		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift))
+		var draw:=0.
+		# Open with the shoulders on the side step. The China jump
+		# has its own low-arm preparation during the take-off.
+		if (adjusting or travelling) and not footwork.china_jump:
+			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
+		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift),draw)
 	if not follow and smash_air>0. and t<0.:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
 	# A close pivot can turn the shoulders before a shot is selected.
 	# It has its own clock and never starts the full approach.
-	var adjusting:=adjustment_weight>0.
-	var travelling:=approaching and footwork.active and not footwork.struck
 	var guarding:=(h>0 and not service and not reaching_net) if approaching else not serving
 	if not follow and guarding and (adjusting or travelling):
 		var carry_turn:=smoothstep(.22,.27,-t) if overhead else smoothstep(.31,.43,-t)
 		if not adjusting: carry_turn*=smoothstep(0.,.14,footwork.age)
-		Stroke.turn_guard(ready,right-left,carry_turn)
+		Stroke.turn_guard(ready,guard_line,carry_turn)
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
 	var arm_time:=t

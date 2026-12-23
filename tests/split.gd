@@ -373,8 +373,38 @@ func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 	var rear_load:=Vector3.ZERO
 	var drop_hip:=Vector3.ZERO
 	var drop_elbow:=Vector3.ZERO
+	var carry_depth:float=-INF
+	var last_hand:=Vector3.ZERO
+	var guide_height:=0.
 	for j in 680:
 		advance(1)
+		if code==KEY_J and w.rear_forehand:
+			var left:Vector3=a.shape.get_bone_global_pose(a.bones.ArmL).origin
+			var joint:Vector3=a.shape.get_bone_global_pose(a.bones.WristL).origin
+			var hand:Vector3=a.shape.get_bone_global_pose(a.bones.HandL).origin
+			var angle:=rad_to_deg((left-joint).angle_to(hand-joint))
+			if last_hand!=Vector3.ZERO:
+				check(hand.distance_to(last_hand)<.065,"left hand jumped on forehand preparation")
+			last_hand=hand
+			if w.planted and a.stroke_time<=-.44:
+				check(joint.y<hand.y and hand.y<left.y and angle<105.,"missing relaxed left guard")
+			if a.stroke_time>=-.22 and a.stroke_time<=-.19:
+				var right:Vector3=a.shape.get_bone_global_pose(a.bones.ArmR).origin
+				check(left.y>right.y+.04 and hand.y>left.y+.22,"left shoulder did not lead the lift")
+				check(angle>=130. and angle<=150.,"guide arm too straight or tucked")
+				guide_height=hand.y
+			if game.rally:
+				check(hand.y<left.y and hand.y<guide_height-.32,"left arm did not pull down through contact")
+		if code==KEY_J and w.rear_forehand and a.stroke_time<=-.22:
+			var shoulder:Vector3=a.shape.get_bone_global_pose(a.bones.ArmR).origin
+			var across:Vector3=shoulder-a.shape.get_bone_global_pose(a.bones.ArmL).origin
+			var grip:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).origin-shoulder
+			if atan2(across.z,across.x)>deg_to_rad(65.):
+				check(grip.dot(across.slide(Vector3.UP).normalized())>.14,"forehand guard folded across chest")
+			if game.drill_playing and a.stroke_time<=-.44:
+				carry_depth=grip.z
+			if carry_depth!=-INF and a.stroke_time>-.44:
+				check(grip.z>carry_depth-.025 and grip.z<carry_depth+.12,"extra backswing during guard lift")
 		if jump and not lifted and w.finish>.99 and a.launch_time<-.10:
 			var height:=bone("Hip").y
 			if plant_low==INF: plant_height=height
@@ -407,6 +437,7 @@ func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 		if game.rally: break
 	check(game.rally==1 and game.last_jump==jump,"missing drill contact "+str(i))
 	if code==KEY_J:
+		check(carry_depth>.08,"racket hand not drawn back on the side step")
 		check(a.struck_kind==(game.F.CLEAR if high else game.F.FLAT_CLEAR),"wrong clear in rear drill")
 	check(lifted==jump and (not jump or (bent and floor_time>.145)),"jump before plant")
 	if jump and queued: check(plant_height-plant_low>.045,"missing load on final step")

@@ -113,13 +113,20 @@ static func carry_pitch(inward:float)->float:
 	# Correct for inward cant so elevation is measured from the floor.
 	return -acos(sin(CARRY_ELEVATION)/cos(inward))
 
-static func high_guard(ready:Chain,amount:float,t:float)->Chain:
+static func high_guard(ready:Chain,amount:float,t:float,draw:=0.)->Chain:
 	var inward:=deg_to_rad(8.)
 	var low:=Basis(Vector3.RIGHT,carry_pitch(inward))
 	var carry:=Chain.new(Vector3(.93,-.29,.225),Vector3(-.125,.36,-.925),
 		low*Vector3.UP.rotated(Vector3.BACK,inward),ready.twist)
 	# The split sets the carrying side. Only time to contact lifts the arm.
 	var moving:=blend(ready,carry,smoothstep(0.,.60,amount))
+	# Draw the bent arm as one piece while the racket is still low.
+	# Keep the shaft pitch and let turn_guard square the strings.
+	# Lifting from this pose ends at the original raised guard.
+	if draw>0.:
+		var turn:=Basis(Vector3.UP,-draw)
+		moving.upper=turn*moving.upper
+		moving.fore=turn*moving.fore
 	if t<=-.43: return moving
 	return lift_guard(moving,raised_guard(),smoothstep(-.43,-.22,t))
 
