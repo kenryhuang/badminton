@@ -390,13 +390,18 @@ func press_direction(key:int):
 	if not a.footwork.struck: return
 	# Either component of a diagonal return commits the full automatic path.
 	var direction:Vector3=MOVE_AXIS[ARROW_AIM.get(key,key)]
-	if direction.dot(a.recovery.target-a.position)>.001: return_requested=true
+	var gap:Vector3=a.recovery.target-a.position
+	if direction.dot(gap)>.001 or gap.length_squared()<.000001: return_requested=true
 
 func move_return(i:int,manual:Vector3,dt:float):
 	var a=players[i]
 	var r=a.recovery
 	var auto_move:=i==1 or (assist and foot_phase!=FootPhase.FREE)
-	if return_requested and foot_phase==FootPhase.RECOVER: auto_move=true
+	var manual_return:bool=i==0 and not assist and receiver==1 and return_requested and foot_phase==FootPhase.RECOVER and a.footwork.struck
+	if manual_return:
+		auto_move=true
+		if manual.is_zero_approx(): r.held_time=0.
+		else: r.held_time+=dt/playback_rate()
 	# Between feeds, keep both shoes planted until a new movement takes
 	# over. Releasing to the idle animation would drag the feet apart.
 	if a.footwork.hold_brake() and (auto_move or not manual.is_zero_approx()):
@@ -408,6 +413,24 @@ func move_return(i:int,manual:Vector3,dt:float):
 		a.move_to(a.position,0.,dt)
 		return
 	var goal:Vector3=r.target if a.footwork.struck else BASE_MARK*a.side
+	var carry:=false
+	if manual_return:
+		# The first leg always ends at the recommended position. After
+		# that, each held direction commits only the next pair of steps.
+		if r.continuing:
+			if (manual.is_zero_approx() or r.interrupted) and r.brake_extension(a,dt): return
+			goal=r.goal
+		if r.held_time>=HOLD_DELAY:
+			var along:=manual.normalized()
+			var room:=movement_room(goal,along)
+			if room>.08:
+				if a.position.distance_squared_to(goal)<.000001:
+					var stride:float=(1.30 if r.crossing or r.quick_chasse else 1.04)*a.stride_scale()
+					goal+=along*minf(room,minf(stride,a.step_limit()))
+					r.begin(a,rate,goal,true,true)
+					carry=room>stride+.08
+				else:
+					carry=r.axis.dot(along)>.45
 	# Manual steering keeps each held axis. The inside foot stops at
 	# the centre line even if the key remains down until the next shot.
 	if not auto_move:
@@ -422,8 +445,9 @@ func move_return(i:int,manual:Vector3,dt:float):
 		a.move_to(goal,.54*rate*gain,dt)
 		r.finish(dt)
 	else:
-		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,i==0 and not assist and return_requested)
-		a.move_to(goal,r.speed*gain*minf(1.,sqrt(gap.length()/.22)),dt)
+		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,manual_return)
+		var brake:=1. if carry else minf(1.,sqrt(gap.length()/(.11 if r.quick_chasse else .22)))
+		a.move_to(goal,r.speed*gain*brake,dt)
 		r.advance(a,dt)
 
 func height_delta(i:int)->float:
@@ -1344,7 +1368,7 @@ func _input(event):
 		var w=get_window()
 		w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 		return
-	if settings.handle(event): return
+	if settings.visible and settings.handle(event): return
 	if menu and menu.visible:
 		menu.handle(event)
 		return
@@ -1353,6 +1377,9 @@ func _input(event):
 		if pick: start_multi(pick)
 		return
 	if not pause and arena.camera_input(self,event): return
+	court_input(event)
+
+func court_input(event):
 	if not event is InputEventKey or event.echo: return
 	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS or event.physical_keycode==KEY_E else event.keycode
 	if not event.pressed:
@@ -1797,7 +1824,7 @@ func begin_misread(key:int,hold:bool):
 	if not assist and not inspecting_split():
 		var held:=movement_keys()
 		if held.length_squared()>1. and held.dot(axis)>0.: axis=held.normalized()
-		room=misread_room(a.position,axis)
+		room=movement_room(a.position,axis)
 	wrong_step.begin_wrong_step(a,axis,room)
 	if a.footwork.hold_brake(): wrong_step.replant_split()
 	if not assist and not inspecting_split() and not defense_samples.is_empty():
@@ -1820,7 +1847,7 @@ func advance_misread(dt:float):
 		w.update(a,dt,landing,a.position,1.,0.)
 		return
 	var held:=correction_key==0 and movement_keys().dot(w.direction)>0.
-	var room:float=misread_room(a.position,w.direction) if w.pattern!=Athlete.Footwork.DIRECT else a.position.distance_to(manual_mark(a.position,w.direction))
+	var room:float=movement_room(a.position,w.direction) if w.pattern!=Athlete.Footwork.DIRECT else a.position.distance_to(manual_mark(a.position,w.direction))
 	var settled:=w.advance_wrong_step(a,dt,held,landing-a.reach_center(),run_speed(0),room)
 	if locked_hand==0 and not inspecting_split():
 		var hand:=stance_for(a)
@@ -1863,7 +1890,7 @@ func manual_mark(origin:Vector3,axis:Vector3)->Vector3:
 	mark.z=clampf(mark.z,.36,7.21)
 	return mark
 
-func misread_room(origin:Vector3,axis:Vector3)->float:
+func movement_room(origin:Vector3,axis:Vector3)->float:
 	# A diagonal stops at the first court boundary it meets.
 	var span:=manual_mark(origin,axis*10.)-origin
 	var width:=span.x/axis.x if axis.x!=0. else INF
@@ -2079,9 +2106,11 @@ func plan(incoming_kind:=-1):
 	var receiving=players[receiver]
 	close_ball=receiver==0 and (not split_only or multi!=null) and receiving.covers(landing)
 	if receiver==0 and receiving.footwork.struck:
-		receiving.footwork.plan_restart(receiving,landing)
-		if receiver==0 and not assist and not multi and not split_only:
-			receiving.recovery.end_current_step(receiving)
+		var r=receiving.recovery
+		if not r.interrupted or receiving.strike_age>=receiving.footwork.restart_at:
+			receiving.footwork.plan_restart(receiving,landing)
+			if not assist and (not split_only or multi!=null):
+				r.end_current_step(receiving)
 	if unstarted_ball() and not assist and slot>=0:
 		clear_choice()
 	if receiver==0 and (not assist or needs_support(0)):
@@ -2930,7 +2959,7 @@ func finish_missed_step(dt:float):
 		w.update(a,dt,intercept,destination,0.,run_speed(0))
 		w.finishing_step=w.age<w.land_at+.055
 	else:
-		var room:=misread_room(a.position,w.direction)
+		var room:=movement_room(a.position,w.direction)
 		if w.advance_wrong_step(a,dt,false,landing-a.reach_center(),run_speed(0),room):
 			w.finishing_step=false
 

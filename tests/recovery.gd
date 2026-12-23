@@ -101,26 +101,100 @@ func sample(x:int,z:int,kind:int)->float:
 		print(F.NAMES[kind]," first ",first," peak ",peak," right swings ",plants)
 	return peak
 
-# Releasing the direction before the first tick must still produce the
-# automatic return, including its support delay and individual footfalls.
+# A tap preserves the route and support delay while changing the tempo.
 func compare_return(from:Vector3,kind:int,code:int):
-	var frames:Array[Vector3]=[]
-	var error:=0.
+	var arrived:=[-1,-1]
+	var goal:=Vector3.ZERO
 	for auto_move in [true,false]:
 		send(from,kind,auto_move)
+		if auto_move: goal=g.return_mark
+		check(g.return_mark==goal,"manual target differs")
 		if not auto_move:
 			key(code)
 			key(code,false)
 		for i in 600:
+			var supported:bool=a.strike_age>=a.footwork.push_at()
 			g.movement(DT)
 			a.pose(DT)
-			var frame:=[a.position,shoe("ShoeL"),shoe("ShoeR")]
-			if auto_move:
-				frames.append_array(frame)
-			else:
-				for j in 3: error=maxf(error,frames[3*i+j].distance_to(frame[j]))
+			if not supported: check(a.position.is_equal_approx(from),"left before push-off")
+			var index:=0 if auto_move else 1
+			if arrived[index]<0 and a.position.distance_to(goal)<.005: arrived[index]=i
+			check(Geometry3D.get_closest_point_to_segment(a.position,from,goal).distance_to(a.position)<.001,"changed return route")
+			if not auto_move and a.recovery.active: check(not a.recovery.crossing,"expected manual chasse")
 		check(a.position.distance_to(g.return_mark)<.005,"missed ideal return "+str(from))
-	check(error<.0001,"manual return diverged by "+str(error)+" m from "+str(from))
+	check(arrived[1]>=0 and arrived[1]<arrived[0],"no faster return "+F.NAMES[kind])
+
+func clear_matches_drop():
+	var frames:Array[Vector3]=[]
+	var error:=0.
+	for kind in [F.DROP,F.CLEAR]:
+		send(Vector3(2.3,0.,5.9),kind,false)
+		# Equalize time and stamina. The initial feet still reflect each
+		# stroke's follow-through, so compare the shoes after the first pair.
+		a.recovery.available=2.
+		g.energy[0]=1.
+		a.conditioning(0.)
+		key(KEY_A)
+		key(KEY_A,false)
+		for i in 440:
+			g.movement(DT)
+			a.pose(DT)
+			var frame:=[a.position,Vector3(a.recovery.speed,a.recovery.progress,a.recovery.span),shoe("ShoeL"),shoe("ShoeR")]
+			if kind==F.DROP: frames.append_array(frame)
+			else:
+				for j in (4 if a.recovery.progress>=1. else 2):
+					error=maxf(error,frames[4*i+j].distance_to(frame[j]))
+		check(a.position.distance_to(g.return_mark)<.005,"medium chasse did not finish")
+	check(error<.0001,"clear and drop differed by "+str(error)+" m")
+
+func held_return(kind:int,code:int,reply:bool,practice:bool):
+	if practice: g.start_multi(g.MultiBall.ATTACK)
+	send(Vector3(1.5,0.,4.1),kind,false)
+	if practice: g.multi.queue_feed(g)
+	var r=a.recovery
+	var target:Vector3=r.target
+	var direction:Vector3=g.MOVE_AXIS[g.ARROW_AIM.get(code,code)]
+	key(code)
+	var passed:=false
+	var swings:=0
+	var last:=0.
+	for i in 880:
+		g.move_return(0,g.movement_keys(),DT)
+		a.pose(DT)
+		if a.position.distance_to(target)<.002: passed=true
+		if not r.continuing: continue
+		check(passed and r.target==target and g.return_mark==target,"skipped or changed recommended mark")
+		check(r.crossing==(kind==F.LIFT),"held return changed gait")
+		var delta:Vector3=a.position-target
+		check(delta.slide(direction).length()<.003 and delta.dot(direction)>0.,"held heading")
+		if r.progress<last: swings+=1
+		last=r.progress
+		if swings>0 and r.progress>.32: break
+	check(swings>0 and r.continuing,"did not carry into another stride")
+	var release:Vector3=a.position
+	if reply:
+		g.phase=g.PLAY
+		g.receiver=0
+		g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
+		g.plan(F.NET)
+		check(not g.return_requested and g.movement_keys().is_zero_approx(),"old direction carried into reply")
+	else: key(code,false)
+	for i in 72:
+		g.movement(DT)
+		a.pose(DT)
+	var stop:Vector3=a.position
+	check(stop.distance_to(release)<.4,"extra stride after release or reply")
+	for i in 36:
+		g.movement(DT)
+		a.pose(DT)
+	check(stop.is_equal_approx(a.position) and not g.on_route(),"continued without fresh direction")
+	if reply:
+		key(code,false)
+		key(KEY_D)
+		key(KEY_D,false)
+		check(g.on_route(),"fresh start blocked")
+	g.multi=null
+	g.split_only=false
 
 func diagonal_pass(side:int):
 	send(g.BASE_MARK+Vector3(-side*2.,0.,2.),F.CLEAR)
@@ -243,7 +317,7 @@ func left_rear_clear():
 	key(KEY_RIGHT)
 	key(KEY_RIGHT,false)
 	for i in 42: g.tick(DT,DT)
-	check(a.recovery.active and a.recovery.crossing and shoe("ShoeR").y<.115,"scissor froze during return")
+	check(a.recovery.active and not a.recovery.crossing and shoe("ShoeR").y<.115,"scissor froze during return")
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -259,6 +333,13 @@ func run():
 			for kind in [F.DROP,F.SMASH]:
 				chasse_balance(side,z,kind)
 	left_rear_clear()
+	clear_matches_drop()
+	for kind in [F.SMASH,F.CLEAR,F.LIFT]:
+		for code in [KEY_A,KEY_UP]:
+			held_return(kind,code,false,false)
+			held_return(kind,code,true,code==KEY_UP)
+	for shot in [F.SMASH,F.DRIVE,F.SLICE]:
+		for code in [KEY_A,KEY_W]: compare_return(Vector3(2.30,0.,5.9),shot,code)
 	for dt in [DT,2.*DT]:
 		for kind in [F.CLEAR,F.SMASH]:
 			interrupted_return(kind,.18,false,dt)

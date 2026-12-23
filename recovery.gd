@@ -7,6 +7,9 @@ const DEPTH:=.30
 var target:=Vector3.ZERO
 var available:=0.
 var fast:=false
+var quick_chasse:=false
+var continuing:=false
+var held_time:=0.
 var relaxed:=false
 var active:=false
 var crossing:=false
@@ -34,6 +37,7 @@ var flight:=[0.,0.]
 var touchdown:=[Vector3.ZERO,Vector3.ZERO]
 var stop_origin:=Vector3.ZERO
 var finish_exchange:=false
+var first_lift:=0.
 
 static func near_base(point:Vector3,centre:Vector3)->Vector3:
 	var d:=point-centre
@@ -46,11 +50,15 @@ func plan(a,centre:Vector3,eta:float):
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL]
 	relaxed=a.struck_kind in [F.CLEAR,F.LIFT,F.SERVE] and available>.85
 
-func begin(a,limit:float,mark:Vector3,manual:=false):
+func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
+	var carry:=extend and span>0.
+	var previous_speed:=speed
+	continuing=extend
 	goal=mark
 	entry_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
 	origin=W.flat(a.position)
-	finish_exchange=manual and a.footwork.exchange and origin.x<goal.x and origin.z>goal.z
+	finish_exchange=manual and not extend and a.footwork.exchange and origin.x<goal.x and origin.z>goal.z
+	first_lift=0.
 	var delta:Vector3=(goal-origin)*a.side
 	var distance:=delta.length()
 	axis=delta.normalized()
@@ -58,20 +66,34 @@ func begin(a,limit:float,mark:Vector3,manual:=false):
 	lane=Vector3(-axis.z,0.,axis.x)
 	if lane.x<0.: lane=-lane
 	var remaining:=available-maxf(0.,a.strike_age-a.footwork.push_at())
-	var easy:=relaxed and remaining>.85
+	# Manual overhead clears use the same chasse and pace limits as drops.
+	var easy:bool=relaxed and remaining>.85 and not (manual and a.struck_kind==F.CLEAR)
+	# A drive can arrive almost as early as a smash. Only the manual
+	# striker uses the faster return, after the normal support delay.
+	quick_chasse=manual and (fast or a.struck_kind==F.DRIVE)
 	var urgent:=fast or remaining<.35
-	crossing=easy and distance>1.1
+	if not carry: crossing=easy and distance>1.1
 	var stride:float=a.stride_scale()
-	pairs=ceili(distance/(1.46*stride)) if crossing else maxi(1,roundi(distance/(1.04*stride)))
+	if extend:
+		pairs=1
+	elif quick_chasse:
+		# Spread the distance across full push-and-gather pairs.
+		var max_span:=minf(1.60*stride,a.step_limit())
+		pairs=maxi(1,ceili(distance/maxf(.01,max_span)))
+	elif crossing: pairs=ceili(distance/(1.46*stride))
+	else: pairs=maxi(1,roundi(distance/(1.04*stride)))
 	span=distance/pairs
 	# Leave time for the first push and the final gathering step.
 	var rate:=distance/maxf(remaining-.23,.15)
-	if easy: speed=clampf(rate,.30*limit,.43*limit)
+	if carry: speed=previous_speed
+	elif quick_chasse: speed=clampf(rate,.75*limit,.84*limit)
+	elif easy: speed=clampf(rate,.30*limit,.43*limit)
 	elif urgent: speed=clampf(rate,.65*limit,.78*limit)
 	else: speed=clampf(rate,.48*limit,.59*limit)
 	var hz:float=a.max_step_hz*(1. if crossing else a.chasse_frequency)
-	if not urgent and not easy and span>.66: hz*=.82
+	if not carry and not urgent and not easy and not quick_chasse and span>.66: hz*=.82
 	speed=minf(speed,maxf(.52,span)*hz*.5)
+	progress=0.
 	for i in 2:
 		var bone:int=a.bones["ShoeL" if i==0 else "ShoeR"]
 		var pose:Transform3D=a.rig.get_bone_global_pose(bone)
@@ -110,6 +132,10 @@ func advance(a,dt:float):
 	# the return starts. Keep the live scissor as the first swing's base.
 	if finish_exchange and a.footwork.active and progress<1.:
 		start[1]=a.footwork.shoes[1]+previous
+		# The right foot now leads the chasse after a left-rear clear.
+		# Let it accept weight before it lifts again, within this same beat.
+		if a.struck_kind==F.CLEAR and not crossing and lead==1:
+			first_lift=minf(.23,progress+.08)
 		if start[1].y<=W.FLOOR+.001: finish_exchange=false
 	pace=travel.distance_to(previous)/maxf(dt,.00001)
 	progress=clampf(travel.dot(axis)/span,0.,pairs)
@@ -134,16 +160,17 @@ func advance(a,dt:float):
 				foot=swing(pass_at,pass_at+axis*span,maxf(0.,phase-.85)/.57,.105)
 		else:
 			var lift:=.37 if crossing else (0. if first else .23)
+			if pair==0 and first and not crossing: lift=first_lift
 			var land:=.93 if crossing else (1. if not first else (.80 if pair==pairs-1 else .68))
 			foot=swing(before,after,clampf((phase-lift)/(land-lift),0.,1.),.105 if crossing else .075)
 		shoe_velocity[i]=(foot-previous-shoes[i])/maxf(dt,.00001)
 		shoes[i]=foot-travel
 		headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,.56,progress))
 
-# Only a manual match can end a return between footfalls. Use the existing
-# braking clock so a fresh key can wait for support without starting a stride.
+# A manual return can end between footfalls. Use the braking clock so
+# a fresh key can wait for support without starting another stride.
 func end_current_step(a):
-	if not active or settle>0. or progress>=pairs: return
+	if not active or interrupted or settle>0. or progress>=pairs: return
 	var w=a.footwork
 	interrupted=true
 	cross_pose=a.shape.cross_pose
@@ -187,6 +214,18 @@ func end_current_step(a):
 			plant_at=axis*forward-lane*(.16*signf(support.dot(lane)))
 		var delta:=W.flat(shift+plant_at-start[i])
 		touchdown[i]=W.flat(start[i])+delta.limit_length(6.*flight[i])+Vector3.UP*W.FLOOR
+
+# A released continuation brakes on the foot already in the air. Keep
+# the same landing clock if the opponent hits during this weight transfer.
+func brake_extension(a,dt:float)->bool:
+	if not interrupted: end_current_step(a)
+	if not interrupted: return false
+	var w=a.footwork
+	if a.strike_age>=w.restart_at: return false
+	w.brake_return(a,dt)
+	land_step(a,dt)
+	goal=W.flat(a.position)
+	return true
 
 func land_step(a,dt:float):
 	var w=a.footwork

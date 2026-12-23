@@ -1,6 +1,8 @@
 extends "res://hud.gd"
 const Tour=preload("res://tour.gd")
-enum {HOME,PLAYER,VENUE,DRAW,REPLACE}
+enum {HOME,PLAYER,VENUE,DRAW,REPLACE,TUTORIAL}
+const Guide=preload("res://tutorial.gd")
+var guide:=Guide.new()
 const Book=preload("res://player_profiles.gd")
 var book:=Book.new()
 var draft:Dictionary={}
@@ -11,9 +13,17 @@ const DIM=Color("8baacc")
 const BASE=Color("091930")
 const RULE=Color("2a4361")
 func _process(dt):
-	if not visible or game.settings.opened or page not in [HOME,PLAYER,VENUE]: return
+	if not visible or game.settings.opened: return
+	if page==TUTORIAL:
+		guide.update_view(game,dt)
+		queue_redraw()
+		return
+	if page not in [HOME,PLAYER,VENUE]: return
 	for athlete in game.players:
 		if athlete.visible: athlete.pose(dt)
+
+func _physics_process(dt):
+	if visible and page==TUTORIAL: guide.advance(game,dt)
 
 var page:=HOME
 var mode:=0
@@ -243,7 +253,16 @@ func edit_input(e):
 			queue_redraw()
 			return
 
+func open_guide():
+	var previous:=focus
+	transition(TUTORIAL)
+	guide.open(game,previous)
+	game.settings.hide()
+
 func handle(e):
+	if page==TUTORIAL:
+		guide.handle(self,e)
+		return
 	if not draft.is_empty():
 		edit_input(e)
 		return
@@ -258,11 +277,14 @@ func handle(e):
 				elif id==-4: start_practice()
 				elif id==-5: choose_practice()
 				elif id==-6: begin_edit()
+				elif id==-7: open_guide()
 				else: accept()
 			return
 		return
 	if not e is InputEventKey or e.echo or not e.pressed: return
 	match e.keycode:
+		KEY_H:
+			if page==HOME: open_guide()
 		KEY_C:
 			if page==HOME: choose_practice()
 		KEY_E:
@@ -292,6 +314,9 @@ func action(x:int,y:int,w:int,s:String,id:int,active:=false):
 
 func _draw():
 	areas.clear()
+	if page==TUTORIAL:
+		guide.paint(self)
+		return
 	if page in [DRAW,REPLACE]: draw_rect(Rect2(0,0,1440,810),Color("051123ea"))
 	elif page==PLAYER: draw_texture_rect(fade,Rect2(0,0,890,810),false)
 	else: draw_texture_rect(fade,Rect2(0,0,1440,810),false)
@@ -324,11 +349,12 @@ func _draw():
 			return
 		if page==HOME:
 			var label:String=book.player(book.practice_id).name if book.practice_id>=0 else "默认"
-			action(506,733,250,"练习球员   "+label+"   C",-5)
-			action(776,733,260,"多球练习    G",-4)
+			action(386,733,198,"操作教学    H",-7)
+			action(600,733,232,"练习球员   "+label+"   C",-5)
+			action(848,733,218,"多球练习    G",-4)
 		if page==PLAYER: action(774,733,264,"调整属性    E",-6)
 		if page!=HOME: action(68,733,168,"返回   Esc",-2)
-		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击" if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
+		txt(270 if page!=HOME else 68,768,("方向键选择    /    回车确认" if page==HOME else "方向键选择    /    回车确认    /    支持鼠标点击") if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
 		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else (("设为练习球员" if mode==Tour.PRACTICE else "选择赛场     →") if page==PLAYER else "生成签表     →"),-1,true)
 
 func icon(x:float,y:float,id:int,c:Color):

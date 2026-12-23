@@ -816,7 +816,7 @@ func draw_jump(y:int):
 		return
 	var tip:="近球可直接选招" if g.close_ball else "方向启动 · 自动选步"
 	if incoming and g.jump_order: tip="默认直线 · 方向键调整球路"
-	if not incoming: tip="方向键回中 · 出球后重新按"
+	if not incoming: tip="方向键回中 · 出球后重新按" if g.assist else "轻按回中 · 长按到位后续步"
 	txt(42,y+79,tip,15,WHITE)
 
 func draw_aim_path(tint:Color):
