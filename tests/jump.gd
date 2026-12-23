@@ -266,6 +266,70 @@ func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:
 	print("Jump delta %.3f m, recovery %.3f s"%[touchdown-depth,ready-rise])
 	return ready-rise
 
+func start_return_jump(depth:float,deep:=true):
+	g.assist=false
+	feed(6.12 if deep else 4.4)
+	var a=g.players[0]
+	a.position.z=depth
+	if deep: a.position.x=g.landing.x-.35
+	g.players[1].position=Vector3(.5,0.,-3.8)
+	g.plan()
+	key(KEY_I)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	for i in 430:
+		g.tick(DT,DT)
+		if g.rally or g.phase!=g.PLAY: break
+	key(KEY_I,false)
+	check(g.last_jump and g.receiver==1 and a.struck_kind==F.SMASH,"missing jump smash for early reply")
+
+# The opponent can block before either foot lands. A return requested
+# after impact has not taken a single step when possession changes.
+func check_buffered_return(depth:float,code:int,retarget:=false):
+	start_return_jump(depth)
+	var a=g.players[0]
+	var w=a.footwork
+	var stop:float=a.position.z+(a.landing_span+.5*a.jump_brake)*a.jump_velocity.z
+	if code:
+		key(code)
+		if code==KEY_UP: key(code,false)
+	for i in 80:
+		g.tick(DT,DT)
+		if g.receiver==0 or g.phase!=g.PLAY: break
+	check(g.receiver==0 and a.position.y>0. and g.matches_landing(KEY_W),"expected a quick block before landing")
+	if retarget:
+		key(KEY_UP)
+		key(KEY_UP,false)
+	for i in 100:
+		if a.strike_age>=w.push_at()+.115: break
+		g.tick(DT,DT)
+		if not a.jump_active and a.strike_age<w.push_at():
+			check(absf(a.position.z-stop)<.001,"return moved during landing")
+	check(g.phase==g.PLAY and g.movement_keys().is_zero_approx(),"old key leaked into steering")
+	if retarget:
+		check(g.on_route() and a.footwork!=w,"new direction did not take priority")
+	else:
+		check(not g.on_route() and a.footwork==w,"return automatically launched the next split")
+		if code:
+			check(a.position.z<stop-.04 and a.recovery.active,"quick block swallowed the queued return")
+		else:
+			check(absf(a.position.z-stop)<.001,"unrequested return after jump")
+	if code: key(code,false)
+
+func check_opposite_reply():
+	start_return_jump(4.25,false)
+	var a=g.players[0]
+	key(KEY_W)
+	check(g.return_requested and a.jump_active,"missing airborne return command")
+	var z:float=a.position.z
+	g.receiver=0
+	g.ball=F.shot(Vector3(.15,2.42,-4.5),F.CLEAR,-1,.11,0.,.81)
+	g.plan(F.CLEAR)
+	check(not g.close_ball and g.matches_landing(KEY_S),"expected a deep reply")
+	for i in 80: g.tick(DT,DT)
+	check(not g.on_route() and absf(a.position.z-z)<.001,"ran forward away from the reply")
+	key(KEY_W,false)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -278,6 +342,11 @@ func run():
 	var backward:=directional_jump(3.11,1)
 	check(backward>vertical+.12,"backward landing needs a longer transfer")
 	directional_jump(3.11,1,true)
+	check_buffered_return(5.22,KEY_W)
+	check_buffered_return(6.48,KEY_UP)
+	check_buffered_return(5.22,0)
+	check_buffered_return(5.22,KEY_W,true)
+	check_opposite_reply()
 	g.assist=true
 	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)

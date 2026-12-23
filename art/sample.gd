@@ -21,7 +21,8 @@ func run():
 			if (kind>=F.SERVE or airborne) and hand<0: continue
 			var label:String=("正手" if hand>0 else "反手")+F.NAMES[kind]
 			var p:=Vector3(.47*hand,HEIGHTS[kind],-.51 if HEIGHTS[kind]>1.8 else -.87)
-			if kind>=F.SERVE: p=Vector3(.206,1.09,-.575)
+			if kind==F.SERVE: p=Player.Stroke.SERVE_CONTACT
+			if kind==F.SHORT: p=Vector3(.206,1.09,-.575)
 			if airborne:
 				label="正手跳杀"
 				p.y=2.89

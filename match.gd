@@ -5,6 +5,8 @@ const MultiBall=preload("res://multiball.gd")
 var multi:MultiBall
 const Stamina=preload("res://stamina.gd")
 const Athlete=preload("res://athlete.gd")
+const Stroke=Athlete.Stroke
+const SHORT_CONTACT=Vector3(.206,1.09,-.575)
 const Arena=preload("res://arena.gd")
 const Replay=preload("res://replay.gd")
 const Tour=preload("res://tour.gd")
@@ -58,6 +60,7 @@ var pose_view:=0
 var serve_clock:=-1.0
 var serve_short:=false
 var serve_strength:=.5
+var serve_release:=Vector3.ZERO
 var earliest_hit:=0.0
 var players=[]
 var arena
@@ -163,7 +166,8 @@ var jump_height:=0.0
 var jump_hint:=""
 var last_jump:=false
 var steer_keys:Dictionary={}
-# A recovery key is consumed at opponent contact. A fresh press owns the next split.
+# A return can still be waiting on a jump landing. Only a fresh press
+# after opponent contact can start the next split.
 var return_requested:=false
 var close_ball:=false
 var close_direction:=Vector3.ZERO
@@ -399,7 +403,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 	var a=players[i]
 	var r=a.recovery
 	var auto_move:=i==1 or (assist and foot_phase!=FootPhase.FREE)
-	var manual_return:bool=i==0 and not assist and receiver==1 and return_requested and foot_phase==FootPhase.RECOVER and a.footwork.struck
+	var manual_return:bool=i==0 and not assist and return_requested and a.footwork.struck and foot_phase in [FootPhase.RECOVER,FootPhase.WAIT]
 	if manual_return:
 		auto_move=true
 		if manual.is_zero_approx(): r.held_time=0.
@@ -552,7 +556,7 @@ func reset(keep_stamina:=false):
 		a.position=Vector3(a.side*(.79 if scores[server]%2==0 else -.79),0,a.side*(3.65 if i==server else 3.91))
 		a.pose(0)
 	var s=players[server]
-	ball=F.new(s.to_global(Vector3(.206,1.09,-.575)),Vector3.ZERO)
+	ball=F.new(s.to_global(SHORT_CONTACT),Vector3.ZERO)
 	arena.tail.clear()
 	trail_time=0.
 	arena.update_view(self,0)
@@ -1626,7 +1630,13 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 		if not jump_order and multi.guided(kind): return multi.control_velocity(p,steer,strength,kind).normalized()
 	var jump:bool=jump_order if index==0 else a.footwork.china_jump
 	var offset:=contact_offset(index,p,preview) if kind<F.SERVE else Vector2.ZERO
-	return F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength,manual_jump_attack(index))
+	var axis:=F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength,manual_jump_attack(index))
+	if kind==F.SERVE:
+		# Keep the pre-existing target lane at the rear service line
+		# even though the high serve now leaves farther to the right.
+		var offset_x:=Stroke.SERVE_CONTACT.x-SHORT_CONTACT.x
+		axis=axis.rotated(Vector3.UP,atan2(offset_x,absf(p.z)+5.94))
+	return axis
 
 func stroke_flight(index:int,origin:Vector3,kind:int,strength:float,steer:float,depth:float,preview:bool,hand:=0):
 	strength=minf(strength,charge_limit(index))
@@ -1659,6 +1669,7 @@ func update_aim_preview(dt:float):
 	var strength:=power
 	if serving:
 		kind=F.SHORT if (serve_short if serve_clock>=0 else slot==2) else F.SERVE
+		origin=players[server].to_global(SHORT_CONTACT if kind==F.SHORT else Stroke.SERVE_CONTACT)
 		if serve_clock>=0: strength=serve_strength
 	aim_kind=kind
 	var ghost=player_flight(origin,kind,strength)
@@ -1684,6 +1695,9 @@ func wind_up(short_serve:bool,strength:=.5):
 		var state:int=random.state
 		serve_short=random.randf()<.43
 		random.state=state
+	if not serve_short:
+		serve_clock=Stroke.SERVE_SWING+Stroke.SERVE_DRAW*(1.-players[server].serve_draw)
+		serve_release=ball.p
 
 func serve(short_serve:bool,force_ratio:=.5):
 	var short_ball:=short_serve if server==0 else random.randf()<.43
@@ -1777,6 +1791,7 @@ func rear_opening_key(key:=0)->bool:
 	return gap.z>.30 and not Athlete.Footwork.is_lateral(gap.x,gap.z) and (key==0 or matches_landing(key))
 
 func read_direction(key:int,hold:=false):
+	return_requested=false
 	var correct:=matches_landing(key)
 	# Time the real key edges even if the split is slowed down or a
 	# previous landing still owns the feet. Do not re-arm on key repeat.
@@ -2037,6 +2052,7 @@ func plan(incoming_kind:=-1):
 	low_rescue=receiver==0 and incoming_kind in [-1,F.SMASH,F.KILL,F.DROP,F.SLICE,F.BLOCK,F.NET,F.CROSS,F.DRIVE]
 	rear_key_age=INF
 	rear_chord=false
+	var pending_return:=return_requested and foot_phase==FootPhase.RECOVER
 	return_requested=false
 	close_direction=Vector3.ZERO
 	close_ball=false
@@ -2138,6 +2154,14 @@ func plan(incoming_kind:=-1):
 	close_ball=receiver==0 and (not split_only or multi!=null) and receiving.covers(landing)
 	if receiver==0 and receiving.footwork.struck:
 		var r=receiving.recovery
+		# A fast block may arrive before the first recovery step is possible.
+		# Keep only the trip to the original base, never the held input.
+		if pending_return and not assist and not close_ball and not r.active and slot<0 \
+				and receiving.struck_kind==F.SMASH and receiving.landing_span>0. \
+				and receiving.footwork.exchange and receiving.strike_age<=receiving.footwork.push_at():
+			var stop:Vector3=receiving.footwork.strike_origin+receiving.jump_velocity*(.5*receiving.jump_brake)
+			var baseward:=Athlete.Footwork.flat(r.target-stop)
+			return_requested=baseward.dot(landing-stop)>0.
 		if not r.interrupted or receiving.strike_age>=receiving.footwork.restart_at:
 			receiving.footwork.plan_restart(receiving,landing)
 			if not assist and (not split_only or multi!=null):
@@ -2837,6 +2861,16 @@ func movement(dt:float):
 			a.move_to(a.position,0.,dt)
 			a.step_balance(dt,false,intercept,landing,0.)
 			continue
+		if i==0 and receiver==0 and return_requested:
+			if not assist and not on_route() and not aiming() and not close_ball:
+				move_return(0,Vector3.ZERO,dt)
+				a.step_balance(dt,false,intercept,landing,0.)
+				close_ball=a.covers(landing)
+				if close_ball or a.position.is_equal_approx(a.recovery.target):
+					return_requested=false
+					plan_stance(stance_for(a))
+				continue
+			return_requested=false
 		if i!=receiver and not (a.footwork.china_jump and a.footwork.active):
 			move_return(i,manual,dt)
 			a.step_balance(dt,false,intercept,landing,0.)
@@ -3093,11 +3127,21 @@ func tick(dt:float,wall_dt:float=-1):
 			if airborne or steer_keys[key]>HOLD_DELAY: adjust_angle(key,held)
 	if phase==READY:
 		var a=players[server]
+		var drawing:=not serve_short if serve_clock>=0. else (server==0 and slot==1)
+		var draw_time:=.235 if serve_clock<0. and drawing else Stroke.SERVE_DRAW
+		a.serve_draw=move_toward(a.serve_draw,1. if drawing else 0.,dt/draw_time)
 		if serve_clock>=0:
 			serve_clock-=dt
 			var service:=F.SHORT if serve_short else F.SERVE
-			var outgoing:=F.direction(ball.p,service,1,aim,depth_aim) if server==0 else F.direction(ball.p,service,-1,0.,0.)
-			a.prepare(ball.p,1,serve_clock,service,serve_strength,true,outgoing)
+			var contact:Vector3=a.to_global(SHORT_CONTACT if serve_short else Stroke.SERVE_CONTACT)
+			if serve_short:
+				ball.p=contact
+			elif serve_clock<Stroke.SERVE_SWING:
+				var drop:=clampf(1.-serve_clock/Stroke.SERVE_SWING,0.,1.)
+				ball.p=serve_release.lerp(contact,drop)
+				ball.p.y=lerpf(serve_release.y,contact.y,drop*drop)
+			var outgoing:=shot_direction(server,contact,service,aim if server==0 else 0.,depth_aim if server==0 else 0.,true)
+			a.prepare(contact,1,serve_clock,service,serve_strength,true,outgoing)
 			if serve_clock<=0:
 				serve_clock=-1
 				serve(serve_short,serve_strength)
@@ -3140,6 +3184,14 @@ func tick(dt:float,wall_dt:float=-1):
 		update_trail(held)
 	if not (single_shot_drill() and rally==1): cue_impact(dt,held)
 	for a in players: a.pose(dt,a.side==1 and jump_order)
+	if phase==READY and (serve_clock<0. or serve_clock>=Stroke.SERVE_SWING):
+		# Track the fitted display hand, including differences in wingspan.
+		var a=players[server]
+		var palm:Vector3=a.shape.get_bone_global_pose(a.bones.HandL).origin
+		var elbow:Vector3=a.shape.get_bone_global_pose(a.bones.WristL).origin
+		var fingers:=palm+(palm-elbow).normalized()*.096
+		ball.p=a.to_global(SHORT_CONTACT.lerp(fingers,smoothstep(0.,1.,a.serve_draw)))
+		serve_release=ball.p
 	if capture: replay.capture(self,dt,rally!=before)
 
 func update_trail(held:float):

@@ -238,6 +238,45 @@ func check_clear_framing():
 	game.ball.p=ball
 	press(KEY_HOME)
 
+func check_high_serve():
+	game.server=0
+	game.reset()
+	game.assist=false
+	var a=game.players[0]
+	var dt:float=game.F.DT
+	press(KEY_J)
+	for j in 72: game.tick(dt,dt)
+	var palm:Vector3=a.shape.get_bone_global_pose(a.bones.HandL).origin
+	check(a.to_local(game.ball.p).distance_to(palm)<.12 and game.ball.p.y>1.25,"high serve left hand")
+	check(a.grip_position.z>.65 and a.sweet_spot.y>a.grip_position.y,"missing high serve backswing")
+	var front:Vector3=a.rig.get_bone_global_pose(a.bones.ShoeL).origin
+	var rear:Vector3=a.rig.get_bone_global_pose(a.bones.ShoeR).origin
+	check(front.z<rear.z-.38,"high serve lead foot")
+	game.update_aim_preview(dt)
+	var contact:Vector3=game.aim_path[0]
+	var predicted:Vector3=game.aim_path[-1]
+	press(KEY_J,false)
+	var lowest:=INF
+	var bottom_at:=0.
+	var previous:float=game.ball.p.y
+	var lag:=false
+	for j in 100:
+		game.tick(dt,dt)
+		check(game.ball.p.y<=previous+.001,"shuttle rose before contact")
+		previous=game.ball.p.y
+		if a.sweet_spot.y<lowest:
+			lowest=a.sweet_spot.y
+			bottom_at=a.stroke_time
+		if a.grip_position.z<-.12 and a.sweet_spot.z>.08: lag=true
+		if game.phase==game.PLAY: break
+	check(lag and bottom_at<0. and bottom_at>-.06 and lowest<contact.y-.04,"missing low-to-high racket sweep")
+	check(a.rig.get_bone_global_pose(a.bones.ShoeL).origin.distance_to(front)<.004,"high serve front foot slipped")
+	check(a.rig.get_bone_global_pose(a.bones.ShoeR).origin.y>rear.y+.035,"missing heel lift")
+	check(a.to_global(a.sweet_spot).distance_to(contact)<.002 and game.start.distance_to(contact)<.002,"high serve contact")
+	check(predicted.distance_to(game.landing)<.01,"high serve preview diverged")
+	for j in 45: game.tick(dt,dt)
+	check(a.grip_position.x<-.14 and a.grip_position.y>1.4,"missing follow-through across left shoulder")
+
 func exercise():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
@@ -347,5 +386,6 @@ func exercise():
 	check(is_equal_approx(predicted,game.launch),"short hold preview")
 	check_space_before_selection()
 	check_cancel()
+	check_high_serve()
 	print("Input tests failed: ",errors)
 	quit(errors)

@@ -46,6 +46,13 @@ func measure(a,label:String,verbose:=false):
 			ok=ok and (g.x-r.x)/game.get_viewport().get_visible_rect().size.x>.010
 	# Check the silhouette in the match camera too. The far player faces us.
 	if not turning: ok=ok and (drawing or a.side*(e.x-g.x)>0) and a.side*(g.x-r.x)>0
+	if label=="draw":
+		# The high serve opens the arm behind the body. Sample that
+		# transition separately from the folded, forward ready guard.
+		var u:=smoothstep(-Stroke.SERVE_SWING-Stroke.SERVE_DRAW,-Stroke.SERVE_SWING,-a.time_to)
+		ok=absf(wrist-lerpf(140.,118.,u))<1. and head.y>grip.y
+		ok=ok and bend>=64. and bend<170. and absf(grip.distance_to(elbow)-Stroke.FOREARM)<.001
+		if u>=.99: ok=ok and bend>155. and grip.z>shoulder.z+.52 and head.z>grip.z+.22
 	if verbose or (not ok and failures<5):
 		print(label," elbow %.2f wrist %.2f screen x %.1f %.1f %.1f"%[bend,wrist,e.x,g.x,r.x])
 	samples+=1
@@ -104,7 +111,9 @@ func run():
 				for i in 60:
 					a.prepare(p,h,(60-i)*STEP,k,.75,true)
 					a.pose(STEP)
-					if (60-i)*STEP>=.19: measure(a,"set")
+					if (60-i)*STEP>=.19:
+						var draw:=k==F.SERVE and (60-i)*STEP<Stroke.SERVE_SWING+Stroke.SERVE_DRAW
+						measure(a,"draw" if draw else "set")
 				a.strike(p,h,k,.75)
 				for i in 90:
 					a.pose(STEP)

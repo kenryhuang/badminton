@@ -349,6 +349,60 @@ static func impact(line:Vector3,h:int,style:int,flare:=0.)->Chain:
 	var shaft:=rotate*r
 	return Chain.new(rotate*u,rotate.y,shaft,0.)
 
+# High serve in player space. The open hand releases the cork while
+# the racket is still high behind the right shoulder.
+const SERVE_DRAW=.135
+const SERVE_SWING=.25
+const SERVE_PRESENT=Vector3(.39,1.36,-.71)
+const SERVE_CONTACT=Vector3(.635,.575,-.78)
+
+static func serve_impact(line:Vector3,outgoing:Vector3)->Chain:
+	# The elbow leads beside the hip. Close the wrist/shaft triangle
+	# on the cork and rotate its plane towards the intended launch.
+	var upper:=Vector3(.46,-.88,-.055).normalized()
+	var ray:=line-UPPER*upper
+	var span:=ray.length()
+	if span<=LENGTH-FOREARM or span>=LENGTH+FOREARM:
+		return impact(line,1,SERVICE)
+	var axis:=ray/span
+	var face:=Vector3(0,-.77,.64) if outgoing.is_zero_approx() else -outgoing
+	var tangent:=face.cross(axis).normalized()
+	var c:=(span*span+LENGTH*LENGTH-FOREARM*FOREARM)/(2.*span*LENGTH)
+	var shaft:=axis*c+tangent*sqrt(maxf(0.,1.-c*c))
+	return Chain.new(upper,ray-LENGTH*shaft,shaft,0.)
+
+static func high_serve(t:float,ready:Chain,hit:Chain,draw:float)->Chain:
+	# Head lags the shoulder and then the grip. Around contact the
+	# shaft passes through the bottom of its arc without a pause.
+	var open:=Chain.new(Vector3(.55,-.16,.83),Vector3(.31,-.04,.95),Vector3(-.10,.82,.56),-.4)
+	if t<=-.18:
+		open.upper=open.upper.slerp(Vector3(.64,.04,.77).normalized(),smoothstep(-.25,-.18,t))
+		return blend(ready,open,draw,true)
+	open.upper=Vector3(.64,.04,.77).normalized()
+	var trail:=Chain.new(Vector3(.49,-.71,.51),Vector3(.31,-.83,.46),Vector3(.20,.12,.97),-.65)
+	if t<-.094:
+		var u:=(t+.18)/.086
+		return blend(open,trail,u*u*(1.76-.76*u),true)
+	var low:=Chain.new(Vector3(.52,-.84,.20),Vector3(.11,-.82,-.54),Vector3(.49,-.50,.71),-.84)
+	# A higher feed folds the elbow more. Start the turn earlier so
+	# the palm can roll into that plane without snapping at contact.
+	var release:=lerpf(.045,.075,smoothstep(-.30,.11,hit.fore.y))
+	if t< -release: return blend(trail,low,(t+.094)/(.094-release),true)
+	if t<0.:
+		var u:=(t+release)/release
+		return blend(low,hit,u*(.79+.21*u),true)
+	var through:=Chain.new(Vector3(.27,-.56,-.78),Vector3(-.04,.02,-1.),Vector3(.56,.58,-.60),.55)
+	if t<.052:
+		var u:=t/.052
+		return blend(hit,through,u*(1.6-.6*u),true)
+	var finish:=Chain.new(Vector3(-.32,.085,-.945),Vector3(-.86,.51,.06),Vector3(-.27,.44,.86),.84)
+	if t<.205:
+		var u:=(t-.052)/.153
+		return blend(through,finish,u*(1.+u-u*u),true)
+	var lower:=Chain.new(Vector3(.30,-.78,-.55),Vector3(-.46,.22,-.86),Vector3(-.56,.81,-.17),.12)
+	if t<.354: return blend(finish,lower,smoothstep(.205,.354,t),true)
+	return blend(lower,ready,smoothstep(.354,.49,t),true)
+
 # Forehand drive. The racket is carried by the thumb web through the
 # entire roll. The shoulder opens before the hand turns over.
 static func forehand_drive(t:float,ready:Chain,hit:Chain,power:float)->Chain:
