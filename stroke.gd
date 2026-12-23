@@ -7,6 +7,7 @@ const LENGTH=.535
 const UPPER=.34
 const FOREARM=.345
 const ARM=UPPER+FOREARM
+const JUMP_SMASH_RELEASE=.1125
 # Player space, +X on the racket side. The elbow stays outside the hand.
 const GUARD_UPPER=Vector3(.88,-.47,.05)
 const ELBOW_DEG=65.0
@@ -257,19 +258,58 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 		return held(upper,f,start,tilt,roll)
 	var turn:=Chain.new(Vector3(.04,.58,-.81),Vector3(-.51,-.68,-.58),
 		Vector3(-.31,-.91,-.29),2.3)
-	var finish:=Chain.new(Vector3(-.45,lerpf(-.23,.29,air),-.84),
-		Vector3(-.76,-.46,-.47),Vector3(-.32,-.94,.14),2.4)
+	var jump:=kind==F.SMASH and air>0.
+	var release:=.071
+	var sweep_time:=minf(time,release) if jump else time
 	var sweep:=turn
-	if time<.098:
-		var u:=(time-through)/(.098-through)
+	if sweep_time<.098:
+		var u:=(sweep_time-through)/(.098-through)
 		var outside:=held(hit.upper,forward,Vector3.LEFT,tilt,0.)
 		sweep=blend(outside,turn,u*(1.70-.70*u),true)
 		sweep.upper=hit.upper.slerp(turn.upper,smoothstep(0.,1.,u))
+	if jump:
+		var drop:=jump_smash_drop(minf(t,JUMP_SMASH_RELEASE)/strength-release,sweep)
+		return jump_smash_finish(t,drop,ready)
+	var finish:=Chain.new(Vector3(-.45,-.23,-.84),
+		Vector3(-.76,-.46,-.47),Vector3(-.32,-.94,.14),2.4)
 	if time<.18: return blend(sweep,finish,smoothstep(.076,.17,time),true)
 	var gather:=Chain.new(Vector3(.11,-.62,-.78),Vector3(-.38,.35,-.86),
 		Vector3(-.84,.12,-.53),-.44)
 	var lift:=blend(finish,gather,smoothstep(.18,.271,time),true)
 	return blend(lift,ready,smoothstep(.27,.405,time),true)
+
+static func jump_smash_drop(t:float,entry:Chain)->Chain:
+	if t<=0.: return entry
+	var down:=Chain.new(Vector3(.40,.05,-.92),Vector3(-.63,-.69,-.40),
+		Vector3(-.36,-.93,-.08),2.3)
+	var finish:=Chain.new(Vector3(-.59,-.79,-.16),Vector3(-.76,.46,-.46),
+		Vector3(-.35,-.93,.06),2.4)
+	# Overlap the descent and cross-body sweep for 20 ms to avoid
+	# a corner in the elbow path as it passes shoulder height.
+	var across:=t-.024
+	if t<.034: across=.010*pow(maxf(0.,(t-.014)/.020),2.)
+	var fall:=blend(entry,down,(t-across)/.024,true)
+	var u:=across/.068
+	return blend(fall,finish,u*(1.+u-u*u),true)
+
+static func jump_smash_finish(t:float,drop:Chain,ready:Chain)->Chain:
+	if t<=JUMP_SMASH_RELEASE: return drop
+	# One short coast to the outside of the left knee, without a hold.
+	var coast:=1./60.
+	var low:=Chain.new(Vector3(.08,-.55,-.83),Vector3(-.68,-.41,-.58),
+		Vector3(-.31,-.95,-.03),2.4)
+	var elapsed:=t-JUMP_SMASH_RELEASE
+	if elapsed<coast:
+		var u:=elapsed/coast
+		return blend(drop,low,u*(2.-u),true)
+	# Lead the return with the upper arm and let the wrist open so the
+	# racket head comes up without a second sweep across the body.
+	var rise:=smoothstep(coast,.28,elapsed)
+	var guard:=blend(low,ready,rise,true)
+	if rise>0. and rise<1.:
+		guard.upper=low.upper.slerp(ready.upper,rise*(1.+.65*(1.-rise)))
+		guard.shaft=guard.shaft.slerp(guard.fore,.65*sin(PI*rise))
+	return guard
 
 static func family(p:Vector3,kind:int)->int:
 	if kind>=F.SERVE: return SERVICE

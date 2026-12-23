@@ -159,6 +159,10 @@ func check_jump(player):
 	var first_hip:=0.
 	var crouch:=0.
 	var last_elbow:=0.
+	var last_elbow_x:=0.
+	var release_height:=0.
+	var last_head_y:=0.
+	var last_turn:=0.
 	var last_rotation:={}
 	for j in range(-83,67):
 		player.jump_pose(.52,j*STEP)
@@ -194,6 +198,21 @@ func check_jump(player):
 		if j in [-39,-38]:
 			check(left.origin.y>.11 and absf(left.origin.y-right.origin.y)<.001,"simultaneous takeoff")
 		if j>=-38 and j<=-16: check(elbow>last_elbow,"elbow should rise with jump")
+		if j>=10 and j<=15: check(elbow<last_elbow,"jump smash elbow should descend through release")
+		var elbow_x:float=player.elbow_position.x-pose.call("Hip").origin.x
+		if j>=10 and j<=13: check(elbow_x<last_elbow_x,"jump smash elbow should sweep left")
+		var shoulders:Vector3=player.shoulder_position-pose.call("ArmL").origin
+		var turn:=atan2(-shoulders.z,shoulders.x)
+		if j==14: release_height=player.shoulder_position.y-hip_y
+		if j>=15 and j<=34:
+			check(turn<=last_turn+.006,"jump smash shoulder turned past release")
+			check(player.shoulder_position.y-hip_y>release_height-.05,"racket shoulder sank after release")
+			check(shoulders.y>-.01,"right shoulder dipped below left")
+		var head_y:float=player.sweet_spot.y-hip_y
+		if j>=17 and j<=35: check(head_y>last_head_y,"racket did not start returning after release")
+		last_head_y=head_y
+		last_turn=turn
+		last_elbow_x=elbow_x
 		last_elbow=elbow
 		if j==-30: check(right.origin.z>left.origin.z+.32,"jump preparation")
 		if j==-21:
@@ -220,9 +239,9 @@ func check_jump(player):
 			check(tip.distance_to(point)<.002,"jump contact")
 			check((-grip.basis.z).dot(Vector3.FORWARD)>.999,"jump face not square")
 			check(pose.call("HandL").origin.y<pose.call("ArmL").origin.y,"free arm did not fold")
-		if j>=12 and j<=25:
+		if j>=6 and j<=12:
 			var palm:Vector3=-(pose.call("HandR").basis*player.rest[player.bones["HandR"]].transposed()).x
-			check(palm.x>.60 and palm.y<0.,"palm rolled back in")
+			check(palm.x>(.85 if j<=9 else .60),"palm rolled back in during turnover")
 		if j==9:
 			check(player.elbow_position.y>player.shoulder_position.y+.15,"elbow dropped too early")
 			check(player.elbow_position.y>grip.origin.y+.15,"forearm did not drop")
@@ -232,24 +251,25 @@ func check_jump(player):
 			var outside:Vector3=(upper-fore).normalized()
 			var elbow_frame:Basis=pose.call("ElbowR").basis*player.rest[player.bones["ElbowR"]].transposed()
 			check(elbow_frame.z.dot(outside)>.999,"elbow tip rotated into crease")
-			check(outside.x>.29 and outside.y>.74,"elbow should lead up and out")
-			check(player.elbow_position.y>player.shoulder_position.y+.075,"elbow dropped during follow-through")
-		if j>=22 and j<=40:
-			check(player.sweet_spot.y>pose.call("Hip").origin.y-.31,"racket sank during recovery")
-		if j==22:
-			var hip:Vector3=pose.call("Hip").origin
-			check(grip.basis.y.y<-.92,"racket head not down")
-			check(grip.origin.x<hip.x-.33 and grip.origin.y>hip.y+.18,"missing compact left finish")
-			check(player.sweet_spot.y<hip.y-.10,"racket did not finish below hip")
-		if j==28: check(player.sweet_spot.y>pose.call("Hip").origin.y-.05,"late racket recovery")
+		if j==16:
+			var knee:Vector3=pose.call("CalfL").origin
+			check(absf(player.sweet_spot.y-knee.y)<.10,"smash should finish near knee height")
+			check(player.sweet_spot.x<knee.x and player.sweet_spot.x>knee.x-.24,"smash missed outside of left knee")
+		if j>=14 and j<=30:
+			check(grip.origin.y>hip_y+.06,"hand dropped to the thigh")
+			check(player.sweet_spot.y>pose.call("CalfL").origin.y-.09,"racket dropped below knee")
+			check(player.elbow_position.y<player.shoulder_position.y,"elbow lifted during recovery")
+		if j>=30 and j<=57:
+			check(player.to_global(grip*Vector3(0,.68,0)).y>0.,"racket clipped floor during landing")
 		if j==20: check(left.origin.z>right.origin.z+.32,"legs did not exchange")
 		if j==40:
+			check(grip.basis.y.y>.35,"late jump smash recovery")
 			first_hip=pose.call("Hip").origin.x
 			check(left.origin.y<.112 and right.origin.y>.14 and right.origin.z<left.origin.z-.30,"no staggered landing")
 		if j==48:
-			check(grip.basis.y.y>.8,"racket did not return to guard")
 			check(player.position.y==0. and player.knee_bend>.08,"missing landing cushion")
 			check(pose.call("Hip").origin.x>first_hip+.09,"no weight shift")
+		if j==57: check(grip.basis.y.y>.8,"racket did not return to guard")
 		if j==66:
 			check(absf(right.origin.y-.11)<.001 and absf(left.origin.y-.11)<.001,"feet did not settle")
 			check(absf(pose.call("ToeR").origin.y-.041)<.001,"toe did not settle")

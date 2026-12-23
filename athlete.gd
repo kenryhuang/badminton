@@ -850,14 +850,16 @@ func standing_pose(dt:float,jump_planned:bool):
 		if approaching: serve_mix=maxf(serve_mix,smoothstep(-Stroke.SERVE_SWING-Stroke.SERVE_DRAW,-Stroke.SERVE_SWING,t))
 	# Keep the hitting shoulder planted through the axial release.
 	# Feet, shuttle and arm retain their own real clocks.
+	var smash:=shot==F.SMASH and overhead and h>0
+	var shoulder_time:=t
 	if follow and not service:
 		var hold:=.042 if h<0 else .056
 		var resume:=.175
-		if t<resume:
-			var phase:=smoothstep(hold,resume,t)
-			t=lerpf(0.,t,phase)
+		if smash and landing_span>0.:
+			shoulder_time=minf(t,Stroke.JUMP_SMASH_RELEASE)
+		shoulder_time*=smoothstep(hold,resume,shoulder_time)
+		t*=smoothstep(hold,resume,t)
 	readiness=move_toward(readiness,prep,dt*5.4)
-	var smash:=shot==F.SMASH and overhead and h>0
 	var half_side:=overhead and h>0 and shot in [F.CLEAR,F.SMASH,F.SLICE]
 	var land:=strike_age-landing_span
 	# Jump clears and smashes share the leg drive. Keep the last stride
@@ -899,6 +901,9 @@ func standing_pose(dt:float,jump_planned:bool):
 	var action:=smoothstep(-.33,-.19,t)*(1.-smoothstep(.09,.34,t))
 	var load:=action*(1.-smoothstep(-.19,-.052,t))
 	var finish:=smoothstep(.02,.16,t)*(1.-smoothstep(.18,.41,t))
+	# End the shoulder turn with the swing. The hip and landing still
+	# follow the full leg cycle while the arm hangs beside the thigh.
+	var shoulder_finish:=smoothstep(.02,.16,shoulder_time)*(1.-smoothstep(.18,.41,t))
 	var side_drive:=struck_drive if follow else (approaching and prepared_drive and h>0 and shot==F.DRIVE)
 	var open_drive:=smoothstep(-.205,-.117,t)*(1.-smoothstep(-.110,-.048,t)) if side_drive else 0.
 	var compact:=shot in [F.NET,F.CROSS,F.BLOCK,F.SHORT,F.KILL]
@@ -934,12 +939,20 @@ func standing_pose(dt:float,jump_planned:bool):
 			var hold:=1.-smoothstep(PUSH_START,.070,launch_time)
 			chest_set=lerp_angle(chest_set,-deg_to_rad(80. if footwork.left_cross else 72.),hold)
 		var uncoil:=lerpf(smoothstep(-.199,-.051,t),smoothstep(-.211,-.042,t),smash_air)
-		var turn:=smoothstep(-.02,.168,t)
+		var turn:=smoothstep(-.02,.168,shoulder_time)
 		yaw=lerpf(chest_set,.266*weight,uncoil)+.50*turn*weight
 		var hip_turn:=.13*smoothstep(-.245,-.135,t)*(1.-smoothstep(-.126,-.048,t))
 		var jump_turn:=.15*smoothstep(-.254,-.149,t)*(1.-smoothstep(-.14,-.048,t))
 		pelvis_yaw+=lerpf(hip_turn,jump_turn,smash_air)
 	var roll:=(-.115*weight+.43*drive) if overhead else -.07*weight
+	var shoulder_lift:=drive
+	if smash and follow and landing_span>0. and stroke_time>Stroke.JUMP_SMASH_RELEASE:
+		# Level the shoulders from the release pose. The normal wind-down
+		# loses the clavicle lift before the torso finishes its side bend.
+		var settle:=1.-smoothstep(Stroke.JUMP_SMASH_RELEASE,.34,stroke_time)
+		var at_release:=1.-smoothstep(.02,.225,shoulder_time)
+		shoulder_lift=at_release*settle
+		roll=(-.115+.43*at_release)*settle
 	var lean:=lerpf(-.15,.095-.31*release,weight) if overhead else -.16-.24*weight
 	var tall:=0.
 	if smash:
@@ -997,8 +1010,8 @@ func standing_pose(dt:float,jump_planned:bool):
 	if not high_back:
 		match shot:
 			F.SMASH:
-				lean+=.105*load*(1.-tall)-.31*finish
-				yaw+=.21*h*finish
+				lean+=.105*load*(1.-tall)-.31*shoulder_finish
+				yaw+=.21*h*shoulder_finish
 			F.CLEAR:
 				lean+=.15*load+.085*drive
 				roll+=.045*drive
@@ -1304,7 +1317,7 @@ func standing_pose(dt:float,jump_planned:bool):
 		if lateral_jump:
 			var catch:=smoothstep(-.045,.075,land)*(1.-smoothstep(.075,.24,land)) if follow else 0.
 			hip+=Vector3(.08,-.08,.047)*catch
-		recoil=finish*strength
+		recoil=shoulder_finish*strength
 		reach_up=load*(.72+.28*air)
 		if raising:
 			# The hip leads the ribs. Keep the root rising through the heel tuck
@@ -1382,7 +1395,7 @@ func standing_pose(dt:float,jump_planned:bool):
 			hip.y-=sink*(adjustment_weight if adjustment_weight>0. else 1.)
 	var shoulders:=hip+(spine.y+lumbar.y+chest.y)*.10+ribs.y*.124
 	var pull:=.16*load*retract_scale if overhead and not compact else .05*load
-	var collar:=ribs*Basis(Vector3.BACK,.20*drive if overhead else .015)
+	var collar:=ribs*Basis(Vector3.BACK,.20*shoulder_lift if overhead else .015)
 	if clear>0.:
 		# High contacts on tall profiles need extra shoulder elevation.
 		# Otherwise the reach correction would lift the planted ankle.
@@ -1394,9 +1407,9 @@ func standing_pose(dt:float,jump_planned:bool):
 		var lift:=clampf((point.y-2.43)*4.4,-.32,.68)
 		collar*=Basis(Vector3.BACK,clear*lerpf(lift*set_arm-.20*drive,elevation*drive,room))
 		collar*=Basis(Vector3.UP,clear*lerpf(-.22*set_arm,.24*drive,room))
-	collar=collar*Basis(Vector3.UP,-pull+.18*finish-.18*open_drive)
+	collar=collar*Basis(Vector3.UP,-pull+.18*shoulder_finish-.18*open_drive)
 	var free_collar:=ribs*Basis(Vector3.BACK,-.23*reach_up+.03*action)
-	free_collar=free_collar*Basis(Vector3.UP,-pull+.13*finish+.18*open_drive)
+	free_collar=free_collar*Basis(Vector3.UP,-pull+.13*shoulder_finish+.18*open_drive)
 	var reach_forward:=.20*action if under else (.16*action if shot==F.DRIVE else 0.)
 	reach_forward-=.34*open_drive
 	var scapula:=collar*Basis.from_euler(Vector3(0,-.43*bow*retract_scale+.32*recoil+reach_forward,.21*bow))
