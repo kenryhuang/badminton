@@ -80,7 +80,7 @@ func check_slice():
 func _init():
 	check_net_touch()
 	check_slice()
-	for kind in [F.SMASH,F.DRIVE,F.KILL,F.CLEAR,F.SERVE]:
+	for kind in [F.SMASH,F.DRIVE,F.KILL,F.CLEAR,F.FLAT_CLEAR,F.SERVE]:
 		check(is_equal_approx(F.launch_speed(kind,.1)*3.6,100.),"10% launch "+F.NAMES[kind])
 	for pair in [[0.,80.],[.1,100.],[.25,175.],[.5,300.],[.75,325.],[1.,350.]]:
 		check(is_equal_approx(F.launch_speed(F.SMASH,pair[0])*3.6,pair[1]),"smash curve "+str(pair[0]))
@@ -105,7 +105,7 @@ func _init():
 						check(is_equal_approx(atan2(v.x,-v.z),atan2(unit.x,-unit.z)),"charge changed yaw")
 						if k==F.DRIVE and d==0: check(v.y<0.,"high drive should angle down")
 					else: check(v.normalized().distance_to(unit)<.00001,"power changed direction")
-					if k in [F.CLEAR,F.LIFT]: check(v.y>0,"upward stroke")
+					if k in [F.CLEAR,F.FLAT_CLEAR,F.LIFT]: check(v.y>0,"upward stroke")
 					if k in [F.DROP,F.SMASH,F.KILL]: check(v.y<0,"downward stroke")
 					previous=v.length()
 					samples+=1

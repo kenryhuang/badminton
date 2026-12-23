@@ -36,7 +36,7 @@ static func shot_cost(kind:int,charge:float)->float:
 	match kind:
 		F.SMASH: return .95+1.05*exertion
 		F.KILL: return .64+.70*exertion
-		F.CLEAR,F.LIFT: return .38+.49*exertion
+		F.CLEAR,F.FLAT_CLEAR,F.LIFT: return .38+.49*exertion
 		F.DRIVE: return .34+.42*exertion
 		F.SLICE: return .29+.34*exertion
 		F.DROP,F.BLOCK: return .21+.19*exertion
@@ -63,7 +63,7 @@ static func power_factor(remaining:float,kind:int)->float:
 	var loss:=fatigue(remaining/.95)
 	match kind:
 		F.SMASH,F.KILL: return 1.-.20*loss
-		F.DRIVE,F.CLEAR,F.LIFT: return 1.-.14*loss
+		F.DRIVE,F.CLEAR,F.FLAT_CLEAR,F.LIFT: return 1.-.14*loss
 		F.SERVE: return 1.-.07*loss
 		_: return 1.-.035*loss
 

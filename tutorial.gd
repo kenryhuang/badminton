@@ -8,15 +8,15 @@ const NAMES:=["四角移动","圈内调整","指定击球","跑位与瞄准","�
 const COUNTS:=[4,1,5,1,1,1,1,3,1]
 const TIPS:=[
 	["大圆外，朝橙色落点启动。","W 向前，S 后退，A 左 D 右。","斜向按对一个方向即可。","本课只移动，不用击球。"],
-	["小圆和大圆内可以直接选招。","想给持拍臂留出更多空间，","可以先轻按方向调整一步。","这次向左让位，再打高远球。"],
-	["J 高远，K 吊球，I 杀球。","L 平抽，O 劈吊。","网前 J 挑球，K 搓球，O 勾球。","松开保留力度，触球时自动挥拍。"],
+	["小圆和大圆内可以直接选招。","想给持拍臂留出更多空间，","可以先轻按方向调整一步。","这次向左让位，再打平高球。"],
+	["J 平高球，Shift + J 高远球。","K 吊球，I 杀球，L 平抽，O 劈吊。","网前 J 挑球，K 搓球，O 勾球。","松开保留力度，触球时自动挥拍。"],
 	["先用方向启动，再选击球。","选招后 A / D 调左右方向，","W / S 调深浅，松开保留。","启动键要松开再按才会瞄准。"],
 	["看到杀球再按方向和击球。","可以同时按下，也可以连按。","接杀时如果 K 先按下，","140 毫秒内要补上方向。"],
 	["球离拍后，朝回位点按一次。","长按会在到位后沿按键方向续步。","对手再出球时，即便方向相同，","也要重新按方向键启动。"],
 	["大圆内的高球可以申请起跳。","按空格和 I，系统选择起跳点。","默认直线，触球前可再按方向。","腾空后改线不会改变落地位置。"],
 	["后场高球在身后、小圆外，","最远到大圆外约一步。","方向和 I 同按，或先按方向，","140 毫秒内按 I，不用空格。"],
 	["朝前方或侧方低球启动，","按 E 请求扑救，来不及才扑。","伸拍完成前按 K 挡网或 L 抽球。","只有拍面够到才算回球。"]]
-const SHOTS_ORDER:=[F.CLEAR,F.DROP,F.SMASH,F.DRIVE,F.SLICE]
+const SHOTS_ORDER:=[F.FLAT_CLEAR,F.DROP,F.SMASH,F.DRIVE,F.SLICE]
 const SHOT_KEYS:="JKILO"
 const CORNERS:=["左前","右前","左后","右后"]
 const AXES:=["A / W","D / W","A / S","D / S"]
@@ -122,7 +122,7 @@ func configure(g):
 			var goal:=Vector3(2.12*side,0,1.08 if part<2 else 6.16)
 			feed=F.new(source,Feed.arc(source,goal,.21,part>=2))
 		ADJUST,SHOTS,JUMP:
-			expected_kind=SHOTS_ORDER[part] if chapter==SHOTS else (F.SMASH if chapter==JUMP else F.CLEAR)
+			expected_kind=SHOTS_ORDER[part] if chapter==SHOTS else (F.SMASH if chapter==JUMP else F.FLAT_CLEAR)
 			expected_key=SHOT_KEYS.unicode_at(part) if chapter==SHOTS else (KEY_I if chapter==JUMP else KEY_J)
 			if expected_kind==F.DRIVE:
 				kind=F.DRIVE
@@ -188,7 +188,7 @@ func serve(g,dt:float):
 func task()->String:
 	match chapter:
 		MOVE: return "移动到"+CORNERS[part]+"接球位"
-		ADJUST: return "向左调整后打高远球"
+		ADJUST: return "向左调整后打平高球"
 		SHOTS: return "打出"+F.NAMES[expected_kind]
 		AIM: return "左前搓球，向右改线"
 		DEFEND: return "向右接杀挡网"

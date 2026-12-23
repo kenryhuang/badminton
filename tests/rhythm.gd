@@ -104,11 +104,11 @@ func live_start(server:int,seed_value:int,dt:float,auto_move:bool)->Dictionary:
 	check(travel>.05 and absf(travel-w.travel_at(w.age-w.drive_start))<.001,"ignored stride timing"+tag)
 	return {"plan":[w.push,w.pattern,w.split_time,g.destination],"root":player.position,"feet":w.shoes.duplicate()}
 
-func recover(auto_move:bool):
+func recover(auto_move:bool,slot:=F.HIGH_CLEAR_SLOT):
 	feed(auto_move,-1,false)
 	key(KEY_LEFT)
 	key(KEY_LEFT,false)
-	g.begin_charge(1)
+	g.begin_charge(slot)
 	g.charging=false
 	var pressed:=false
 	for frame in ceili(g.meet/DT)+2:
@@ -141,6 +141,12 @@ func recover(auto_move:bool):
 		advance(1)
 	check(g.phase==g.PLAY and g.receiver==0,"no opponent return")
 	if auto_move:
+		# The earlier reply to a flat clear can catch the return stride.
+		# Allow only the planned brake before the next split.
+		if slot==1 and g.waiting_to_land:
+			for i in ceili(previous.coast_time/DT)+1:
+				if g.on_route(): break
+				advance(1)
 		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"auto missed incoming return")
 		key(KEY_A,false)
 		return
@@ -712,6 +718,7 @@ func run():
 					check(tap.is_equal_approx(route(false,s,front,false,true)),"vertical and lateral routes differ")
 		if auto_move:
 			recover(true)
+			recover(true,1)
 			continue
 		feed(auto_move,-1,false)
 		key(KEY_D)

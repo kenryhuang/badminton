@@ -5,8 +5,9 @@ const DT := 1.0/240
 # Quadratic drag (1/m). Without gravity speed falls as v0 * exp(-K * distance).
 const K := 0.22
 const GRAV := Vector3(0,-9.81,0)
-const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","劈吊","高发球","短发球"]
-enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SLICE, SERVE, SHORT }
+const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","劈吊","平高球","高发球","短发球"]
+enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SLICE, FLAT_CLEAR, SERVE, SHORT }
+const HIGH_CLEAR_SLOT:=6
 # Speeds at 0%, 10%, 50%, 100% charge (km/h), then steering limit (degrees).
 # Keep touch shots slow enough to play just over the net.
 const MAX_KMH:=350.
@@ -24,6 +25,7 @@ const DATA := [
 	[72.,100.,200.,300.,35.],      # kill
 	[28.8,33.84,54.,93.6,26.],     # block
 	[56.,61.4,86.,134.,24.],     # slice at a 4.5 m contact depth
+	[90.,100.,140.,208.,16.],     # attacking clear
 	[90.,100.,144.,210.,21.],      # high serve
 	[32.4,35.64,48.6,64.8,32.]     # short serve
 ]
@@ -225,6 +227,7 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,sp
 	match kind:
 		# Higher arcs keep clears, lifts and long serves inside the baseline.
 		CLEAR: return 48.-d*(28. if d>0 else 13.)
+		FLAT_CLEAR: return 32.-d*(13. if d>0 else 16.)
 		LIFT: return clampf(maxf(59.,scoop+7.)-d*12.,28.,83.)
 		SERVE: return 51.-d*14.
 		SHORT: return 19.+d*6.
@@ -267,9 +270,11 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		# tilt carries through to the racket face at full extension.
 		var loss:=.85*tilt*lerpf(.4,1.,tilt)
 		return angle*(1.-.55*lateral+.10*forward)*(1.-loss)
-	if kind==CLEAR:
+	if kind in [CLEAR,FLAT_CLEAR]:
 		var upright:=angle+11.*lateral-2.*forward
 		# As the body leans back it gets harder to drive a low, deep clear.
+		if kind==FLAT_CLEAR:
+			return lerpf(upright,46.+.60*(angle-32.),rear_reach(offset.y))
 		return lerpf(upright,62.+.60*(angle-48.),rear_reach(offset.y))
 	var open_face:=maxf(smoothstep(0.,1.25,offset.y),lateral)
 	match kind:
@@ -322,7 +327,8 @@ static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 	var fast:=velocity.length()>15.0
 	var wide:=absf(velocity.x)>absf(velocity.z)*.36
 	match slot:
-		1: return LIFT if front else CLEAR
+		1: return LIFT if front else FLAT_CLEAR
+		HIGH_CLEAR_SLOT: return LIFT if front else CLEAR
 		2: return NET if front else (DROP if high else BLOCK)
 		3: return BLOCK if front else DRIVE
 		4: return (KILL if front else SMASH) if high else (BLOCK if front else DRIVE)

@@ -14,9 +14,9 @@ func check(ok:bool,msg:String):
 
 func press(code:int,down:=true,shift:=false):
 	var e:=InputEventKey.new()
-	e.keycode=code
+	e.keycode=code & ~KEY_MASK_SHIFT
 	e.pressed=down
-	e.shift_pressed=shift
+	e.shift_pressed=shift or (code & KEY_MASK_SHIFT)!=0
 	g._input(e)
 
 func tap(code:int):

@@ -3,7 +3,7 @@ extends SceneTree
 const Player=preload("res://athlete.gd")
 const F=preload("res://flight.gd")
 const STEP=1./480.
-const HEIGHTS=[2.39,2.29,1.5,2.39,.82,1.11,1.14,2.08,1.23,1.09,1.09]
+const HEIGHTS=[2.39,2.29,1.5,2.39,.82,1.11,1.14,2.08,1.23,2.36,2.39,1.09,1.09]
 
 func _initialize(): call_deferred("run")
 

@@ -52,13 +52,15 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	check(expected.distance_to(g.ball.v)<.05,"wrong preview "+label)
 	check(absf(a.shoulder_position.distance_to(a.elbow_position)-.34)<.001,"upper arm")
 	check(absf(a.grip_position.distance_to(a.elbow_position)-.345)<.001,"forearm")
-	if absf(delta.x)<.01 and slot==1 and kind==F.CLEAR:
+	if absf(delta.x)<.01 and slot in [1,F.HIGH_CLEAR_SLOT] and kind==F.CLEAR:
+		var high:=slot==F.HIGH_CLEAR_SLOT
+		check(a.struck_kind==(F.CLEAR if high else F.FLAT_CLEAR),"clear selection changed")
 		var lean:float=a.rig.get_bone_global_pose(a.bones["Chest"]).basis.y.z
 		print("z %.2f offset "%delta.z,g.start-base," pitch %.2f lean %.2f"%[g.pitch,lean])
 		if delta.z>1.25:
-			check(g.start.z>base.z+.5 and g.pitch>44. and lean>.10,"late clear should lean back and arc higher")
+			check(g.start.z>base.z+.5 and g.pitch>(48. if high else 32.) and lean>.10,"late clear should lean back and arc higher")
 		if delta.z< -1.25: check(g.start.z<base.z-1. and lean<-.15,"reach forward")
-		check(is_equal_approx(g.launch,158.4),"posture changed power")
+		check(is_equal_approx(g.launch,158.4 if high else 140.),"posture changed power")
 
 func check_circle():
 	for index in 2:
@@ -113,6 +115,7 @@ func run():
 		var z:=snappedf(sin(TAU*i/16.),.000001)
 		var delta:=Vector3(x,0,z).normalized()*1.5
 		take(delta,1)
+		take(delta,F.HIGH_CLEAR_SLOT)
 		take(delta,3)
 		take(delta,4)
 	take(Vector3(0,0,-1.50),1,F.DROP)

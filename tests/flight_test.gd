@@ -26,8 +26,27 @@ func check_smash_decay()->int:
 			return 1
 	return 0
 
+func check_clears()->int:
+	var origin:=Vector3(0.,2.4,5.2)
+	var flat=F.shot(origin,F.FLAT_CLEAR,1,0.,0.,.4)
+	var high=F.shot(origin,F.CLEAR,1,0.,0.,.5)
+	if not is_equal_approx(rad_to_deg(asin(flat.v.normalized().y)),32.) or not is_equal_approx(rad_to_deg(asin(high.v.normalized().y)),48.):
+		push_error("clear launch angles")
+		return 1
+	for shot in [flat,high]:
+		while not (shot.landed or shot.hit_net) and shot.elapsed<5.: shot.step()
+		print("Clear apex %.2f net %.2f depth %.2f time %.2f"%[shot.peak,shot.net_height,-shot.p.z,shot.elapsed])
+	if not flat.landed or not high.landed or flat.hit_net or F.Court.singles_out(flat.p) or -flat.p.z<5.4 or flat.p.z>=high.p.z or flat.peak>=high.peak or flat.elapsed>=high.elapsed:
+		push_error("a lighter flat clear should land deeper, lower and sooner")
+		return 1
+	for slot in [1,F.HIGH_CLEAR_SLOT]:
+		if F.choose(slot,Vector3(0.,1.1,1.4),Vector3.DOWN)!=F.LIFT:
+			push_error("front court J must still lift")
+			return 1
+	return 0
+
 func _init():
-	var errors:=check_smash_decay()
+	var errors:=check_smash_decay()+check_clears()
 	for k in F.DATA.size():
 		var a:=Vector3(.8,2.54,5.2)
 		if k==F.DRIVE: a.y=1.95

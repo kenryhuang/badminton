@@ -5,7 +5,7 @@ const F=preload("res://flight.gd")
 const Court=preload("res://court.gd")
 enum { MENU, CLEARS, DROPS, FOUR, SIX, ATTACK, DEFEND, DRIVES, COMBO }
 const TITLES:=["多球练习","两点高远对拉","两点吊球","一点控四点","一点控六点","跑动杀球","四线接杀","左右平抽挡","杀上网"]
-const HINTS:=["","J 高远回后场","K 吊 / O 劈吊 · A / D 选边","K / O 控回固定点","K / O 控回固定点","I 杀球 · 远球自动判断起跳","K 挡网 / J 挑球 / L 抽","L 平抽 / K 挡球","I 杀球 → 上网 K / O"]
+const HINTS:=["","J 平高 / Shift+J 高远","K 吊 / O 劈吊 · A / D 选边","K / O 控回固定点","K / O 控回固定点","I 杀球 · 远球自动判断起跳","K 挡网 / J 挑球 / L 抽","L 平抽 / K 挡球","I 杀球 → 上网 K / O"]
 const CHOICES:=["左前","右前","左后","右后","左腰","右腰"]
 const SMASH_LINES:=["左路直线","左路斜线","右路直线","右路斜线"]
 var mode:=MENU
@@ -204,7 +204,7 @@ func control_velocity(p:Vector3,aim:float,strength:float,shot:int)->Vector3:
 
 func expected(shot:int)->bool:
 	match mode:
-		CLEARS: return shot==F.CLEAR
+		CLEARS: return shot in [F.CLEAR,F.FLAT_CLEAR]
 		DROPS: return shot in [F.DROP,F.SLICE]
 		FOUR,SIX: return guided(shot)
 		ATTACK: return shot==F.SMASH

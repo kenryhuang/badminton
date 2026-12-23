@@ -350,7 +350,7 @@ func approach(i:int,radius:float,dt:float):
 	var can_play:bool=not w.split_only and (w.rear_forehand or w.net)
 	check(end==a.position and a.covers(target if can_play else game.ball.p) and game.phase==game.PLAY,"lost coverage"+label)
 
-func finish_drill(i:int,jump:bool,queued:bool):
+func finish_drill(i:int,jump:bool,queued:bool,high:=false):
 	game.assist=true
 	game.split_feed(i)
 	advance(48)
@@ -360,8 +360,9 @@ func finish_drill(i:int,jump:bool,queued:bool):
 	var w=a.footwork
 	if not queued: advance(250)
 	var code:=KEY_SPACE if i<2 or jump else KEY_J
-	key(code)
+	key(code,true,high)
 	key(code,false)
+	check(not game.charging,"drill charge stuck after release")
 	var set_at:=Vector3.ZERO
 	var lifted:=false
 	var bent:=false
@@ -384,6 +385,8 @@ func finish_drill(i:int,jump:bool,queued:bool):
 			check((a.position-set_at).slide(Vector3.UP).length()<.002,"drift after right plant")
 		if game.rally: break
 	check(game.rally==1 and game.last_jump==jump,"missing drill contact "+str(i))
+	if code==KEY_J:
+		check(a.struck_kind==(game.F.CLEAR if high else game.F.FLAT_CLEAR),"wrong clear in rear drill")
 	check(lifted==jump and (not jump or (bent and floor_time>.145)),"jump before plant")
 	if jump and queued: check(plant_height-plant_low>.045,"missing load on final step")
 	check(a.to_global(a.sweet_spot).distance_to(game.start)<.003,"off strings in drill")
@@ -741,6 +744,7 @@ func run():
 		finish_drill(2,false,queued)
 		finish_drill(2,true,queued)
 		finish_drill(3,false,queued)
+		finish_drill(3,false,queued,true)
 		finish_drill(3,true,queued)
 	for auto in [true,false]:
 		for i in 6:

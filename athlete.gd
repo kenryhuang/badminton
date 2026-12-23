@@ -418,7 +418,7 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 	# The guard may start during the split. A loaded overhead needs
 	# more preparation than a compact interception; preserve the final
 	# 100 ms release and shorten the setup on a late, moving contact.
-	var attacking:=high and shot in [F.CLEAR,F.SMASH,F.SLICE,F.DROP]
+	var attacking:=high and shot in [F.CLEAR,F.FLAT_CLEAR,F.SMASH,F.SLICE,F.DROP]
 	var angle:=absf(planned_direction.x)
 	var extra:=(.038*strength+.026*angle) if attacking else 0.
 	var unsettled:=footwork.active and not footwork.struck and not footwork.planted
@@ -455,7 +455,7 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 		# Contact can fall between physics ticks or just after the apex.
 		landing_span=jump_duration-launch_time if jump_active else sqrt(2.*position.y/JUMP_G)
 		split_stance=0. if back_jump or footwork.china_jump else 1.
-	if h>0 and (shot in [F.CLEAR,F.SMASH,F.DROP,F.SLICE] or footwork.malay_jump): footwork.begin_exchange(self)
+	if h>0 and (shot in [F.CLEAR,F.FLAT_CLEAR,F.SMASH,F.DROP,F.SLICE] or footwork.malay_jump): footwork.begin_exchange(self)
 	footwork.absorb(self,approach_velocity if shot<F.SERVE else Vector3.ZERO,hit if shot<F.SERVE else Vector3.ZERO)
 	approach_velocity=Vector3.ZERO
 	struck_power=strength
@@ -758,6 +758,9 @@ func standing_pose(dt:float,jump_planned:bool):
 		t=lerpf(minf(t,-.34),t,smoothstep(0.,footwork.split_time,footwork.age))
 	var h:=struck_hand if follow else hand
 	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
+	# Both clears share the established swing. The outgoing velocity
+	# orients the strings for the selected arc.
+	if shot==F.FLAT_CLEAR: shot=F.CLEAR
 	# A late block starts at the guard. Fit the chest turn and arm reach
 	# into the available time without cutting into the last wrist turn.
 	var short_block:=side<0 and approaching and not follow and shot==F.BLOCK and footwork.active

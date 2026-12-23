@@ -381,7 +381,7 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 	var roll:=1.
 	if high and back: travel=Vector3(-.18,.46,-1.)
 	match kind:
-		F.CLEAR:
+		F.CLEAR,F.FLAT_CLEAR:
 			travel=Vector3(-.18*h,.67,-1.)
 			amount=.91
 		F.DROP:

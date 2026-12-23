@@ -8,7 +8,7 @@ const INK=Color("061329")
 const CYAN=Color("53dbff")
 const LIME=Color("c4ff4e")
 const RED=Color("ff735c")
-const MID=["高远球","吊球","平抽","杀球","劈吊"]
+const MID=["平高球","吊球","平抽","杀球","劈吊"]
 const FRONT=["挑球","搓球","抽挡","扑球","勾球"]
 var game
 var cn:=SystemFont.new()
@@ -125,7 +125,7 @@ func training_menu():
 	txt(304,132,"多球练习",35)
 	txt(304,164,"选择项目后连续喂球，失误自动补球",17,PALE)
 	txt(854,133,"按 1 – 8 或点击选择",19,CYAN)
-	var lines:=["左右后场随机来球，连续回高远","两侧后场起球，吊球或劈吊选边","控回固定网前点，跑动接四角","四角加左右腰部，控回同一点","左右后场连续喂高球，跑动下压","左右两侧直线、斜线随机来球","两侧快速对抽，可变换抽挡","后场杀球，跟进处理网前挡球"]
+	var lines:=["左右后场随机来球，回平高或高远","两侧后场起球，吊球或劈吊选边","控回固定网前点，跑动接四角","四角加左右腰部，控回同一点","左右后场连续喂高球，跑动下压","左右两侧直线、斜线随机来球","两侧快速对抽，可变换抽挡","后场杀球，跟进处理网前挡球"]
 	var focus:=training_pick(get_local_mouse_position())
 	for i in 8:
 		var cell:=training_rect(i)
@@ -315,7 +315,7 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 		panel(514,26,412,60)
 		txt(720,64,dive_hint(),20,LIME,false,true)
 	elif live and g.slot>0:
-		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O"][g.slot]+"  预备"
+		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O","Shift+J"][g.slot]+"  预备"
 		charge_meter(shot,"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
 		if incoming: draw_timing()
 	elif incoming:
@@ -578,9 +578,9 @@ func draw_split():
 		if not w.split_only and (w.net or w.rear_forehand):
 			if held:
 				action="右脚承重" if w.net else "右脚站定"
-				prompt="右脚承重    空格击球回动" if w.net else "右脚站定    J 高远球  ·  空格起跳杀球"
+				prompt="右脚承重    空格击球回动" if w.net else "右脚站定    J 平高  ·  Shift+J 高远  ·  空格跳杀"
 			elif w.rear_forehand:
-				prompt="退至球后    J 高远球  ·  空格起跳杀球"
+				prompt="退至球后    J 平高  ·  Shift+J 高远  ·  空格跳杀"
 			elif w.heel_roll>.5:
 				action="右脚跟着地"
 			if g.drill_choice!=0: prompt="右脚站稳后起跳" if w.rear_forehand and g.drill_choice==KEY_SPACE else "右脚站稳后击球"
@@ -652,7 +652,7 @@ func draw_split():
 func corner_controls(incoming:bool):
 	var g=game
 	var front:bool=incoming and absf(g.intercept.z)<2.18
-	var names=["高远 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","劈吊 / 勾球"]
+	var names=["平高 / 挑球","吊球 / 搓球","平抽 / 抽挡","杀球 / 扑球","劈吊 / 勾球"]
 	var label:="击球"
 	var hand_label:="按住蓄力"
 	var locked:bool=incoming and g.locked_hand!=0
@@ -677,11 +677,15 @@ func corner_controls(incoming:bool):
 		var cell:=j-1 if diving else j
 		var x:=42+113*(cell%2)
 		var y:=693+26*floori(cell/2.0)
-		var active:bool=(incoming or g.charging) and g.slot==j+1
+		var active:bool=(incoming or g.charging) and (g.slot==j+1 or (front and j==0 and g.slot==F.HIGH_CLEAR_SLOT))
 		small_key(x,y,["J","K","L","I","O"][j],active)
 		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
 	if diving:
 		txt(42,761,"WASD 瞄准" if g.aiming() else "伸拍救球" if g.players[0].dive.age<g.players[0].dive.impact else "起身后可再次移动",14,PALE)
+	elif g.phase==g.PLAY and not front and (g.slot<0 or g.slot==F.HIGH_CLEAR_SLOT):
+		var high:bool=g.slot==F.HIGH_CLEAR_SLOT
+		small_key(155,745,"Shift+J",high,59)
+		txt(220,761,"高远球",14,LIME if high else WHITE)
 	elif g.slot>=0 and g.serve_clock<0.:
 		txt(155,761,"左 Shift 取消",14,LIME)
 	else:
@@ -888,11 +892,15 @@ func help_screen():
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
 	for i in 5:
-		var y:=301+i*43
+		var y:=297+i*36
 		key(373,y-21,["J","K","L","I","O"][i])
 		txt(491,y,MID[i],19)
 		txt(647,y,FRONT[i],19)
-		txt(816,y,["高弧线压后场","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
+		txt(816,y,["较少蓄力打到后场","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
+	key(373,456,"Shift+J",false,88)
+	txt(491,477,"高远球",19)
+	txt(647,477,"挑球",19)
+	txt(816,477,"高弧线压后场，争取回位时间",18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
 		txt(356,534+j*32,["W A S D","左 Shift  /  E","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)

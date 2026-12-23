@@ -99,7 +99,7 @@ func handle(e:InputEvent)->bool:
 			KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: toggle(selected)
 			KEY_M: toggle(2)
 		queue_redraw()
-	elif e is InputEventKey and not e.pressed and game.charging and e.keycode==game.SLOTS[game.slot]:
+	elif e is InputEventKey and not e.pressed and game.charging and e.keycode==game.charge_key():
 		# Releasing a held shot inside the dialog must not start a serve.
 		game.charging=false
 		if game.phase==game.READY: game.clear_choice()

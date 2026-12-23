@@ -26,7 +26,8 @@ var save_ok:=true
 var rest_clock:=0.
 var replay:=Replay.new()
 const Hud=preload("res://hud.gd")
-const SLOTS=[KEY_SPACE,KEY_J,KEY_K,KEY_L,KEY_I,KEY_O]
+const HIGH_CLEAR_KEY:=KEY_J | KEY_MASK_SHIFT
+const SLOTS=[KEY_SPACE,KEY_J,KEY_K,KEY_L,KEY_I,KEY_O,HIGH_CLEAR_KEY]
 const CHARGE_SECONDS:=.60
 const FORWARD_SWING:=.108
 # A fast return needs a direction read before the racket can start.
@@ -215,7 +216,7 @@ const HIT_SAMPLES:=[
 const FULL_POWER_DB:={
 	F.NET:-12., F.CROSS:-11., F.SHORT:-10.,
 	F.BLOCK:-8., F.DROP:-7., F.SLICE:-5.5, F.LIFT:-6., F.SERVE:-5.,
-	F.CLEAR:-4., F.DRIVE:-3., F.KILL:-2., F.SMASH:0.,
+	F.CLEAR:-4., F.FLAT_CLEAR:-4., F.DRIVE:-3., F.KILL:-2., F.SMASH:0.,
 }
 const HIT_DYNAMIC_RANGE_DB:=12.0
 var sounds:Array[AudioStreamPlayer]=[]
@@ -478,7 +479,7 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,st
 	var base:=F.contact_speed(origin,kind,strength)
 	if kind==F.DROP and manual_jump_attack(i):
 		base=F.rear_drop_speed(origin,steer,base)
-	if kind in [F.SMASH,F.KILL,F.CLEAR,F.DRIVE,F.LIFT]:
+	if kind in [F.SMASH,F.KILL,F.CLEAR,F.FLAT_CLEAR,F.DRIVE,F.LIFT]:
 		var bonus:=clampf((players[i].power_rating-84.)*.0035,-.12,.07)
 		# Taper positive bonuses near the ceiling so the last bit of charge still counts.
 		var gain:=minf(base*bonus,(F.MAX_KMH/3.6-base)*.5)
@@ -670,6 +671,12 @@ func start_aim():
 	for key in steer_keys:
 		steer_keys[key]=0.0
 		adjust_angle(key,0.0)
+
+# Choose the arc on key-down. J alone ends the charge, even if the
+# player has released Shift while waiting for a direction or a hit.
+func charge_key()->int:
+	var key:int=drill_charge_key if drill_charge_key!=0 else SLOTS[slot]
+	return key & ~KEY_MASK_SHIFT
 
 func begin_charge(which:int):
 	if phase==PLAY and players[0].dive!=null:
@@ -1188,7 +1195,7 @@ func start_drill(hold:bool,key:=0):
 	if not hold and overhead_drill():
 		drill_playing=true
 		locked_hand=planned_hand
-		slot=1
+		slot=F.HIGH_CLEAR_SLOT
 		charge_drill(key)
 		selected=F.choose(slot,intercept,expected_velocity)
 		return
@@ -1242,8 +1249,9 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 			steer_keys[key]=0.
 			var stroke:=start_key
 			var held:=start_age
-			read_direction(key,hold)
-			if on_route() and not hold and can_combine:
+			var split_only_held:=hold and stroke!=HIGH_CLEAR_KEY
+			read_direction(key,split_only_held)
+			if on_route() and not split_only_held and can_combine:
 				remember_start(key)
 				if stroke in SLOTS:
 					drill_playing=true
@@ -1269,11 +1277,14 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 			drill_charge_key=key
 			return true
 	if not inspecting_split():
-		if overhead_drill() and receiver==0 and key in [KEY_SPACE,SLOTS[slot]]:
+		if overhead_drill() and receiver==0 and key in [KEY_SPACE,KEY_J,HIGH_CLEAR_KEY]:
+			if key!=KEY_SPACE:
+				slot=SLOTS.find(key)
+				selected=player_shot(intercept,expected_velocity)
 			charge_drill(key)
 		return key in SLOTS or key==KEY_BACKSPACE
 	var w=players[0].footwork
-	if foot_phase!=FootPhase.WAIT and not w.split_only and ((w.rear_forehand and key in [KEY_SPACE,KEY_J]) or (w.net and key in SLOTS)):
+	if foot_phase!=FootPhase.WAIT and not w.split_only and ((w.rear_forehand and key in [KEY_SPACE,KEY_J,HIGH_CLEAR_KEY]) or (w.net and key in SLOTS)):
 		drill_choice=key
 		charge_drill(key)
 		return true
@@ -1383,12 +1394,13 @@ func court_input(event):
 	if not event is InputEventKey or event.echo: return
 	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS or event.physical_keycode==KEY_E else event.keycode
 	if not event.pressed:
+		key &= ~KEY_MASK_SHIFT
 		if key==KEY_E and not on_route(): dive_requested=false
-		if key==start_key:
+		if key==(start_key & ~KEY_MASK_SHIFT):
 			if manual_smash_return() and key in SLOTS: start_released=start_age
 			else: start_key=0
 		steer_keys.erase(key)
-		if charging and key==(drill_charge_key if drill_charge_key!=0 else SLOTS[slot]):
+		if charging and key==charge_key():
 			charging=false
 			if phase==READY:
 				if pause: clear_choice()
@@ -1444,6 +1456,7 @@ func court_input(event):
 			reset(true)
 		else: start_multi()
 		return
+	if phase==PLAY and key==KEY_J and event.shift_pressed: key=HIGH_CLEAR_KEY
 	if split_input(key,event.shift_pressed,event.ctrl_pressed): return
 	if key==KEY_E:
 		# E can overlap the direction key but cannot start the feet. Once
@@ -2887,7 +2900,9 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 	if fast_return and (one_step_return(1) or meet-ball.elapsed-delay<Athlete.SWING_LEAD):
 		return [F.BLOCK,.42,0.,0.]
 	var roll:=random.randf()
-	var kind:=F.choose(ai_slot(p,roll),p,v)
+	# The opponent retains its original defensive clear.
+	var choice:=ai_slot(p,roll)
+	var kind:=F.choose(F.HIGH_CLEAR_SLOT if choice==1 else choice,p,v)
 	# The opponent chooses the same three controls as the player.
 	var direction:float=-signf(p.x) if absf(p.x)>.9 else (-1. if random.randf()<.5 else 1.)
 	var steer:=direction*random.randf_range(.32,.77)
@@ -3181,7 +3196,7 @@ func impact_sound(kind:int,strength:float,airborne:bool)->int:
 		F.DROP,F.SLICE,F.BLOCK:
 			if strength<.3: return HitSound.TAP
 			return HitSound.TOUCH if strength<.75 else HitSound.OPEN
-		F.LIFT,F.SERVE,F.CLEAR:
+		F.LIFT,F.SERVE,F.CLEAR,F.FLAT_CLEAR:
 			if strength<.3: return HitSound.TOUCH
 			return HitSound.OPEN if strength<.8 else HitSound.CRACK
 		F.DRIVE:

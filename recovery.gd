@@ -48,7 +48,7 @@ func plan(a,centre:Vector3,eta:float):
 	target=near_base(plant,centre)
 	available=eta-a.footwork.push_at()
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL]
-	relaxed=a.struck_kind in [F.CLEAR,F.LIFT,F.SERVE] and available>.85
+	relaxed=a.struck_kind in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.SERVE] and available>.85
 
 func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	var carry:=extend and span>0.
@@ -67,7 +67,7 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	if lane.x<0.: lane=-lane
 	var remaining:=available-maxf(0.,a.strike_age-a.footwork.push_at())
 	# Manual overhead clears use the same chasse and pace limits as drops.
-	var easy:bool=relaxed and remaining>.85 and not (manual and a.struck_kind==F.CLEAR)
+	var easy:bool=relaxed and remaining>.85 and not (manual and a.struck_kind in [F.CLEAR,F.FLAT_CLEAR])
 	# A drive can arrive almost as early as a smash. Only the manual
 	# striker uses the faster return, after the normal support delay.
 	quick_chasse=manual and (fast or a.struck_kind==F.DRIVE)
@@ -134,7 +134,7 @@ func advance(a,dt:float):
 		start[1]=a.footwork.shoes[1]+previous
 		# The right foot now leads the chasse after a left-rear clear.
 		# Let it accept weight before it lifts again, within this same beat.
-		if a.struck_kind==F.CLEAR and not crossing and lead==1:
+		if a.struck_kind in [F.CLEAR,F.FLAT_CLEAR] and not crossing and lead==1:
 			first_lift=minf(.23,progress+.08)
 		if start[1].y<=W.FLOOR+.001: finish_exchange=false
 	pace=travel.distance_to(previous)/maxf(dt,.00001)

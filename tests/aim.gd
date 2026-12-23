@@ -10,10 +10,11 @@ func check(ok:bool,label:String):
 		errors+=1
 		push_error(label)
 
-func key(code:int,pressed:=true):
+func key(code:int,pressed:=true,shift:=false):
 	var event:=InputEventKey.new()
 	event.keycode=code
 	event.pressed=pressed
+	event.shift_pressed=shift
 	Input.parse_input_event(event)
 	Input.flush_buffered_events()
 
@@ -32,9 +33,13 @@ func incoming():
 	g.ball=F.shot(p,F.CLEAR,-1,.07,0,.5)
 	g.plan()
 
-func take_shot(direction:int)->Vector3:
+func take_shot(direction:int,high:=false)->Vector3:
 	incoming()
-	key(KEY_J)
+	if high: key(KEY_SHIFT,true,true)
+	key(KEY_J,true,high)
+	if high: key(KEY_SHIFT,false)
+	var expected:=F.CLEAR if high else F.FLAT_CLEAR
+	check(g.charging and g.selected==expected,"wrong J selection after modifier release")
 	for i in 36: g.tick(DT,DT)
 	key(KEY_J,false)
 	if direction:
@@ -42,6 +47,7 @@ func take_shot(direction:int)->Vector3:
 		for i in 56: g.tick(DT,DT)
 		key(direction,false)
 	g.update_aim_preview(1)
+	check(not g.charging and g.aim_kind==expected,"clear preview lost shot or charge")
 	check(g.aim_path.size()>2,"missing prediction")
 	var preview:Vector3=g.aim_velocity
 	var contact:Vector3=g.aim_path[0]
@@ -50,6 +56,7 @@ func take_shot(direction:int)->Vector3:
 		if g.receiver!=0 or g.phase!=g.PLAY: break
 		g.tick(DT,DT)
 	check(g.receiver==1 and g.rally==1,"no contact")
+	check(g.players[0].struck_kind==expected,"clear changed before contact")
 	check(g.slot<0 and g.aim==0 and g.depth_aim==0 and g.steer_keys.is_empty(),"aim leaked")
 	check(is_equal_approx(g.last_power,.5),"adjusting aim changed power")
 	check(contact.distance_to(g.start)<.04 and predicted.distance_to(g.landing)<.05,"preview geometry differs from actual shot")
@@ -128,7 +135,8 @@ func check_swing_time():
 		g.ball=feed
 		g.plan()
 		for i in roundi(wait/F.DT): g.tick(F.DT,F.DT)
-		tap(KEY_J)
+		key(KEY_J,true,true)
+		key(KEY_J,false,true)
 		g.power=.5
 		var ready:float=feed.elapsed+g.FORWARD_SWING
 		g.update_aim_preview(1.)
@@ -304,6 +312,8 @@ func run():
 	tap(KEY_UP)
 	check(is_zero_approx(g.aim) and is_zero_approx(g.depth_aim),"tap recovery")
 	var center:=take_shot(0)
+	var high:=take_shot(0,true)
+	check(center.y>high.y+.7 and center.z<high.z,"flat clear should carry further at lower speed")
 	var left:=take_shot(KEY_A)
 	var right:=take_shot(KEY_D)
 	var up:=take_shot(KEY_W)

@@ -248,7 +248,7 @@ func run_test():
 		for h in [1,-1]:
 			for shot in F.DATA.size():
 				if shot>=F.SERVE and h<0: continue
-				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,2.36,1.09,1.09][shot]
+				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,2.36,2.42,1.09,1.09][shot]
 				var point:=Vector3(h*.47,height,-.51 if height>1.8 else -.92)
 				if shot>=F.SERVE: point=Vector3(.206,1.09,-.575)
 				var world:Vector3=player.to_global(point)
@@ -265,7 +265,7 @@ func run_test():
 					if j<0: player.prepare(world,h,-STEP*j,shot,.78,true,outgoing)
 					if j==0: player.strike(world,h,shot,.78,outgoing)
 					player.pose(STEP)
-					if h==1 and shot in [F.CLEAR,F.SMASH]: check_overhead_turn(player,j)
+					if h==1 and shot in [F.CLEAR,F.FLAT_CLEAR,F.SMASH]: check_overhead_turn(player,j)
 					var socket:=rig.get_bone_global_pose(rig.find_bone("Grip"))
 					var id:int=player.bones["HandR"]
 					var hand:Basis=rig.get_bone_global_pose(id).basis*player.rest[id].transposed()
@@ -297,7 +297,7 @@ func run_test():
 				check_guard(player,"recovery")
 				check(path>.12 and post>.06,"static stroke %s %s"%[h,shot])
 				check(largest<.45,"snap %s %s %.3f"%[h,shot,largest])
-		for shot in [F.CLEAR,F.DROP,F.SMASH]:
+		for shot in [F.CLEAR,F.FLAT_CLEAR,F.DROP,F.SMASH]:
 			for around in [false,true]:
 				check_roll(player,shot,around,false)
 				if shot==F.SMASH: check_roll(player,shot,around,true)
