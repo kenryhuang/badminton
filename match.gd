@@ -882,6 +882,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 			if close_split!=null: split=close_split.split_time
 			var height:=p.y-jump_base(index)
 			var rise:=sqrt(2.*height/JUMP_G)
+			if player_jump and slot==4 and (rise<Stroke.GUARD_READY or eta<Stroke.GUARD_LEAD): continue
 			var push:=eta-split-rise
 			var limit:float=a.step_limit() if opening_jump else 1.62
 			if push<.115 or (push>1.18 and not opening_jump) or span>limit: continue
@@ -2297,6 +2298,7 @@ func malay_jump_sample(a,w)->Array:
 		var height:=p.y-jump_base(0)
 		if sample[2]>=meet or sample[2]<earliest_hit or absf(height-target)>=error: continue
 		var rise:=sqrt(2.*height/JUMP_G)
+		if slot==4 and (rise<Stroke.GUARD_READY or eta<Stroke.GUARD_LEAD): continue
 		var local:=Athlete.Footwork.flat(a.to_local(p))
 		if p.z<2.18: continue
 		var spacing:Vector3
@@ -2327,7 +2329,8 @@ func malay_jump_sample(a,w)->Array:
 func jump_window()->Dictionary:
 	var window:={"sample":[],"remaining":0.,"reason":"来球偏低","china":false}
 	var a=players[0]
-	var points:=smash_points if slot==4 and locked_hand==FOREHAND else high_points
+	var forehand_smash:=slot==4 and locked_hand==FOREHAND
+	var points:=smash_points if forehand_smash else high_points
 	if points.is_empty(): return window
 	if unstarted_ball() or wrong_step!=null or waiting_to_land:
 		window.reason="等待启动"
@@ -2370,12 +2373,15 @@ func jump_window()->Dictionary:
 			return {"sample":china,"remaining":china[4],"reason":"","china":true}
 	var fixed:bool=on_route() and w.rear_forehand
 	var stationary:=not on_route()
+	# Reserve the whole countermovement before takeoff. A later, lower
+	# sample shortens the ascent without cutting into the overhead swing.
+	var load_time:float=-Athlete.LOAD_START if forehand_smash else .145
 	var best:=INF
 	for sample in points:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-ball.elapsed-delay
 		var rise:=sqrt(2.0*(p.y-jump_base(0))/JUMP_G)
-		var remaining:=eta-rise-.145
+		var remaining:=eta-rise-load_time
 		if remaining<0. or sample[2]>=meet or sample[2]<earliest_hit: continue
 		var mark:Vector3=destination if fixed else stance_mark(p,locked_hand,1)
 		if stationary:
@@ -2714,6 +2720,16 @@ func drive_contact(index:int)->Array:
 		best=sample
 	return best
 
+# Prefer a slightly lower standing smash if it buys the whole elbow
+# lead. Keep the quick return if the shuttle would fall below the stroke.
+func late_smash_contact(first:Array)->Array:
+	if slot!=4 or locked_hand!=FOREHAND or F.choose(slot,first[0],first[1])!=F.SMASH: return first
+	for sample in candidates:
+		if sample[2]-ball.elapsed-delay<Athlete.SWING_LEAD: continue
+		if F.choose(slot,sample[0],sample[1])!=F.SMASH: break
+		if timing_reachable(sample): return sample
+	return first
+
 # Descending samples are ordered highest first. Keep each point's real
 # position, velocity and flight clock together, even on a diagonal drive.
 func plan_timing():
@@ -2740,9 +2756,8 @@ func plan_timing():
 			var eta:float=sample[2]-ball.elapsed-delay
 			var prep:=Athlete.Footwork.preparation(sample[0].y,sample[1].length())
 			if eta<maxf(Athlete.SWING_LEAD,time_to_plant()+prep):
-				# No time to wait for a preferred height. Take the highest
-				# available point without shortening the forward swing.
 				if drive_planned: return
+				if eta<Athlete.SWING_LEAD: sample=late_smash_contact(sample)
 				set_contact(sample)
 				timing_choice=0
 				timing_points.append(sample)

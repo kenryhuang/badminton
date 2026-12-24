@@ -7,6 +7,8 @@ const LENGTH=.535
 const UPPER=.34
 const FOREARM=.345
 const ARM=UPPER+FOREARM
+const GUARD_LEAD=.43
+const GUARD_READY=.22
 const JUMP_SMASH_RELEASE=.1125
 # Player space, +X on the racket side. The elbow stays outside the hand.
 const GUARD_UPPER=Vector3(.88,-.47,.05)
@@ -128,8 +130,8 @@ static func high_guard(ready:Chain,amount:float,t:float,draw:=0.)->Chain:
 		var turn:=Basis(Vector3.UP,-draw)
 		moving.upper=turn*moving.upper
 		moving.fore=turn*moving.fore
-	if t<=-.43: return moving
-	return lift_guard(moving,raised_guard(),smoothstep(-.43,-.22,t))
+	if t<=-GUARD_LEAD: return moving
+	return lift_guard(moving,raised_guard(),smoothstep(-GUARD_LEAD,-GUARD_READY,t))
 
 # Roll the whole triangle around the elbow-to-contact ray. The
 # hand and the racket share a normal perpendicular to that ray.

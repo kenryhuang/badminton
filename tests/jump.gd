@@ -147,6 +147,89 @@ func check_early_smash():
 	check(gap<38.,"jump smash skipped through upward swing: %.1f degrees per frame"%gap)
 	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"early smash missed shuttle")
 
+func check_smash_window():
+	# The same feed passes over the front court at jump height but
+	# reaches the standing strike farther back, past the short line.
+	var a=g.players[0]
+	var assist:bool=g.assist
+	g.assist=false
+	for wait in [0,88,110,197,222]:
+		g.server=1
+		g.reset()
+		g.phase=g.PLAY
+		g.receiver=0
+		g.ball=F.new(Vector3(.47,2.4,-2.),Vector3(0,6.,8.))
+		g.plan()
+		a.position=Vector3(0,0,g.landing.z+.1)
+		g.plan()
+		for i in wait: g.tick(F.DT,F.DT)
+		key(KEY_I)
+		key(KEY_SPACE)
+		key(KEY_SPACE,false)
+		var label:=" (input tick %d)"%wait
+		check(g.jump_order==(wait<110),"wrong jump fallback"+label)
+		if g.jump_order:
+			var load:float=g.meet-g.ball.elapsed-sqrt(2.*g.jump_height/g.JUMP_G)
+			check(load>=-a.LOAD_START,"cut into takeoff load"+label)
+			check(g.jump_height>.55 if wait==0 else g.jump_height<.40,"jump height ignored time left"+label)
+		var axes:Array[Vector3]=[]
+		var peak:=0.
+		var single_support:=false
+		var bone:=func(name:String)->Vector3: return a.shape.get_bone_global_pose(a.bones[name]).origin
+		for i in 320:
+			g.tick(F.DT,F.DT)
+			peak=maxf(peak,a.position.y)
+			if wait==88 and a.launch_time>-.05 and a.launch_time<0.:
+				var right:Vector3=bone.call("ShoeR")
+				var left:Vector3=bone.call("ShoeL")
+				if right.y<.12 and left.y>.20 and bone.call("Hip").x>.065: single_support=true
+			axes.append(a.shape.get_bone_global_pose(a.bones.Grip).basis.y)
+			if g.rally: break
+		key(KEY_I,false)
+		check(g.rally==1 and g.last_jump==(wait<110),"wrong smash contact"+label)
+		if wait==88:
+			check(single_support,"low smash did not push off the right foot")
+			check(bone.call("CalfR").z<bone.call("CalfL").z-.08,"missing airborne leg exchange")
+		if wait>=110 and wait<222:
+			check(bone.call("Hip").y>.85,"grounded smash collapsed at contact"+label)
+			for side in ["L","R"]:
+				var shin:Vector3=bone.call("Shoe"+side)-bone.call("Calf"+side)
+				check(shin.z<(.105 if side=="L" else .175),"shin pitched forward "+side+label)
+			check(absf(bone.call("ShoeL").y-.11)<.006,"lost front support"+label)
+		if wait>=110: check(peak==0.,"hopped on a late ball"+label)
+		check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"missed strings"+label)
+		if wait==222:
+			# The last reachable overhead is too low to wait another 80 ms.
+			check(a.struck_kind==F.SMASH and g.start.y<2.1,"lost quick standing return")
+			continue
+		check(axes.size()>=46,"cut off elbow lead"+label)
+		if axes.size()<46: continue
+		check(axes[-46].y>0. and axes[-25].y<-.8 and axes[-1].y>0.,"missing overhead drop and release"+label)
+		# Compare the displayed racket to the saved pose, not just the clock.
+		for offset in [45,24,12,0]:
+			var pose=g.replay.frames[g.replay.markers.back()-offset].players[0]
+			pose.apply(a,pose,0.)
+			var axis:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+			check(axis.distance_to(axes[-1-offset])<.001,"replay changed swing"+label)
+	# A late rear chord used to schedule a 21 cm hop with just 207 ms
+	# in ascent, taking off after the raised guard should be in place.
+	for side in [1,-1]:
+		nearby(6.12)
+		a.position=g.landing.slide(Vector3.UP)-Vector3(1.22*side,0,1.06).normalized()*.94
+		g.plan()
+		for i in (440 if side>0 else 390): g.tick(F.DT,F.DT)
+		var direction:=KEY_D if side>0 else KEY_A
+		key(direction)
+		key(direction,false)
+		key(KEY_I)
+		key(KEY_I,false)
+		check(not g.jump_order and a.adjustment!=null,"late rear hop replaced standing adjustment")
+		for i in 210:
+			g.tick(F.DT,F.DT)
+			if g.rally: break
+		check(g.rally==1 and not g.last_jump,"missed grounded rear return")
+	g.assist=assist
+
 func check_standing_smash():
 	nearby(6.12)
 	key(KEY_I)
@@ -376,6 +459,7 @@ func run():
 	check_opposite_reply()
 	g.assist=true
 	check_early_smash()
+	check_smash_window()
 	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)
 	check_standing_smash()
