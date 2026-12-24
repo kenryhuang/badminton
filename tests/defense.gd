@@ -813,12 +813,59 @@ func profile_dives():
 			restored.apply(a,restored,0.)
 	check(radii[1]>radii[3] and radii[3]>radii[0] and radii[0]>radii[2],"profile reach order")
 
+func standing_blocks():
+	for key in [KEY_K,KEY_L]:
+		for side in [-1,1]:
+			feed(F.SMASH,.6*side,3.5)
+			var start:Vector3=a.position
+			check(not a.covers(g.landing),"expected a deep smash outside the circle")
+			for j in 16: g.tick(F.DT,F.DT)
+			tap(key)
+			check(g.aiming() and not g.on_route(),"K/L ignored a reachable crossing")
+			var planned:Vector3=g.intercept
+			g.update_aim_preview(1.)
+			var preview:Vector3=g.aim_velocity
+			for j in 180:
+				g.tick(F.DT,F.DT)
+				if g.rally or g.phase==g.OVER: break
+			check(g.rally==1 and a.position==start,"standing block missed or started a run")
+			if not g.rally: continue
+			check(a.struck_kind==F.BLOCK and a.struck_hand==side,"wrong defensive stroke or side")
+			check(g.start==planned and g.start.z<start.z and preview.distance_to(g.ball.v)<.01,"block prediction changed")
+			check(a.to_global(a.sweet_spot).distance_to(g.start)<.005,"block off strings")
+			var depth:=landing_depth(g.ball)
+			check(depth>.15 and depth<3.5,"tapped defense did not cross short")
+		feed(F.SMASH,2.3,3.5)
+		tap(key)
+		check(not g.aiming(),"stretch beyond racket length")
+		feed(F.SMASH,1.45,4.5)
+		tap(key)
+		check(not g.aiming(),"low pass inside the horizontal radius exceeded 3D reach")
+		# The diagonal crosses the body after the optimal contact. Its
+		# landing is to the right but the racket should be on the left.
+		for z in [3.5,4.8]:
+			feed(F.SMASH,0.,z)
+			a.position.x=tan(.17)*(4.5+z+.35)
+			g.ball=F.new(g.ball.p,g.ball.v.rotated(Vector3.UP,.17))
+			g.plan(F.SMASH)
+			check(g.landing.x>a.position.x,"bad diagonal setup")
+			tap(key)
+			for j in 180:
+				g.tick(F.DT,F.DT)
+				if g.rally or g.phase==g.OVER: break
+			check(g.rally==1 and a.struck_hand==g.BACKHAND and g.start.x<a.position.x,"used landing side on diagonal")
+		feed(F.SMASH,.6,3.5)
+		for j in 68: g.tick(F.DT,F.DT)
+		tap(key)
+		check(not g.aiming(),"returned a smash after it passed")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
+	standing_blocks()
 	for dt in [DT,F.DT]:
 		for auto in [false,true]:
 			for side in [-1,0,1]: net_spacing(side,auto,dt)

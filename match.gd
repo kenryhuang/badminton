@@ -111,7 +111,9 @@ var candidates:Array=[]
 var clear_samples:Array=[]
 var drive_samples:Array=[]
 var defense_samples:Array=[]
+var standing_block:=false
 var incoming_smash:=false
+var incoming_drive:=false
 var low_rescue:=false
 var dive_requested:=false
 var reading_return:=false
@@ -502,7 +504,10 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,st
 		# carry to a defensive block or a short drive.
 		var limit:=F.defense_speed_limit(origin,kind,1.)
 		return limit*lerpf(.68,.92,strength)
-	return base*Stamina.power_factor(stamina_ratio(i),kind)
+	base*=Stamina.power_factor(stamina_ratio(i),kind)
+	if i==0 and origin!=Vector3.ZERO and kind in [F.NET,F.BLOCK]:
+		base=F.short_return_speed(origin,kind,steer,strength,base)
+	return base
 
 func reset(keep_stamina:=false):
 	dive_requested=false
@@ -532,6 +537,8 @@ func reset(keep_stamina:=false):
 	smash_points.clear()
 	rear_points.clear()
 	defense_samples.clear()
+	incoming_smash=false
+	incoming_drive=false
 	drive_samples.clear()
 	reading_return=false
 	fast_return=false
@@ -576,6 +583,7 @@ func cancel_china_plant():
 	route_name=""
 
 func clear_choice(keep_route:=false,keep_directions:=false):
+	standing_block=false
 	start_key=0
 	rear_key_age=INF
 	rear_chord=false
@@ -1141,6 +1149,13 @@ func try_dive(running:=false)->bool:
 func player_shot(p:Vector3,v:Vector3)->int:
 	if players[0].dive!=null and not players[0].dive.struck:
 		return F.DRIVE if slot==3 else F.BLOCK
+	if standing_block: return F.BLOCK
+	# Keep the drive on a level feed. A low pickup or a tapped midcourt
+	# push needs the open block face instead of a flat drive into the tape.
+	if slot==3 and not one_step_return(0) and not jump_order:
+		var counter:=incoming_drive and p.y>=1.18
+		if not counter and (p.y<F.tape(p.x)-.20 or (p.z<=4.2 and power<.20 and p.y<=F.drive_height(p))):
+			return F.BLOCK
 	return F.choose(maxi(0,slot),p,v)
 
 func begin_route(index:int,landing_target:=false):
@@ -1568,7 +1583,8 @@ func court_input(event):
 		return
 	if phase==PLAY and key in SLOTS:
 		if key!=KEY_SPACE:
-			if unstarted_ball():
+			if standing_block and key not in [KEY_K,KEY_L]: clear_choice()
+			if unstarted_ball() and not select_standing_block(SLOTS.find(key)):
 				# Accept a reversed chord without locking a stationary stroke.
 				remember_start(key)
 				return
@@ -1576,9 +1592,10 @@ func court_input(event):
 			# block or a stationary overhead played without a step.
 			var close_start:=not assist and receiver==0 and close_ball and slot<0 and (not defense_samples.is_empty() or rear_opening_key()) \
 				and not jump_order and not waiting_to_land and players[0].adjustment==null
+			if close_start and not on_route() and wrong_step==null: select_standing_block(SLOTS.find(key))
 			start_key=0
 			begin_charge(SLOTS.find(key))
-			if close_start: remember_start(key)
+			if close_start or standing_block: remember_start(key)
 		elif receiver==0 and close_ball and wrong_step==null:
 			close_jump=true
 			resolve_jump()
@@ -1641,7 +1658,8 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 		if not jump_order and multi.guided(kind): return multi.control_velocity(p,steer,strength,kind).normalized()
 	var jump:bool=jump_order if index==0 else a.footwork.china_jump
 	var offset:=contact_offset(index,p,preview) if kind<F.SERVE else Vector2.ZERO
-	var axis:=F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,one_step_return(index),strength,manual_jump_attack(index))
+	var defensive:=one_step_return(index) or (index==0 and kind in [F.BLOCK,F.DRIVE])
+	var axis:=F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,defensive,strength,manual_jump_attack(index))
 	if kind==F.SERVE:
 		# Keep the pre-existing target lane at the rear service line
 		# even though the high serve now leaves farther to the right.
@@ -1959,7 +1977,48 @@ func wait_for_standing_shot():
 	waiting_stationary=true
 
 func unstarted_ball()->bool:
-	return phase==PLAY and receiver==0 and not close_ball and not on_route() and not waiting_to_land and wrong_step==null and (not split_only or multi!=null)
+	return phase==PLAY and receiver==0 and not close_ball and not standing_block and not on_route() and not waiting_to_land and wrong_step==null and (not split_only or multi!=null)
+
+# A long smash can cross the strings well before reaching its floor mark.
+# Use the supported stance, without granting a running stride or allowing
+# a late swing to intercept a sample already behind the player.
+func standing_block_sample()->Array:
+	if not manual_smash_return() or needs_support(0): return []
+	var a=players[0]
+	var now:float=ball.elapsed+delay
+	var first:=maxf(now+FORWARD_SWING,reaction+.05)
+	var center:Vector3=a.reach_center()
+	var best:=INF
+	var pick:Array=[]
+	for sample in defense_samples:
+		if sample[2]<first: continue
+		var p:Vector3=sample[0]
+		var delta:=p-center
+		if delta.z>0. or p.z>a.position.z: break
+		# Estimate the racket's reach from a lowered shoulder. Available
+		# horizontal reach shrinks for a high or very low interception.
+		delta.y-=a.height_m*.62
+		if delta.length()>a.reach_radius or not a.can_intercept(p,landing,sample[2]-now): continue
+		var cost:=absf(delta.z+.77)+.35*absf(delta.y)
+		if cost<best:
+			best=cost
+			pick=sample
+	return pick
+
+func select_standing_block(which:int)->bool:
+	if which not in [2,3]: return false
+	var pick:=standing_block_sample()
+	if pick.is_empty(): return false
+	var a=players[0]
+	standing_block=true
+	earliest_hit=maxf(ball.elapsed+delay+FORWARD_SWING,reaction+.05)
+	planned_hand=BACKHAND if pick[0].x<a.reach_center().x else FOREHAND
+	locked_hand=planned_hand
+	a.hand=planned_hand
+	round_head=false
+	destination=a.position
+	set_contact(pick)
+	return true
 
 func on_route()->bool:
 	return foot_phase in [FootPhase.SPLIT,FootPhase.TRAVEL,FootPhase.PLANTED]
@@ -2058,8 +2117,10 @@ func start_approach(hold_split:=false):
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
+	standing_block=false
 	dive_requested=false
 	incoming_smash=incoming_kind==F.SMASH
+	incoming_drive=incoming_kind==F.DRIVE
 	low_rescue=receiver==0 and incoming_kind in [-1,F.SMASH,F.KILL,F.DROP,F.SLICE,F.BLOCK,F.NET,F.CROSS,F.DRIVE]
 	rear_key_age=INF
 	rear_chord=false
@@ -2184,9 +2245,9 @@ func plan(incoming_kind:=-1):
 			receiving.footwork.plan_restart(receiving,landing)
 			if not assist and (not split_only or multi!=null):
 				r.end_current_step(receiving)
-	if unstarted_ball() and not assist and slot>=0:
+	if unstarted_ball() and not assist and slot>=0 and not select_standing_block(slot):
 		clear_choice()
-	if receiver==0 and (not assist or needs_support(0)):
+	if receiver==0 and not standing_block and (not assist or needs_support(0)):
 		plan_stance(stance_for(players[receiver]))
 	if receiver==0:
 		approach_options.clear()
@@ -2612,7 +2673,7 @@ func can_return(index:int,p:Vector3,rise:float)->bool:
 	return return_in_front(p,a.reach_center()) and return_in_front(p,a.position)
 
 func manual_intercept():
-	if on_route() or receiver!=0 or jump_order: return
+	if on_route() or receiver!=0 or jump_order or standing_block: return
 	var a=players[0]
 	var best_cost:=INF
 	var first:=maxf(maxf(ball.elapsed+F.DT,earliest_hit),reaction+.05)
@@ -2659,7 +2720,7 @@ func set_contact(sample:Array):
 	intercept=sample[0]
 	expected_velocity=sample[1]
 	meet=sample[2]
-	if receiver==0: selected=F.choose(slot,intercept,expected_velocity)
+	if receiver==0: selected=player_shot(intercept,expected_velocity)
 	preview_wait=0.
 
 # The racket can enter the reach circle before the supporting foot lands.
@@ -2680,12 +2741,12 @@ func time_to_plant(index:=0)->float:
 	var run:=Athlete.Footwork.flat(destination-a.position).length()/minf(run_speed(index),w.travel_limit)
 	return maxf(wait+run,w.drive_start+w.lead_time-w.age)
 
-func timing_reachable(sample:Array,index:=0)->bool:
+func timing_reachable(sample:Array,index:=0,net_touch:=false)->bool:
 	var a=players[index]
 	var p:Vector3=sample[0]
 	var eta:float=sample[2]-ball.elapsed-delay
 	if eta<FORWARD_SWING or sample[2]<maxf(earliest_hit,reaction+.05): return false
-	if round_head and p.y<=1.80: return false
+	if round_head and not net_touch and p.y<=1.80: return false
 	var plant:=time_to_plant(index)
 	if eta<plant-.000001: return false
 	var travel:=Vector3.ZERO
@@ -2730,17 +2791,44 @@ func late_smash_contact(first:Array)->Array:
 		if timing_reachable(sample): return sample
 	return first
 
+# Keep the approach and its plant. For a net touch, let a high shuttle
+# descend to a bent-arm contact instead of taking the first overhead.
+func net_touch_contact()->Array:
+	if slot!=2 or F.choose(slot,intercept,expected_velocity)!=F.NET: return []
+	if intercept.y<=F.tape(intercept.x)+.18 and expected_velocity.y<=0.: return []
+	var best:=[]
+	var error:=INF
+	for sample in candidates:
+		var p:Vector3=sample[0]
+		if sample[1].y>=0. or F.choose(slot,p,sample[1])!=F.NET: continue
+		var gap:=absf(p.y-1.30)
+		if gap>=error or not timing_reachable(sample,0,true): continue
+		best=sample
+		error=gap
+	return best
+
 # Descending samples are ordered highest first. Keep each point's real
 # position, velocity and flight clock together, even on a diagonal drive.
 func plan_timing():
 	timing_points.clear()
 	timing_choice=-1
 	timing_default=[]
-	if players[0].dive!=null: return
+	if players[0].dive!=null or standing_block: return
 	if slot<0 or jump_order or waiting_to_land or (split_only and not multi) or sound_sent: return
 	if on_route() and players[0].footwork.defense: return
 	timing_default=[intercept,expected_velocity,meet]
 	refine_clear_contact()
+	var touch:=net_touch_contact()
+	if not touch.is_empty():
+		# A high feed to the left may have reserved a round-the-head
+		# forehand. Take the low contact on the side of the planted body.
+		if round_head:
+			round_head=false
+			var support:Vector3=destination if on_route() else players[0].reach_center()
+			planned_hand=BACKHAND if touch[0].x<support.x else FOREHAND
+			locked_hand=planned_hand
+			players[0].hand=planned_hand
+		set_contact(touch)
 	# Keep the three manual height choices independent of the default
 	# drive point, which can be well below all three overhead samples.
 	var drive_planned:=false
@@ -2751,12 +2839,13 @@ func plan_timing():
 			drive_planned=true
 	if slot==0: return
 	for sample in candidates:
+		if not touch.is_empty() and sample[2]<touch[2]: continue
 		if sample[1].y>=0. or not timing_reachable(sample): continue
 		if timing_points.is_empty():
 			var eta:float=sample[2]-ball.elapsed-delay
 			var prep:=Athlete.Footwork.preparation(sample[0].y,sample[1].length())
 			if eta<maxf(Athlete.SWING_LEAD,time_to_plant()+prep):
-				if drive_planned: return
+				if drive_planned or not touch.is_empty(): return
 				if eta<Athlete.SWING_LEAD: sample=late_smash_contact(sample)
 				set_contact(sample)
 				timing_choice=0
@@ -2953,7 +3042,7 @@ func movement(dt:float):
 				continue
 			if i==0 and not guided and not assist and moved and (a.adjustment==null or timing_choice<0):
 				manual_intercept()
-				selected=F.choose(maxi(0,slot),intercept,expected_velocity)
+				selected=player_shot(intercept,expected_velocity)
 			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt
 			if not defending: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
 			if i==0:
@@ -2984,6 +3073,7 @@ func return_ball():
 	var p:Vector3=ball.p
 	if receiver==1 and (ai_choice.is_empty() or ball.elapsed<earliest_hit-.000001): return
 	if fast_return and ball.elapsed>meet+F.DT: return
+	if standing_block and (ball.elapsed>meet+.000001 or p.z>a.position.z): return
 	# Even a reachable smash can pass a player who has not reacted yet.
 	if waiting_to_land or a.recovering_backhand() or wrong_step!=null or unstarted_ball() or ball.elapsed<reaction+.05: return
 	if tour and rally==1 and receiver==1 and Court.service_out(landing,1,scores[0]): return

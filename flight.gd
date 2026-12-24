@@ -127,6 +127,24 @@ static func contact_speed(origin:Vector3,kind:int,power:float)->float:
 	var speed:=launch_speed(kind,power,origin.z)
 	return touch_speed(origin,kind,power,speed) if kind in [NET,CROSS] else speed
 
+# Minimum usable touch along the actual lane, including the lift from a
+# low pickup. Apply after backhand and fatigue losses, not before them.
+static func short_return_speed(origin:Vector3,kind:int,steer:float,power:float,speed:float)->float:
+	var yaw:=deg_to_rad(bearing(origin,kind,steer))
+	var distance:=absf(origin.z)/cos(yaw)
+	var rise:=tape(origin.x+distance*sin(yaw))+(.12 if kind==NET else BLOCK_CLEARANCE)-origin.y
+	var span:=maxf(.15,Vector2(distance,rise).length())
+	var minimum:=sqrt(2.*drop_factor(span)*(span+rise))/span
+	# The longer arc of a deep block loses more speed than the straight
+	# chord estimate. Keep a small positive charge slope on low contacts.
+	var soft:=minimum*(1.075+.10*power+.34*smoothstep(2.8,7.,distance))
+	if kind==NET:
+		# Reserve a small amount of depth control even on a long press.
+		speed=minf(speed,6.2+1.8*power)
+	else:
+		speed=minf(speed,defense_speed_limit(origin,BLOCK,power))
+	return maxf(soft,speed)
+
 # Signed world-space bearing, measured from the forward direction of each side.
 static func bearing(origin:Vector3,kind:int,steer:float,jump:=false)->float:
 	var center:=0.
@@ -207,7 +225,8 @@ static func net_pitch(origin:Vector3,yaw:float,speed:float,clearance:float,cut:=
 
 static func defense_pitch(origin:Vector3,kind:int,yaw:float,speed:float,depth:float)->float:
 	var clearance:=DRIVE_CLEARANCE if kind==DRIVE else BLOCK_CLEARANCE
-	return clampf(net_pitch(origin,yaw,speed,clearance),-20.,65.)+clampf(depth,-1.,1.)*(3. if kind==DRIVE else 7.)
+	var angle:=clampf(net_pitch(origin,yaw,speed,clearance),-20.,84.)
+	return clampf(angle+clampf(depth,-1.,1.)*(3. if kind==DRIVE else 7.),-30.,86.)
 
 static func drive_pitch(origin:Vector3,yaw:float,speed:float)->float:
 	var distance:=maxf(.15,absf(origin.z)/cos(yaw))

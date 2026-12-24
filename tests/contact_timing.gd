@@ -193,11 +193,53 @@ func switch_drive():
 	play_to_contact()
 	check(g.rally==1 and g.players[0].struck_kind==F.DRIVE and not g.last_jump,"missed grounded drive")
 
+func high_net_return(guided:bool,side:int):
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	g.assist=guided
+	g.players[0].position=Vector3(-.4*side,0.,3.95)
+	g.ball=F.new(Vector3(0.,2.4,-2.),Vector3(0.,6.,5.))
+	g.plan(F.LIFT)
+	if not guided:
+		press(KEY_W)
+		press(KEY_W,false)
+	press(KEY_K)
+	press(KEY_K,false)
+	play_to_contact()
+	var a=g.players[0]
+	check(g.rally==1 and g.start.y<=1.55 and a.struck_kind==F.NET and a.struck_hand==side,"took front K overhead or wrong side")
+	check(not g.last_jump and a.to_global(a.sweet_spot).distance_to(g.start)<.005,"net touch off strings")
+
+func light_returns():
+	for guided in [false,true]:
+		for side in [1,-1]: high_net_return(guided,side)
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	for key in [KEY_K,KEY_L]:
+		g.slot=g.SLOTS.find(key)
+		for hand in [1,-1]:
+			for z in [.55,1.4,2.1,3.3,4.1]:
+				for y in [.3,.75,1.1,1.45]:
+					var p:=Vector3(.4*hand,y,z)
+					g.power=0.
+					var kind:int=g.player_shot(p,Vector3.DOWN)
+					check(kind==(F.NET if key==KEY_K and z<2.18 else F.BLOCK),"wrong short return")
+					for steer in [0.,-.65*hand]:
+						var f=g.stroke_flight(0,p,kind,0.,steer,0.,true,hand)
+						while not f.landed and not f.hit_net and f.elapsed<3.: f.step()
+						check(f.landed and f.p.z<0. and f.p.z> -3.5 and f.net_height>1.56,"short return failed %s %s %s"%[char(key),p,steer])
+	g.slot=3
+	g.power=.55
+	check(g.player_shot(Vector3(0,1.62,3.25),Vector3.DOWN)==F.DRIVE,"lost midcourt drive")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
+	light_returns()
 	g.server=1
 	for guided in [false,true]:
 		for i in 3: exercise(i,guided)

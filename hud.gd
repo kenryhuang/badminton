@@ -445,6 +445,10 @@ func draw_footwork(incoming:bool,y:int):
 				detail="一步接球   %.2f m"%w.length
 			if not g.assist and g.low_rescue and not g.close_ball and not g.jump_order and g.foot_phase!=g.FootPhase.PLANTED:
 				label+=" · 已按 E" if g.dive_requested else " · E 鱼跃"
+		if waiting and g.standing_block:
+			label="接杀"
+			stage="原地伸拍"
+			detail="身前拦截 · 方向键瞄准"
 		if waiting and g.close_ball and not g.waiting_to_land and g.wrong_step==null:
 			stage="近身接球" if not g.jump_order else "起跳击球"
 			detail="直接选招 · 空格请求起跳"
@@ -662,6 +666,7 @@ func corner_controls(incoming:bool):
 		if locked: hand_label+="锁定" if g.round_head else "已锁定"
 		names=(FRONT if front else MID).duplicate()
 		for i in names.size(): names[i]=F.NAMES[F.choose(i+1,g.intercept,g.expected_velocity)]
+		if g.slot>0 and g.slot<=names.size(): names[g.slot-1]=F.NAMES[g.selected]
 	var diving:bool=g.players[0].dive!=null
 	if diving:
 		label="鱼跃"
@@ -671,7 +676,7 @@ func corner_controls(incoming:bool):
 	txt(42,683,label,15,CYAN)
 	txt(96,683,hand_label,14,LIME if locked else PALE)
 	if g.phase==g.PLAY and g.slot>0 and not diving:
-		txt(200,683,"近球 空格跳",14,LIME if g.jump_order or g.close_jump else PALE)
+		txt(200,683,"原地接杀" if g.standing_block else "近球 空格跳",14,LIME if g.jump_order or g.close_jump else PALE)
 	for j in names.size():
 		if names[j]=="": continue
 		var cell:=j-1 if diving else j
@@ -789,6 +794,7 @@ func draw_jump(y:int):
 	var g=game
 	if g.players[0].dive!=null: return
 	var incoming:bool=g.phase==g.PLAY and g.receiver==0
+	var block:bool=incoming and (g.standing_block or (g.unstarted_ball() and not g.standing_block_sample().is_empty()))
 	var title:="等待来球"
 	var available:=false
 	if g.phase==g.PLAY:
@@ -797,6 +803,8 @@ func draw_jump(y:int):
 			if g.players[0].footwork.straight_jump: title="后跳击球"
 			elif g.players[0].footwork.china_jump: title="中国跳"
 			elif g.players[0].footwork.malay_jump: title="马来步头顶截击"
+		elif block:
+			title="原地挡网" if g.standing_block else "可直接接杀"
 		elif incoming and g.close_ball:
 			title="空格起跳" if not g.close_jump else "已请求起跳"
 			if g.slot>0:
@@ -805,8 +813,8 @@ func draw_jump(y:int):
 				if not available: title=window.reason
 		elif incoming: title="自动判断起跳" if g.on_route() else "先按方向启动"
 	panel(30,y,242,92)
-	var active:bool=available or g.jump_order or g.close_jump
-	key(47,y+7,"SPACE" if g.close_ball else "WASD",active,74)
+	var active:bool=block or available or g.jump_order or g.close_jump
+	key(47,y+7,"K / L" if block else ("SPACE" if g.close_ball else "WASD"),active,74)
 	txt(132,y+28,title,16,LIME if active else PALE)
 	if incoming and g.meet<9. and g.meet>=g.ball.elapsed:
 		var depth:float=g.contact_offset(0,g.intercept,true).y
@@ -819,6 +827,7 @@ func draw_jump(y:int):
 		txt(48,y+79,"快球蹬跨   %.2f m"%g.players[0].footwork.length,15,LIME)
 		return
 	var tip:="近球可直接选招" if g.close_ball else "方向启动 · 自动选步"
+	if block: tip="方向键调整球路" if g.standing_block else "身前可及 · 轻点挡网"
 	if incoming and g.jump_order: tip="默认直线 · 方向键调整球路"
 	if not incoming: tip="方向键回中 · 出球后重新按" if g.assist else "轻按回中 · 长按到位后续步"
 	txt(42,y+79,tip,15,WHITE)
