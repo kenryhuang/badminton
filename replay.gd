@@ -57,6 +57,7 @@ class Frame:
 var frames:Array[Frame]=[]
 var active:=false
 var paused:=false
+var scrubbing:=false
 var recorded:=0.
 var cursor:=0
 var time:=0.
@@ -76,6 +77,7 @@ func clear():
 	saved=null
 	active=false
 	paused=false
+	scrubbing=false
 	recorded=0.
 
 func available()->bool:
@@ -90,17 +92,20 @@ func trim_oldest():
 	frames=frames.slice(first)
 	for i in markers.size(): markers[i]-=first
 
-# Long clears can exceed the frame budget. Thin only intermediate
-# poses, preserving all strikes and the original simulation timestamps.
+# Thin the flight between strokes, never the drop, swing or turnover.
+# Keep the newest windup too, since the next hit may be one tick away.
 func compact():
 	var kept:Array[Frame]=[]
 	var hit:=0
+	var through:=-INF
 	for i in frames.size():
 		if hit<markers.size() and markers[hit]==i:
 			markers[hit]=kept.size()
 			hit+=1
-		elif i%2 and i!=frames.size()-1:
-			continue
+			through=frames[i].time+.075
+		elif i%2 and frames[i].time>through:
+			var next:float=frames[markers[hit]].time if hit<markers.size() else frames.back().time
+			if frames[i].time<next-.19: continue
 		kept.append(frames[i])
 	frames=kept
 
@@ -126,6 +131,7 @@ func begin(game):
 		saved=Frame.new(game,0)
 	active=true
 	paused=false
+	scrubbing=false
 	time=0.
 	cursor=0
 	sound_cursor=0
@@ -138,10 +144,43 @@ func stop(game):
 	if not active: return
 	active=false
 	paused=false
+	scrubbing=false
 	for i in 2: saved.players[i].apply(game.players[i],saved.players[i],0.)
 	saved=null
 	game.arena.end_replay(game)
 	game.hud.queue_redraw()
+
+func toggle(game):
+	# A manual seek can park exactly at the end. The timed hold after
+	# uninterrupted playback still resumes its countdown to the score.
+	if paused and time==duration:
+		begin(game)
+		return
+	paused=not paused
+	game.hud.queue_redraw()
+
+func seek_frame(game,index:int):
+	if not active: return
+	paused=true
+	cursor=clampi(index,0,frames.size()-1)
+	var stamp:=frames[cursor].time
+	time=stamp-frames[0].time
+	# Seeking is silent. Resume with the first strike strictly after this pose.
+	sound_cursor=markers.bsearch(cursor,false)
+	show_frame(game,stamp)
+
+func seek_fraction(game,fraction:float):
+	if not active: return
+	# The frame budget can thin out older poses. Search their actual timestamps.
+	var stamp:=frames[0].time+clampf(fraction,0.,1.)*duration
+	var lo:=0
+	var hi:=frames.size()-1
+	while lo<hi:
+		var mid:=(lo+hi)>>1
+		if frames[mid].time<stamp: lo=mid+1
+		else: hi=mid
+	if lo>0 and stamp-frames[lo-1].time<frames[lo].time-stamp: lo-=1
+	seek_frame(game,lo)
 
 func advance(game,dt:float):
 	if paused: return
@@ -158,6 +197,9 @@ func advance(game,dt:float):
 		if cue.time>stamp+game.audio_lead_ms*.001*RATE: break
 		if cue.clip>=0: game.play_sound(cue.clip,cue.volume_db)
 		sound_cursor+=1
+	show_frame(game,stamp)
+
+func show_frame(game,stamp:float):
 	var a:=frames[cursor]
 	var b:=frames[mini(cursor+1,frames.size()-1)]
 	var t:=clampf((stamp-a.time)/maxf(.00001,b.time-a.time),0,1)
@@ -165,12 +207,16 @@ func advance(game,dt:float):
 	point=a.point.lerp(b.point,t)
 	# A contact reverses the velocity instantaneously.
 	velocity=a.velocity if b.clip>=0 else a.velocity.lerp(b.velocity,t)
-	for index in markers:
-		if index>cursor: break
-		var hit:=frames[index]
+	var count:=markers.bsearch(cursor,false)
+	if count>0:
+		var hit:=frames[markers[count-1]]
 		shot=hit.shot
 		player=hit.player
 		initial_speed=hit.velocity.length()*3.6
+	else:
+		shot=""
+		player=false
+		initial_speed=0.
 	game.arena.show_replay(point,velocity)
 	game.arena.place_camera(game)
 	game.hud.queue_redraw()

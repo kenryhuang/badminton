@@ -204,6 +204,12 @@ static func forehand_impact(line:Vector3,clear:=0.)->Chain:
 
 # All overhead forehands use the same joint order, including jump smashes.
 static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:float,clear:=0.)->Chain:
+	var jump:=kind==F.SMASH and air>0.
+	if jump and t<0.:
+		# Start accelerating earlier out of the drop. Keep both the
+		# elbow lead and the contact pose on the original shuttle clock.
+		var phase:=clampf(1.+t/.10,0.,1.)
+		t+=.032*phase*phase*(1.-phase)
 	var drop_u:=Vector3(.46,.84,-.29).normalized()
 	# Set the upper arm at the drop. The forearm then rotates about
 	# this elbow all the way through the square contact and turnover.
@@ -258,7 +264,6 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 		return held(upper,f,start,tilt,roll)
 	var turn:=Chain.new(Vector3(.04,.58,-.81),Vector3(-.51,-.68,-.58),
 		Vector3(-.31,-.91,-.29),2.3)
-	var jump:=kind==F.SMASH and air>0.
 	var release:=.071
 	var sweep_time:=minf(time,release) if jump else time
 	var sweep:=turn

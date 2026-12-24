@@ -27,6 +27,109 @@ func tap(k:int,shift:=false):
 	e.pressed=false
 	g._input(e)
 
+func mouse(x:float,y:float,down:=true):
+	var e:=InputEventMouseButton.new()
+	e.button_index=MOUSE_BUTTON_LEFT
+	e.position=Vector2(x,y)
+	e.pressed=down
+	g._input(e)
+
+func drag(x:float,y:float):
+	var e:=InputEventMouseMotion.new()
+	e.button_mask=MOUSE_BUTTON_MASK_LEFT
+	e.position=Vector2(x,y)
+	g._input(e)
+
+func click(x:float,y:float):
+	mouse(x,y)
+	mouse(x,y,false)
+
+func review_controls():
+	var r=g.replay
+	var last:int=r.frames.size()-1
+	var hit:int=r.markers.back()
+	var start:float=r.frames[0].time
+	var x:float=60.+1320.*(r.frames[hit].time-start)/r.duration
+	var sounds:int=g.events.size()
+	click(720,710)
+	check(r.paused,"mouse pause")
+	tap(KEY_U)
+	click(720,710)
+	check(r.paused,"hidden replay button handled click")
+	tap(KEY_U)
+	tap(KEY_Q)
+	click(720,710)
+	check(r.paused,"settings click reached replay")
+	tap(KEY_ESCAPE)
+	click(720,710)
+	check(not r.paused,"mouse play")
+	click(roundf(x),760)
+	check(r.paused and r.cursor==hit and r.point==r.frames[hit].point,"click recorded contact")
+	check(r.shot==r.frames[hit].shot and r.velocity==r.frames[hit].velocity,"contact metadata")
+	click(560,710)
+	check(r.cursor==hit-1 and r.point==r.frames[hit-1].point,"previous button")
+	click(875,710)
+	check(r.cursor==hit and r.point==r.frames[hit].point,"next button")
+	tap(KEY_LEFT)
+	check(r.cursor==hit-1 and r.paused,"previous frame shortcut")
+	tap(KEY_RIGHT)
+	check(r.cursor==hit and r.paused,"next frame shortcut")
+	mouse(720,760)
+	check(absf(r.time-r.duration*.5)<.025,"timeline midpoint")
+	drag(1320,620)
+	check(r.time>r.duration*.9 and not g.settings.opened,"drag intercepted by settings")
+	drag(1430,610)
+	check(r.active and r.cursor==last and r.time==r.duration,"drag beyond end")
+	drag(5,600)
+	mouse(5,600,false)
+	check(r.cursor==0 and r.time==0. and r.paused,"drag before start")
+	check(r.shot.is_empty() and r.initial_speed==0. and not r.player,"old hit after rewind")
+	var rotate:=InputEventMouseMotion.new()
+	rotate.button_mask=MOUSE_BUTTON_MASK_RIGHT
+	rotate.relative=Vector2(40,10)
+	var camera:Transform3D=g.arena.cam.transform
+	g._input(rotate)
+	check(g.arena.cam.transform!=camera and r.cursor==0 and r.paused,"paused camera drag")
+	tap(KEY_HOME)
+	tap(KEY_LEFT)
+	g._process(1.)
+	check(r.cursor==0 and r.active and g.events.size()==sounds,"scrub played sound or advanced")
+	click(roundf(x),760)
+	tap(KEY_LEFT)
+	tap(KEY_ENTER)
+	g._process(.05/r.RATE)
+	check(g.events.size()==sounds+1 and g.events.back()==r.frames[hit].clip,"resumed cue after rewind")
+	tap(KEY_RIGHT)
+	check(r.paused,"stepping while playing must pause")
+	click(1380,760)
+	tap(KEY_RIGHT)
+	g._process(10.)
+	check(r.active and r.paused and r.cursor==last,"last frame should stay visible")
+	click(720,710)
+	check(r.active and not r.paused and r.time==0.,"play from manually selected last frame")
+	g._process(.1)
+	click(1110,710)
+	check(r.active and not r.paused and r.time==0.,"mouse restart")
+	click(1280,710)
+	check(not r.active and g.phase==g.OVER,"mouse exit")
+
+func check_swing_frames(r):
+	# Compaction can run at any tick, even just before a new strike.
+	var copy=g.Replay.new()
+	copy.frames=r.frames.slice(0,r.markers.back())
+	copy.markers=r.markers.slice(0,-1)
+	var tail=copy.frames.slice(-12)
+	copy.compact()
+	check(copy.frames.slice(-12)==tail,"lost pending racket drop during compaction")
+	copy.frames=r.frames.duplicate()
+	copy.markers=r.markers.duplicate()
+	var hit:int=r.markers.back()
+	var swing=r.frames.slice(hit-22,hit+7)
+	copy.compact()
+	var index:int=copy.markers.back()
+	check(copy.frames.size()<r.frames.size(),"compaction did not free space")
+	check(copy.frames.slice(index-22,index+7)==swing,"lost jump smash poses during compaction")
+
 func long_rally():
 	g.server=0
 	g.reset()
@@ -65,7 +168,10 @@ func long_rally():
 	tap(KEY_ENTER)
 	tap(KEY_R)
 	check(r.active and not r.paused and r.time==0.,"restart a paused replay")
-	tap(KEY_ENTER)
+	click(720,760)
+	check(r.paused and absf(r.time-r.duration*.5)<.025,"seek in trimmed rally")
+	click(60,760)
+	check(r.cursor==0 and r.time==0. and r.point==r.frames[0].point,"trimmed start offset")
 	tap(KEY_ESCAPE)
 	check(not r.active and not r.paused and not g.pause,"exit a paused replay")
 
@@ -111,6 +217,7 @@ func run():
 	if errors: quit(1); return
 	var cues:=[r.frames[r.markers[0]].clip,r.frames[r.markers[1]].clip,live_hit]
 	var hit=r.frames[r.markers.back()]
+	check_swing_frames(r)
 	var stamp:float=hit.time-r.frames[0].time
 	check(hit.clip==live_hit,"wrong recorded smash sample")
 	check(is_equal_approx(hit.volume_db,live_db),"wrong recorded smash volume")
@@ -177,6 +284,9 @@ func run():
 		g._process(.1)
 		tap(key)
 		check(not r.active and not g.pause and g.phase==g.OVER,"early exit")
+	tap(KEY_R)
+	review_controls()
+	if r.active: tap(KEY_ESCAPE)
 	check(snapshot==[g.players[0].position,g.players[1].position,g.ball.p,g.timer,g.random.state,g.best,g.rally,g.scores,g.energy] and g.server==0,"match changed")
 	tap(KEY_SPACE)
 	check(g.phase==g.READY and g.server==0 and r.frames.is_empty(),"stale score replay")

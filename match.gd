@@ -157,6 +157,7 @@ const JUMP_G=Athlete.JUMP_G
 @export_range(1.20,2.30,.01) var player_height_m:=1.80
 @export_range(.25,1.20,.01) var player_step_ratio:=1.0
 var high_points:Array=[]
+var smash_points:Array=[]
 var rear_points:Array=[]
 var jump_order:=false
 var close_jump:=false
@@ -528,6 +529,7 @@ func reset(keep_stamina:=false):
 	jump_time=2.0
 	jump_height=0
 	high_points.clear()
+	smash_points.clear()
 	rear_points.clear()
 	defense_samples.clear()
 	drive_samples.clear()
@@ -719,6 +721,7 @@ func begin_charge(which:int):
 
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		replay.scrubbing=false
 		dive_requested=false
 		start_key=0
 		rear_key_age=INF
@@ -1390,10 +1393,15 @@ func multi_input(key:int)->bool:
 	return key in SLOTS
 
 func _input(event):
+	if replay.scrubbing and event is InputEventKey and event.pressed:
+		replay.scrubbing=false
 	if event is InputEventKey and event.pressed and not event.echo and event.alt_pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
 		var w=get_window()
 		w.mode=Window.MODE_WINDOWED if w.mode==Window.MODE_FULLSCREEN else Window.MODE_FULLSCREEN
 		return
+	# A timeline drag can cross the camera and settings buttons.
+	if replay.active and not settings.opened and not panels_hidden() and event is InputEventMouse:
+		if hud.replay_pointer(event): return
 	if settings.visible and settings.handle(event): return
 	if menu and menu.visible:
 		menu.handle(event)
@@ -1406,7 +1414,11 @@ func _input(event):
 	court_input(event)
 
 func court_input(event):
-	if not event is InputEventKey or event.echo: return
+	if not event is InputEventKey: return
+	if replay.active and event.pressed and event.keycode in [KEY_LEFT,KEY_RIGHT]:
+		replay.seek_frame(self,replay.cursor+(-1 if event.keycode==KEY_LEFT else 1))
+		return
+	if event.echo: return
 	var key=event.physical_keycode if event.physical_keycode in STEER_KEYS or event.physical_keycode==KEY_E else event.keycode
 	if not event.pressed:
 		key &= ~KEY_MASK_SHIFT
@@ -1433,9 +1445,7 @@ func court_input(event):
 		return
 	if replay.active:
 		if key in [KEY_SPACE,KEY_ESCAPE]: replay.stop(self)
-		elif key in [KEY_ENTER,KEY_KP_ENTER]:
-			replay.paused=not replay.paused
-			hud.queue_redraw()
+		elif key in [KEY_ENTER,KEY_KP_ENTER]: replay.toggle(self)
 		elif key==KEY_R: replay.begin(self)
 		return
 	if phase==OVER and key==KEY_R and not event.shift_pressed:
@@ -2093,10 +2103,13 @@ func plan(incoming_kind:=-1):
 	reaction=(FAST_READ if fast_return else .095)*players[receiver].reaction_scale()
 	drive_samples.clear()
 	high_points.clear()
+	smash_points.clear()
 	rear_points.clear()
 	var samples=[]
 	var step:=0
 	var clear_ceiling:=NORMAL_REACH+height_delta(0)
+	var jump_floor:=2.68+height_delta(receiver)
+	var jump_ceiling:=JUMP_REACH+height_delta(receiver)
 	# Keep the same low-ball samples even if M changes during the flight.
 	while not (ghost.landed or ghost.hit_net) and ghost.elapsed<5:
 		ghost.step()
@@ -2108,8 +2121,14 @@ func plan(incoming_kind:=-1):
 			if gap>=0. and gap<.10: clear_samples.append([ghost.p,ghost.v,ghost.elapsed])
 		# A short rear jump may take the shuttle a little lower to leave
 		# time to turn. Keep the full flight resolution for this choice.
-		if receiver==0 and ghost.v.y<0. and ghost.p.z>=2.18 and ghost.p.y>=jump_base(0)+.19 and ghost.p.y<=JUMP_REACH+height_delta(0):
+		if receiver==0 and ghost.v.y<0. and ghost.p.z>=2.18 and ghost.p.y>=jump_base(0)+.19 and ghost.p.y<=jump_ceiling:
 			rear_points.append([ghost.p,ghost.v,ghost.elapsed])
+		# A descending clear can lose several centimetres between 60 Hz
+		# samples. Keep every reachable tick for a forehand jump smash.
+		if ghost.v.y<0. and ghost.p.z*players[receiver].side>=.32 and ghost.p.y>=jump_floor and ghost.p.y<=jump_ceiling:
+			var high:=[ghost.p,ghost.v,ghost.elapsed]
+			if receiver==0: smash_points.append(high)
+			if step%4==0: high_points.append(high)
 		if fast and ghost.p.z*players[receiver].side>=.32 and ghost.p.y>=.23 and ghost.p.y<=1.95 and (incoming_kind==F.DRIVE or ghost.v.y<0.):
 			defense_samples.append([ghost.p,ghost.v,ghost.elapsed])
 		# Keep the 240 Hz samples around tape height without changing
@@ -2124,8 +2143,6 @@ func plan(incoming_kind:=-1):
 		samples.append(ghost.p)
 		var p:Vector3=ghost.p
 		if p.z*players[receiver].side<.32 or p.y<.20: continue
-		if p.y>=2.68+height_delta(receiver) and p.y<=JUMP_REACH+height_delta(receiver) and ghost.v.y<0:
-			high_points.append([p,ghost.v,ghost.elapsed])
 		if p.y>NORMAL_REACH+height_delta(receiver): continue
 		candidates.append([p,ghost.v,ghost.elapsed])
 	landing=ghost.p
@@ -2310,7 +2327,8 @@ func malay_jump_sample(a,w)->Array:
 func jump_window()->Dictionary:
 	var window:={"sample":[],"remaining":0.,"reason":"来球偏低","china":false}
 	var a=players[0]
-	if high_points.is_empty(): return window
+	var points:=smash_points if slot==4 and locked_hand==FOREHAND else high_points
+	if points.is_empty(): return window
 	if unstarted_ball() or wrong_step!=null or waiting_to_land:
 		window.reason="等待启动"
 		return window
@@ -2353,7 +2371,7 @@ func jump_window()->Dictionary:
 	var fixed:bool=on_route() and w.rear_forehand
 	var stationary:=not on_route()
 	var best:=INF
-	for sample in high_points:
+	for sample in points:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-ball.elapsed-delay
 		var rise:=sqrt(2.0*(p.y-jump_base(0))/JUMP_G)
@@ -2469,6 +2487,9 @@ func update_jump(dt:float):
 	if jump_time>=.6: return
 	var a=players[0]
 	jump_time=ball.elapsed+delay+dt-meet if jump_order else jump_time+dt
+	# A tick may straddle the selected 240 Hz sample. Like the shuttle,
+	# place the athlete exactly at contact before starting the descent.
+	if jump_order and ball.elapsed+delay<meet and jump_time>0.: jump_time=0.
 	var span:float=a.jump_pose(jump_height,jump_time)
 	a.advance_jump(intercept,span)
 	if jump_time>span and jump_order:

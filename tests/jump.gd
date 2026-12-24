@@ -120,6 +120,33 @@ func check_takeoff(code:int):
 	check(set_height-lowest>.065 and set_height-lowest<.105,"missing shallow countermovement")
 	check(plant_low<INF and extended and arched and g.last_jump,"incomplete jump preparation or arch")
 
+func check_early_smash():
+	# The descending shuttle first enters reach between two 60 Hz samples.
+	nearby(6.12)
+	var a=g.players[0]
+	var first:float=g.rear_points.front()[2]
+	key(KEY_I)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_order and is_equal_approx(g.meet,first),"early smash skipped reachable apex")
+	var lift:float=g.meet-sqrt(2.*g.jump_height/g.JUMP_G)
+	var axes:Array[Vector3]=[]
+	var gap:=0.
+	for j in 650:
+		g.tick(F.DT,F.DT)
+		if g.ball.elapsed>lift+F.DT and not g.rally:
+			check(a.position.y>0.,"late takeoff after early order")
+		if a.stroke_time>=-.100001:
+			var axis:Vector3=a.rig.get_bone_global_pose(a.bones.Grip).basis.y
+			# Cover all four possible render phases at 60 Hz.
+			if axes.size()>=4: gap=maxf(gap,rad_to_deg(axes[-4].angle_to(axis)))
+			axes.append(axis)
+		if g.rally: break
+	key(KEY_I,false)
+	check(g.last_jump and axes.size()==25 and axes.front().y<-.8,"incomplete drop to contact")
+	check(gap<38.,"jump smash skipped through upward swing: %.1f degrees per frame"%gap)
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"early smash missed shuttle")
+
 func check_standing_smash():
 	nearby(6.12)
 	key(KEY_I)
@@ -348,6 +375,7 @@ func run():
 	check_buffered_return(5.22,KEY_W,true)
 	check_opposite_reply()
 	g.assist=true
+	check_early_smash()
 	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)
 	check_standing_smash()

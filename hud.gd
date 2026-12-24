@@ -904,7 +904,7 @@ func help_screen():
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
 		txt(356,534+j*32,["W A S D","左 Shift  /  E","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","辅助跑位、轨迹、对打速度。V 慢放。","本分回放 / 练习清零。回放中按回车暂停或继续。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","辅助跑位、轨迹、对打速度。V 慢放。","回放 / 清零。回车暂停，左右逐帧，拖动进度条定位。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
 	txt(356,695,"U 调试面板    B 骨骼    空格发高球。近球可空格起跳，远球按方向启动后选招。",17,LIME)
 	txt(356,723,"Alt + Enter 全屏，Q 设置。比分下方显示体力 / 上限，疲劳会降低力量、速度、敏捷和控点精度。",16,PALE)
 
@@ -926,6 +926,93 @@ func side_view(waiting:bool):
 	draw_circle(profile(game.ball.p),4.8,LIME)
 	txt(1192,366,"仰角 %+.0f°"%game.pitch,16,WHITE)
 	txt(1295,366,"顶点 %.1f m"%game.apex,16,WHITE)
+
+const REPLAY_TRACK:=Rect2(60,744,1320,32)
+enum { PREVIOUS, PLAY_PAUSE, NEXT, RESTART, EXIT_REPLAY }
+const REPLAY_BUTTONS:=[
+	Rect2(495,689,136,46),Rect2(643,689,154,46),Rect2(809,689,136,46),
+	Rect2(1062,689,116,46),Rect2(1190,689,190,46)]
+
+func replay_marker_x(index:int)->float:
+	var r=game.replay
+	return REPLAY_TRACK.position.x+REPLAY_TRACK.size.x*(r.frames[index].time-r.frames[0].time)/r.duration
+
+func replay_seek(x:float,snap:bool):
+	var r=game.replay
+	if snap and x>REPLAY_TRACK.position.x and x<REPLAY_TRACK.end.x:
+		for index in r.markers:
+			if absf(x-replay_marker_x(index))<=7.:
+				r.seek_frame(game,index)
+				return
+	r.seek_fraction(game,(x-REPLAY_TRACK.position.x)/REPLAY_TRACK.size.x)
+
+func replay_pointer(event:InputEvent)->bool:
+	var r=game.replay
+	if event is InputEventMouseMotion:
+		if r.scrubbing:
+			replay_seek(event.position.x,false)
+			return true
+		queue_redraw()
+		return false
+	if not event is InputEventMouseButton or event.button_index!=MOUSE_BUTTON_LEFT: return false
+	if not event.pressed:
+		var captured:bool=r.scrubbing
+		r.scrubbing=false
+		queue_redraw()
+		return captured
+	if REPLAY_TRACK.grow(8).has_point(event.position):
+		r.scrubbing=true
+		replay_seek(event.position.x,true)
+		return true
+	for i in REPLAY_BUTTONS.size():
+		if not REPLAY_BUTTONS[i].has_point(event.position): continue
+		match i:
+			PREVIOUS: r.seek_frame(game,r.cursor-1)
+			PLAY_PAUSE: r.toggle(game)
+			NEXT: r.seek_frame(game,r.cursor+1)
+			RESTART: r.begin(game)
+			EXIT_REPLAY: r.stop(game)
+		return true
+	return false
+
+func draw_replay_controls():
+	var r=game.replay
+	var mouse:=get_local_mouse_position()
+	var labels:=["←  上一帧","播放" if r.paused else "暂停","下一帧  →","重播","返回比分"]
+	for i in REPLAY_BUTTONS.size():
+		var rect:Rect2=REPLAY_BUTTONS[i]
+		var x:=rect.position.x
+		var hover:=rect.has_point(mouse)
+		var bg:=Color("305574") if hover else Color("183654")
+		if i==PLAY_PAUSE: bg=Color("daff92") if hover else LIME
+		panel(x,rect.position.y,rect.size.x,rect.size.y,bg,9)
+		match i:
+			PLAY_PAUSE:
+				if r.paused:
+					draw_colored_polygon([Vector2(x+17,703),Vector2(x+31,712),Vector2(x+17,721)],INK)
+				else:
+					for dx in [16,24]: draw_rect(Rect2(x+dx,704,5,16),INK)
+				txt(x+39,719,labels[i],19,INK)
+				small_key(x+87,702,"ENTER",false,56)
+			RESTART,EXIT_REPLAY:
+				var w:=28. if i==RESTART else 60.
+				small_key(x+14,702,"R" if i==RESTART else "SPACE",false,w)
+				txt(x+26+w,719,labels[i],18)
+			_: txt(rect.get_center().x,719,labels[i],18,WHITE,false,true)
+	var a:=Vector2(REPLAY_TRACK.position.x,REPLAY_TRACK.get_center().y)
+	var b:=Vector2(REPLAY_TRACK.end.x,a.y)
+	var here:=a.lerp(b,minf(1.,r.time/r.duration))
+	draw_line(a,b,Color("456482"),6)
+	draw_line(a,here,LIME,6)
+	if REPLAY_TRACK.has_point(mouse) and not r.scrubbing:
+		draw_circle(Vector2(mouse.x,a.y),6,PALE)
+	for index in r.markers:
+		var p:=Vector2(replay_marker_x(index),a.y)
+		var hot:=absf(mouse.x-p.x)<=7. and absf(mouse.y-p.y)<=16.
+		draw_circle(p,10 if hot else 8,INK)
+		draw_circle(p,8 if hot else 6,CYAN if r.frames[index].player else RED)
+	draw_circle(here,11,INK)
+	draw_circle(here,9,LIME if r.scrubbing else WHITE)
 
 func draw_replay():
 	var r=game.replay
@@ -961,32 +1048,21 @@ func draw_replay():
 	txt(1133,69,"实时球速" if r.time<r.duration else "末速",18,PALE)
 	txt(1280,72,"%03d"%roundi(r.velocity.length()*3.6),32,WHITE,true,true)
 	txt(1330,69,"km/h",18,CYAN,true)
-	panel(36,700,1368,83,NAVY,12)
+	panel(36,674,1368,113,NAVY,12)
+	txt(60,706,"%.3f / %.3f s"%[minf(r.time,r.duration),r.duration],20,WHITE,true)
+	txt(60,732,"第 %d / %d 帧"%[r.cursor+1,r.frames.size()],16,PALE)
 	var done:bool=r.time>=r.duration
 	if done:
-		txt(60,737,("玩家得分" if game.winner==0 else "对手得分")+"  ·  "+game.result,21,LIME if game.winner==0 else RED)
+		txt(265,706,"玩家得分" if game.winner==0 else "对手得分",19,LIME if game.winner==0 else RED)
+		txt(265,732,game.result,16,PALE)
 	elif r.shot!="":
-		txt(60,737,"玩家" if r.player else "对手",20,CYAN if r.player else RED)
-		txt(120,737,r.shot,21)
-		txt(280,737,"初速  %.0f km/h"%r.initial_speed,18,PALE)
+		txt(265,706,"玩家" if r.player else "对手",19,CYAN if r.player else RED)
+		txt(315,706,r.shot,19)
+		txt(265,732,"初速  %.0f km/h"%r.initial_speed,16,PALE)
 	else:
-		txt(60,737,"击球准备",20,PALE)
-	txt(720,737,"%.2f  /  %.2f s"%[minf(r.time,r.duration),r.duration],20,WHITE,true,true)
-	key(903,714,"ENTER",r.paused,76)
-	txt(988,736,"继续" if r.paused else "暂停",18)
-	key(1058,714,"R")
-	txt(1100,736,"重播",18)
-	key(1171,714,"SPACE",false,76)
-	txt(1262,736,"返回比分",18)
-	var a:=Vector2(60,762)
-	var b:=Vector2(1380,762)
-	draw_line(a,b,Color("385574"),4)
-	var here:=a.lerp(b,minf(1.,r.time/r.duration))
-	draw_line(a,here,LIME,4)
-	for index in r.markers:
-		var f=r.frames[index]
-		draw_circle(a.lerp(b,(f.time-r.frames[0].time)/r.duration),5,CYAN if f.player else RED)
-	draw_circle(here,6,WHITE)
+		txt(265,706,"击球准备",19)
+		txt(265,732,"拖动进度条定位",16,PALE)
+	draw_replay_controls()
 
 
 func event_score():
