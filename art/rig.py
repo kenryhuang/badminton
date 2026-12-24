@@ -1,5 +1,6 @@
 """Blender rig for the right-handed player. Points use Godot axes/metres."""
 import bpy
+from math import exp
 from mathutils import Vector
 
 def vec(p):
@@ -78,6 +79,14 @@ def bind(sleeve_blends):
         bone('Elbow'+suffix,'Arm'+suffix,(sx,1.034,0),(sx,.974,0))
         bone('ForeTwist'+suffix,'Wrist'+suffix,(sx,1.034,0),(sx,.874,0))
         bone('Knee'+suffix,'Thigh'+suffix,(lx,.53,0),(lx,.45,0))
+        # Leaf deformers share their parent's bind frame. Local Z faces
+        # forward, local Y runs down the limb. No joint rides on them.
+        bone('UpperMuscle'+suffix,'Arm'+suffix,(sx,1.374,0),(sx,1.16,0))
+        bone('Triceps'+suffix,'Arm'+suffix,(sx,1.374,0),(sx,1.16,0))
+        bone('Forearm'+suffix,'ForeTwist'+suffix,(sx,1.034,0),(sx,.93,0))
+        bone('Quad'+suffix,'Thigh'+suffix,(lx,.95,0),(lx,.66,0))
+        bone('Hamstring'+suffix,'Thigh'+suffix,(lx,.95,0),(lx,.66,0))
+        bone('Gastroc'+suffix,'Calf'+suffix,(lx,.53,0),(lx,.39,0))
     bone('Grip','HandR',(.231,.689,0),(.231,.689,-.12))
     bpy.ops.object.mode_set(mode='OBJECT')
     bpy.ops.object.select_all(action='DESELECT')
@@ -94,11 +103,11 @@ def bind(sleeve_blends):
                 v.co=pos+Vector((x,-y,-z*scale))
             else: v.co+=pos
         o.location=(0,0,0)
-        def weight(v, name, amount):
+        def weight(v, name, amount, mode='REPLACE'):
             if amount<=1e-7: return
             assert name in data.bones, name
             group=o.vertex_groups.get(name) or o.vertex_groups.new(name=name)
-            group.add([v.index],amount,'REPLACE')
+            group.add([v.index],amount,mode)
 
         def blend(v,d,stops,side='',strength=1.):
             for (a,prev),(b,nxt) in zip(stops,stops[1:]):
@@ -127,17 +136,39 @@ def bind(sleeve_blends):
                 weight(v,'UpperTwist'+side,t*t)
             elif n=='Chest':
                 side='R' if x>0 else 'L'
-                # The upper seam follows the shoulder girdle without pulling the sternum.
-                seam=min(1,max(0,(abs(x)-.105)/.12))*min(1,max(0,(z-1.25)/.13))
+                # Carry the outer pec and shoulder blade with the girdle.
+                # Fade the influence before the collar opening and spine.
+                lateral=min(1,max(0,(abs(x)-.041)/.16))
+                rise=min(1,max(0,(z-1.205)/.17))
+                seam=lateral*lateral*(3-2*lateral)*rise*rise*(3-2*rise)
+                seam*=.88 if y>0 else .94
                 blend(v,z,[(.97,'Hip'),(1.045,'Spine'),(1.145,'Lumbar'),
-                            (1.245,'Chest'),(1.375,'Thorax')],strength=1-.84*seam)
-                blend(v,abs(x),[(.13,'Collar'),(.23,'Scapula')],side,.84*seam)
+                            (1.245,'Chest'),(1.375,'Thorax')],strength=1-seam)
+                blend(v,abs(x),[(.086 if y>0 else .063,'Collar'),(.190,'Scapula')],side,seam)
             elif n.startswith('Arm'):
                 # On the inside the skin must travel further along the
                 # bisector before it can safely follow the flexing limb.
                 band=.077+.027*min(1,max(0,.5+y/.08))
-                blend(v,1.374-z,[(.34-band,'Arm'),(.34,'Elbow'),(.34+1.22*band,'ForeTwist'),
-                      (.516,'Pronator')],n[-1])
+                drop=1.374-z
+                # Opposing heads overlap only along the sides of the arm.
+                # Leave the sleeve, elbow crease and wristband anchored.
+                if drop<.34:
+                    front=min(1,max(0,.5+(y+.003)/.067))
+                    front=front*front*(3-2*front)
+                    fade=min(1,max(0,min(drop-.146,.321-drop)/.049))
+                    biceps=.96*front*fade*exp(-((drop-.222)/.055)**2)
+                    triceps=.93*(1-front)*fade*exp(-((drop-.210)/.066)**2)
+                    weight(v,'UpperMuscle'+n[-1],biceps)
+                    weight(v,'Triceps'+n[-1],triceps)
+                    flex=biceps+triceps
+                else:
+                    outer=(abs(x)-.231)/.045
+                    flex=.86*exp(-((drop-.427+.015*outer)/.056)**2)
+                    flex*=min(1,max(0,min(drop-.354,.516-drop)/.040))
+                    flex*=min(1,max(0,.75+.32*outer+6*y))
+                    weight(v,'Forearm'+n[-1],flex)
+                blend(v,drop,[(.34-band,'Arm'),(.34,'Elbow'),(.34+1.22*band,'ForeTwist'),
+                      (.516,'Pronator')],n[-1],1-flex)
             elif n.startswith('Wrist'):
                 blend(v,1.374-z,[(.606,'Wrist'),(.663,'Hand')],n[-1])
             elif n=='Hip':
@@ -163,17 +194,48 @@ def bind(sleeve_blends):
                     weight(v,'Thigh'+side,share*thigh)
             elif n.startswith('Thigh'):
                 band=.114+.037*min(1,max(0,.5-y/.114))
-                blend(v,.95-z,[(.42-band,'Thigh'),(.42,'Knee'),(.42+1.22*band,'Calf')],n[-1])
+                drop=.95-z
+                lateral=(abs(x)-.109)/.08
+                # Offset the medial and lateral heads. Leave the patella,
+                # tibial crest and the fabric of the sock out of the mask.
+                if drop<.42:
+                    # One muscle per vertex along the posterior crease.
+                    # Leave space for the three bones spanning the knee.
+                    if y<-.027:
+                        peak=.291+.018*lateral
+                        amount=.88*exp(-((drop-peak)/.065)**2)*min(1,(-y-.027)/.039)
+                        group='Hamstring'
+                    else:
+                        peak=.309-.034*lateral
+                        amount=.94*exp(-((drop-peak)/.064)**2)*min(1,(y+.027)/.055)
+                        group='Quad'
+                    amount*=min(1,max(0,min(drop-.218,.398-drop)/.044))
+                    weight(v,group+n[-1],amount)
+                else:
+                    peak=.553-.019*lateral
+                    amount=.93*exp(-((drop-peak)/.060)**2)*min(1,max(0,(.032-y)/.066))
+                    amount*=min(1,max(0,min(drop-.46,.65-drop)/.04))
+                    weight(v,'Gastroc'+n[-1],amount)
+                # Roll the posterior crease over both segments instead of pinning
+                # a flat strip of skin to the knee bisector in deep flexion.
+                fold=.18*(1-amount)*min(1,max(0,(-y-.006)/.037))*exp(-((drop-.42)/.043)**2)
+                blend(v,drop,[(.42-band,'Thigh'),(.42,'Knee'),(.42+1.22*band,'Calf')],
+                      n[-1],1-amount-2*fold)
+                for segment in ('Thigh','Calf'):
+                    weight(v,segment+n[-1],fold,'ADD')
             elif n.startswith('Shoe'):
                 blend(v,y,[(.082,'Shoe'),(.152,'Toe')],n[-1])
             elif n=='Neck':
-                blend(v,z,[(1.434,'Thorax'),(1.504,'Neck'),(1.58,'Head')])
+                # Anchor the base inside the shirt as the head tips back.
+                blend(v,z,[(1.465,'Thorax'),(1.525,'Neck'),(1.58,'Head')])
             else:
                 weight(v,n,1)
         if n=='Chest': smooth_armholes(o,sleeve_blends)
         for poly in o.data.polygons:
-            if o.data.materials[poly.material_index].name not in ['201E31','342D42']:
-                poly.use_smooth=abs(poly.normal.z)<.94
+            material=o.data.materials[poly.material_index].name
+            if material not in ['201E31','342D42']:
+                # The underside of the chin is visible during overhead shots.
+                poly.use_smooth=material=='Skin' or abs(poly.normal.z)<.94
         o.select_set(True)
     bpy.context.view_layer.objects.active=parts['Hip']
     bpy.ops.object.join()

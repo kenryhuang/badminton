@@ -73,6 +73,11 @@ var side:int
 var model:Node3D
 var rig:Skeleton3D
 const Shape=preload("res://athlete_shape.gd")
+const Surface=preload("res://athlete_surface.gdshader")
+const SkinDetail=preload("res://models/skin_detail.png")
+const JerseyDetail=preload("res://models/jersey_detail.png")
+var kit_surfaces:Dictionary[String,ShaderMaterial]={}
+var print_surface:ShaderMaterial
 var shape:Shape
 var racket:Node3D
 var grip_socket:=BoneAttachment3D.new()
@@ -136,6 +141,7 @@ func _init(team:int):
 		rest.append(rig.get_bone_global_rest(i).basis.orthonormalized())
 		absolute.append(rest[i])
 	shape=Shape.new(rig,bones)
+	setup_materials()
 	fit_model()
 	rig.add_child(grip_socket)
 	grip_socket.bone_name="Grip"
@@ -816,7 +822,15 @@ func pose(dt:float,jump_planned:=false):
 	elbow_hold=0.
 	standing_pose(dt,jump_planned)
 	if dive!=null: dive.apply(self)
-	shape.follow(true,dive.pose_mix if dive!=null else 0.,Shape.Crossover.sample(self),elbow_hold)
+	# Use the motion clocks so pausing, slow motion and different render
+	# rates all sample the same release. No pose history or per-vertex work.
+	var power:=struck_power if stroke_time>=0. and strike_age<.515 else effort
+	var swing_load:=smoothstep(-.19,-.054,stroke_time)*(1.-smoothstep(.021,.158,stroke_time))
+	swing_load*=.24+.76*clampf(power,0.,1.)
+	var knee_drive:=smoothstep(-.173,-.065,launch_time)*(1.-smoothstep(-.046,.043,launch_time))
+	var toe_drive:=smoothstep(PUSH_START,-.010,launch_time)*(1.-smoothstep(.0,.069,launch_time))
+	shape.follow(true,dive.pose_mix if dive!=null else 0.,Shape.Crossover.sample(self),elbow_hold,
+			Vector3(swing_load,knee_drive,toe_drive))
 
 func standing_pose(dt:float,jump_planned:bool):
 	clock+=dt
@@ -1736,13 +1750,33 @@ func standing_pose(dt:float,jump_planned:bool):
 	strike_age+=dt
 
 
-func uniform(base:String,trim:String):
-	# Preserve the original Blender surfaces for practice and subsequent selections.
+func setup_materials():
+	# Keep the imported surfaces shared. Only the kit changes between selections.
 	for part in model.find_children("*","MeshInstance3D",true,false):
 		for i in part.mesh.get_surface_count():
 			var mat=part.mesh.surface_get_material(i)
-			if mat==null or not mat.resource_name in ["0988FC","50F5FF","0948B8","FF483D","FFCC56","B22246"]: continue
-			var kit=mat.duplicate()
-			kit.albedo_color=Color(trim) if mat.resource_name in ["50F5FF","FFCC56"] else Color(base)
-			if mat.resource_name in ["0948B8","B22246"]: kit.albedo_color=Color(base).darkened(.46)
-			part.set_surface_override_material(i,kit)
+			if mat==null: continue
+			var slot:String
+			match mat.resource_name:
+				"0988FC","FF483D": slot="base"
+				"50F5FF","FFCC56": slot="trim"
+				"0948B8","B22246": slot="shade"
+				"Skin","11203B","F3FBFF": slot=""
+				_: continue
+			var surface:=ShaderMaterial.new()
+			surface.shader=Surface
+			var skin:bool=mat.resource_name=="Skin"
+			surface.set_shader_parameter("skin",skin)
+			surface.set_shader_parameter("detail",SkinDetail if skin else JerseyDetail)
+			surface.set_shader_parameter("tint",mat.albedo_color)
+			if mat.resource_name=="F3FBFF":
+				print_surface=surface
+			part.set_surface_override_material(i,surface)
+			if slot!="": kit_surfaces[slot]=surface
+
+func uniform(base:String,trim:String):
+	var fabric:=Color(base)
+	kit_surfaces.base.set_shader_parameter("tint",fabric)
+	kit_surfaces.trim.set_shader_parameter("tint",Color(trim))
+	kit_surfaces.shade.set_shader_parameter("tint",fabric.darkened(.46))
+	print_surface.set_shader_parameter("ink",Color("11203b") if fabric.srgb_to_linear().get_luminance()>.52 else Color("f3fbff"))

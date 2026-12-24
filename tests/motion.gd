@@ -1,5 +1,6 @@
 extends SceneTree
 const Player=preload("res://athlete.gd")
+const Replay=preload("res://replay.gd")
 const F=preload("res://flight.gd")
 const STEP=1.0/120
 var errors:=0
@@ -274,12 +275,143 @@ func check_jump(player):
 			check(absf(right.origin.y-.11)<.001 and absf(left.origin.y-.11)<.001,"feet did not settle")
 			check(absf(pose.call("ToeR").origin.y-.041)<.001,"toe did not settle")
 
+func check_model(player):
+	var triangles:=0
+	var surfaces:=0
+	var skin_found:=false
+	for part in player.model.find_children("*","MeshInstance3D",true,false):
+		if part.skin==null: continue
+		var mesh:Mesh=part.mesh
+		surfaces+=mesh.get_surface_count()
+		for i in mesh.get_surface_count():
+			triangles+=mesh.surface_get_array_index_len(i)/3
+			var arrays:=mesh.surface_get_arrays(i)
+			var weights:PackedFloat32Array=arrays[Mesh.ARRAY_WEIGHTS]
+			check(weights.size()==4*mesh.surface_get_array_len(i),"athlete skinning budget")
+			for j in range(0,weights.size(),4):
+				var total:=weights[j]+weights[j+1]+weights[j+2]+weights[j+3]
+				if not is_finite(total) or absf(total-1.)>.001:
+					check(false,"invalid athlete skin weights")
+					break
+			var mat:=part.get_surface_override_material(i) as ShaderMaterial
+			var skin:bool=mesh.surface_get_material(i).resource_name=="Skin"
+			var print_layer:bool=mat!=null and mat==player.print_surface
+			if not skin and not print_layer and mat not in player.kit_surfaces.values(): continue
+			var uv:PackedVector2Array=arrays[Mesh.ARRAY_TEX_UV]
+			var tangents:PackedFloat32Array=arrays[Mesh.ARRAY_TANGENT]
+			check(uv.size()==mesh.surface_get_array_len(i) and tangents.size()==4*uv.size(),"missing detail UV or tangent")
+			var mapped:=false
+			for p in uv:
+				if not p.is_finite():
+					check(false,"invalid athlete UV")
+					break
+				if print_layer:
+					if p.is_equal_approx(Vector2.ONE): mapped=true
+				elif p.y>.01 and p.y<.97: mapped=true
+			check(mapped,"empty detail UVs")
+			var detail:Texture2D=mat.get_shader_parameter("detail") if mat else null
+			check(detail==(Player.SkinDetail if skin else Player.JerseyDetail),"wrong athlete detail map")
+			if not skin: continue
+			skin_found=mat!=null and mat.get_shader_parameter("skin")==true
+			var colors:PackedColorArray=arrays[Mesh.ARRAY_COLOR]
+			check(colors.size()==mesh.surface_get_array_len(i),"missing skin vertex colours")
+	check(skin_found,"missing athlete skin shader")
+	check(surfaces==10,"athlete surfaces: %d"%surfaces)
+	check(triangles>0 and triangles<=60000,"athlete triangles: %d"%triangles)
+	check(player.kit_surfaces.size()==3,"missing uniform colours")
+	check(player.print_surface!=null,"missing kit print")
+	if player.kit_surfaces.size()==3 and player.print_surface!=null:
+		player.uniform("ebeee3","bcff49")
+		check(player.print_surface.get_shader_parameter("ink")==Color("11203b"),"dark print on light shirt")
+		player.uniform("00ac8e","bcff49")
+		check(player.print_surface.get_shader_parameter("ink")==Color("f3fbff"),"restore light print")
+		check(player.kit_surfaces.base.get_shader_parameter("tint")==Color("00ac8e"),"kit base")
+		check(player.kit_surfaces.trim.get_shader_parameter("tint")==Color("bcff49"),"kit trim")
+
+func check_muscles(player):
+	var shape:Skeleton3D=player.shape
+	var ids:Dictionary=player.bones
+	player.reset_motion()
+	player.serving=false
+	var contact:=Vector3(.47,2.68,-.51)
+	var point:Vector3=player.to_global(contact)
+	var outgoing:=F.direction(point,F.SMASH,player.side,0.,0.,true)
+	var loaded:=0.
+	var folded:=0.
+	var calf:=0.
+	var knee_peak:=0.
+	var knee_time:=0.
+	var calf_time:=0.
+	var push:Replay.Pose
+	var impact:Replay.Pose
+	var saved_calf:Transform3D
+	var saved_drape:Vector4
+	var bend_peak:=0.
+	var arm_peak:=0.
+	var last:Dictionary={}
+	for j in range(-166,110):
+		var t:=j/240.
+		player.jump_pose(.29,t)
+		if j<0: player.prepare(point,1,-t,F.SMASH,.82,true,outgoing)
+		if j==0: player.strike(point,1,F.SMASH,.82,outgoing)
+		player.pose(1./240)
+		var cloth:Vector4=player.shape.drape
+		check(cloth.is_finite() and cloth==cloth.clamp(Vector4.ZERO,Vector4.ONE),"cloth tension bounds")
+		check(player.shape.clothing.get_instance_shader_parameter(&"drape")==cloth,"cloth on posed mesh")
+		if j>60: bend_peak=maxf(bend_peak,cloth.w)
+		arm_peak=maxf(arm_peak,cloth.y-cloth.x)
+		for side in ["L","R"]:
+			for group in Player.Shape.MUSCLES:
+				var id:int=ids[group+side]
+				var p:=shape.get_bone_pose(id)
+				check(p.is_finite() and absf(p.origin.z)<=.0061 and is_equal_approx(p.basis.determinant(),1.),"muscle volume "+group)
+				if group in ["Forearm","Gastroc"]:
+					check(p.basis.z.length()<1.057,"excessive muscle depth "+group)
+				check(absf(p.origin.z-last.get(id,p.origin.z))<.003,"abrupt contraction "+group)
+				last[id]=p.origin.z
+		if j< -60: folded=maxf(folded,last[ids.UpperMuscleR])
+		if player.launch_time<0.:
+			if last[ids.QuadR]>knee_peak:
+				knee_peak=last[ids.QuadR]
+				knee_time=player.launch_time
+			if -last[ids.GastrocR]>calf:
+				calf=-last[ids.GastrocR]
+				calf_time=player.launch_time
+				push=Replay.Pose.new(player)
+				saved_calf=shape.get_bone_global_pose(ids.GastrocR)
+				saved_drape=cloth
+		if j==0:
+			impact=Replay.Pose.new(player)
+			check(folded>.004 and last[ids.UpperMuscleR]<-.001,"elbow flexion to extension")
+			check(last[ids.TricepsR]<-.003 and last[ids.ForearmR]>.0005 and last[ids.ForearmR]<.001,"racket arm extension and soft grip")
+			check(last[ids.ForearmR]>last[ids.ForearmL],"grip load on free arm")
+			check(last[ids.QuadR]<0. and last[ids.HamstringR]<0.,"airborne knee fold")
+			check(shape.get_bone_pose_scale(ids.DeltoidR).x>shape.get_bone_pose_scale(ids.ArmR).x,"shoulder cap")
+		if j>60: loaded=maxf(loaded,last[ids.QuadR])
+	check(loaded>.003 and knee_peak>.004 and calf>.0018 and calf<.0022,"landing and soft push-off")
+	check(arm_peak>.65 and bend_peak>.5 and saved_drape.w<.1,"independent sleeve pull and shorts compression")
+	check(knee_time<calf_time-.025 and calf_time>-.03,"knee drive before toe-off")
+	var planted:=shape.get_bone_pose_position(ids.QuadR).z
+	player.position.y+=.4
+	player.shape.follow()
+	check(shape.get_bone_pose_position(ids.QuadR).z<planted*.5,"airborne leg still bearing weight")
+	if push!=null:
+		push.apply(player,impact,.5)
+		check(player.shape.activation.is_equal_approx(push.activation.lerp(impact.activation,.5)),"replay effort interpolation")
+		push.apply(player,impact,0.)
+		check(shape.get_bone_global_pose(ids.GastrocR).is_equal_approx(saved_calf),"rewind to push-off")
+		check(player.shape.drape.is_equal_approx(saved_drape),"cloth after rewind")
+
 func run_test():
+	for tex in [Player.SkinDetail,Player.JerseyDetail]:
+		var image:Image=tex.get_image()
+		check(image.has_mipmaps() and image.get_format()==Image.FORMAT_RGBA8,"filtered linear detail map")
 	for team in [1,-1]:
 		var player=Player.new(team)
 		root.add_child(player)
+		check_model(player)
 		var rig:Skeleton3D=player.rig
-		check(rig.get_bone_count()==40,"rig size")
+		check(rig.get_bone_count()==52 and player.shape.motion_ids.size()==40,"motion and deform bone counts")
 		for side in ["L","R"]:
 			for joint in ["Elbow","Knee","ForeTwist","UpperTwist","Deltoid","Pronator","Toe","Scapula","Seat"]:
 				check(rig.find_bone(joint+side)>=0,"missing deform bone "+joint+side)
@@ -346,6 +478,7 @@ func run_test():
 				check_roll(player,shot,around,false)
 				if shot==F.SMASH: check_roll(player,shot,around,true)
 		check_jump(player)
+		check_muscles(player)
 		player.free()
 	print("Rig contacts checked: ",count,"  failed: ",errors)
 	quit(mini(1,errors))

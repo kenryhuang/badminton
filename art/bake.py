@@ -28,13 +28,14 @@ c=Matrix.Rotation(math.pi/2,3,'X')
 ci=c.transposed()
 rest=grip.matrix_local.to_3x3()
 racket.matrix_basis=Matrix.Translation((0,-grip.length,0)) @ (rest.transposed() @ c @ Quaternion(data['grip']).to_matrix() @ ci).to_4x4()
-assert len(bones)==40
+assert len(bones)==52
 assert all(1<=len(v.groups)<=4 for v in body.data.vertices)
 weighted={body.vertex_groups[g.group].name for v in body.data.vertices for g in v.groups if g.weight>0}
 assert weighted==set(bones.keys()),set(bones.keys())-weighted
 assert set(data['names'])==set(bones.keys())
 assert all(abs(sum(g.weight for g in v.groups)-1)<.0001 for v in body.data.vertices)
-for n in ['Elbow','Knee','ForeTwist','Scapula','Deltoid','UpperTwist','Pronator','Toe','Seat']:
+for n in ['Elbow','Knee','ForeTwist','Scapula','Deltoid','UpperTwist','Pronator','Toe','Seat',
+          'UpperMuscle','Triceps','Forearm','Quad','Hamstring','Gastroc']:
     for side in 'LR':
         group=body.vertex_groups[n+side].index
         assert any(any(g.group==group and .01<g.weight<.99 for g in v.groups) for v in body.data.vertices)
@@ -68,6 +69,11 @@ for idx,clip in enumerate(data['actions']):
             if not p.parent:
                 p.location=rest[n].transposed() @ (c @ Vector(row[4:])-p.bone.head_local)
                 p.keyframe_insert(data_path='location',frame=f,group=n)
+            elif len(row)==13:
+                p.location=Vector(row[7:10])
+                p.scale=Vector(row[10:13])
+                p.keyframe_insert(data_path='location',frame=f,group=n)
+                p.keyframe_insert(data_path='scale',frame=f,group=n)
     scene.frame_set(1)
     scene.frame_set(clip.get('impact',333))
     err=(racket.matrix_world @ Vector((0,0,.535))-c @ Vector(clip['target'])).length

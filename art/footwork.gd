@@ -5,6 +5,7 @@ extends SceneTree
 ## With -- --bake, write unshifted full-rate animation for art/bake.py.
 const F=preload("res://flight.gd")
 const A=preload("res://athlete.gd")
+const Sample=preload("res://art/sample.gd")
 const Replay=preload("res://replay.gd")
 const Hud=preload("res://hud.gd")
 const DT:=1./240.
@@ -162,10 +163,7 @@ func bake():
 				g.tick(DT,DT)
 				var frame:=[]
 				for i in names.size():
-					var pose:Transform3D=a.rig.get_bone_global_pose(i)
-					var q:Quaternion=(pose.basis*a.rest[i].transposed()).get_rotation_quaternion()
-					var p:Vector3=pose.origin+a.position-base
-					frame.append([q.w,q.x,q.y,q.z,p.x,p.y,p.z])
+					frame.append(Sample.bone_row(a,i,a.position-base))
 				frames.append(frame)
 				if not hit and g.rally:
 					hit=frames.size()

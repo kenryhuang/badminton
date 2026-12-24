@@ -1,6 +1,7 @@
 extends Skeleton3D
-## Display-only retargeting. Each bone is in player space so stretching
-## one segment never scales its children (especially the shoes and grip).
+## Display-only retargeting. Joint transforms are in player space so
+## stretching one segment never scales the shoes or grip. Only the
+## muscle leaves inherit the fitted segment transform.
 ## The mesh retains its original inverse binds. The motion skeleton stays
 ## authoritative for the shuttle, footwork, racket attachment and replay.
 const ANKLE:=.11
@@ -11,11 +12,19 @@ const SHOULDER:=.231
 const FINGERS:=.171
 const UPPER:=.34
 const LOWER:=.29
+const MUSCLES:=["UpperMuscle","Triceps","Forearm","Quad","Hamstring","Gastroc"]
 const Crossover=preload("res://crossover_pose.gd")
+## Swing effort, knee drive and forefoot push. Independent of render rate.
+var activation:=Vector3.ZERO
+# Left/right sleeve tension and left/right hip compression.
+var drape:=Vector4.ZERO
+var clothing:MeshInstance3D
 var cross_pose:Crossover
 var source:Skeleton3D
 var ids:Dictionary
 var original:Array[Transform3D]=[]
+var motion_ids:=PackedInt32Array()
+var floor_offset:=0.
 var leg_scale:=1.
 var trunk:=1.
 var skull:=1.
@@ -33,12 +42,20 @@ func _init(control:Skeleton3D,indices:Dictionary):
 	ids=indices
 	for i in source.get_bone_count():
 		add_bone(source.get_bone_name(i))
+		motion_ids.append(i)
 		set_bone_rest(i,source.get_bone_global_rest(i))
+	for side in ["L","R"]:
+		for group in MUSCLES:
+			var id:int=ids[group+side]
+			motion_ids.remove_at(motion_ids.find(id))
+			set_bone_parent(id,source.get_bone_parent(id))
+			set_bone_rest(id,Transform3D.IDENTITY)
 	original.resize(get_bone_count())
 	control.add_child(self)
 	for part in control.get_children():
 		if part is MeshInstance3D and part.skin!=null:
 			part.skeleton=part.get_path_to(self)
+			clothing=part
 
 func configure(height:float,kg:float,span:float,legs:float):
 	# Legacy scenes can override height alone, beyond the editor limits.
@@ -99,6 +116,16 @@ func fit_bend(id:int,start:Vector3,joint:Vector3,end:Vector3,turn:Basis,width:fl
 	var size:=Vector3(width*(1.+amount*flex.x*flex.x),length*(1.-.88*fill),width*(1.+amount*flex.z*flex.z))
 	put(id,joint+offset,size,turn)
 
+# A negative amount lengthens the belly. Keep the local determinant at
+# one and move the peak slightly towards the origin during shortening.
+# The baked weights taper to zero at the tendons and garment edges.
+func contract(id:int,peak:float,amount:float,offset:float):
+	var width:=1.+.068*amount
+	var depth:=1.+.108*amount
+	var length:=1./(width*depth)
+	var centre:=Vector3(0,peak*(1.-length)-.006*amount,offset*amount)
+	set_bone_pose(id,Transform3D(Basis.from_scale(Vector3(width,length,depth)),centre))
+
 func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 	var t:int=ids["Thigh"+side]
 	var c:int=ids["Calf"+side]
@@ -134,6 +161,29 @@ func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 	put(c,joint,Vector3(width,joint.distance_to(plant)/.42,width),shin)
 	fit_bend(ids["Knee"+side],start,joint,plant,thigh.slerp(shin,.5),lerpf(1.,width,.62),leg_scale,.066)
 	var toe:int=ids["Toe"+side]
+	# Estimate support at the ball of the foot. A raised heel can still
+	# push off, but a pointed toe in flight should not look loaded.
+	var lower:=(plant-joint).normalized()
+	var flex:=smoothstep(.035,1.10,1.-(joint-start).normalized().dot(lower))
+	var thigh_lift:=smoothstep(.02,.64,1.-(joint-start).normalized().dot(-pelvis.y))
+	drape[2+i]=.45*thigh_lift+.55*flex
+	var ball:=shoe_turn*(original[toe].origin-ankle)
+	var clearance:=minf(plant.y-ANKLE,plant.y+ball.y-.041)+floor_offset
+	var support:=1.-smoothstep(.015,.165,clearance)
+	var press:=smoothstep(.47,.93,ball.normalized().dot(lower))
+	var heel:=smoothstep(.006,.075,-ball.y-.069)
+	# The quad lengthens under load, stays active as the knee straightens,
+	# then releases before the calf. Flexing in flight favours the hamstrings.
+	var drive:=support*activation.y
+	var load:=support*smoothstep(.02,.93,flex)
+	var quad:=lerpf(.80*load-.22*flex*(1.-support),1.,drive)
+	var ham:=.46*flex+.27*load-.24*drive
+	var calf:=.16*press-.14*flex
+	calf=lerpf(calf,.29*load+.46*press+.20*heel,support)
+	calf=lerpf(calf,1.,support*activation.z)
+	contract(ids["Quad"+side],.307,quad,.005)
+	contract(ids["Hamstring"+side],.292,ham,-.0035)
+	contract(ids["Gastroc"+side],.134,.52*calf,-.004)
 	if cross_pose==null or (cross_pose.yaw[i]==0. and cross_pose.tuck[i]==0. and plant==ankle):
 		set_bone_pose(foot,original[foot])
 		set_bone_pose(toe,original[toe])
@@ -177,13 +227,38 @@ func fit_arm(side:String,centre:Vector3,extra:Vector3,pin:bool,dive_mix:=0.,elbo
 	var lower:=turn_to(wrist-elbow,end-joint)
 	var upper_size:=Vector3(girth,shoulder.distance_to(joint)/UPPER,girth)
 	var lower_size:=Vector3(girth,joint.distance_to(end)/LOWER,girth)
-	# Local Y runs sideways along the collar and scapula.
+	# Measure elevation in the rib frame, even when the player dives.
+	var ribs:=original[ids.Thorax].basis
+	var direction:=(joint-shoulder).normalized()
+	var lift:=smoothstep(-.61,.70,direction.dot(ribs.y))
+	var reach:=-direction.dot(ribs.z)
+	# A broad response through mid-flexion avoids a second, sharp pulse
+	# as the elbow leads and then folds again during racket preparation.
+	var flex:=clampf((1.-direction.dot((end-joint).normalized()))/1.52,0.,1.)
+	# The racket hand is always R, including a backhand. Allow the
+	# opposite arm to balance the stroke without gripping a second racket.
+	var swing:=activation.x if side=="R" else 0.
+	var extend:=(1.-flex)*(.31*lift+.69*swing)
+	var biceps:=flex*(.85+.15*lift)-.37*extend
+	var triceps:=extend-.29*flex
+	var squeeze:=.21*flex+swing*(.79-.16*flex)
+	contract(ids["UpperMuscle"+side],.222,biceps,.0052)
+	contract(ids["Triceps"+side],.210,triceps,-.0046)
+	contract(ids["Forearm"+side],.087,.48*squeeze,.002)
+	# Local Y runs sideways along the collar and scapula. Let the blade
+	# glide over the rib cage as the upper arm sweeps across the body.
 	var girdle:=Vector3(chest,shoulders,trunk)
-	put(collar,centre,girdle)
-	put(blade,centre+(original[blade].origin-original[collar].origin)*shoulders+extra*.53,girdle)
+	var sweep:=swing*smoothstep(-.30,.70,reach)
+	drape[1 if side=="R" else 0]=.76*lift+.24*sweep
+	var shrug:=ribs.y*((.023*lift+.005*extend)*trunk)
+	var slide:=-ribs.z*((.014*reach+.009*sweep)*chest)
+	put(collar,centre+shrug*.54,girdle)
+	put(blade,centre+(original[blade].origin-original[collar].origin)*shoulders+extra*.53+shrug+slide,girdle)
 	put(arm,shoulder,upper_size,upper)
 	put(ids["UpperTwist"+side],shoulder,upper_size,upper)
-	put(ids["Deltoid"+side],shoulder,upper_size,Basis.IDENTITY.slerp(upper,.5))
+	var tension:=lift*(.72+.28*swing)
+	var cap:=upper_size*Vector3(1.+.14*tension,1.-.042*tension,1.+.095*tension+.045*sweep)
+	put(ids["Deltoid"+side],shoulder+shrug*.37,cap,Basis.IDENTITY.slerp(upper,.5))
 	fit_bend(ids["Elbow"+side],shoulder,joint,end,upper.slerp(lower,.5),lerpf(1.,girth,.70),arm_scale,.045)
 	put(fore,joint,lower_size,lower)
 	put(ids["ForeTwist"+side],joint,lower_size,lower)
@@ -209,9 +284,11 @@ func balanced_hip(hip:Vector3,old_hip:Vector3,pelvis:Basis)->Vector3:
 		correction+=delta.normalized()*yield_amount
 	return centre+correction*leg_scale*cross_pose.chasse_flex
 
-func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null,elbow_hold:=0.):
+func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null,elbow_hold:=0.,effort:=Vector3.ZERO):
+	activation=effort
 	cross_pose=crossing
-	for i in original.size(): original[i]=source.get_bone_global_pose(i)
+	floor_offset=source.global_position.y if source.is_inside_tree() else 0.
+	for i in motion_ids: original[i]=source.get_bone_global_pose(i)
 	var old_hip:=original[ids.Hip].origin
 	# Scale the vertical support height above the ankle, not the jump
 	# displacement. As a dive goes prone, the support height tends to zero.
@@ -266,3 +343,5 @@ func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null,elbow_hold:=0.):
 	fit_leg("R",support,pelvis)
 	fit_arm("L",centre+extend*.52,Vector3.ZERO,false)
 	fit_arm("R",centre+extend*.52,extend*.48,pin_grip,dive_mix,elbow_hold)
+	if clothing:
+		clothing.set_instance_shader_parameter(&"drape",drape)

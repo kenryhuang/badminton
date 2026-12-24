@@ -7,6 +7,18 @@ const HEIGHTS=[2.39,2.29,1.5,2.39,.82,1.11,1.14,2.08,1.23,2.36,2.39,1.09,1.09]
 
 func _initialize(): call_deferred("run")
 
+static func bone_row(a:Player,i:int,offset:Vector3)->Array:
+	var pose:=a.rig.get_bone_global_pose(i)
+	var p:=pose.origin+offset
+	var q:=(pose.basis*a.rest[i].transposed()).get_rotation_quaternion()
+	var row:=[q.w,q.x,q.y,q.z,p.x,p.y,p.z]
+	# Muscle leaves have identity rest relative to the fitted segment.
+	if a.shape.get_bone_parent(i)>=0:
+		var move:=a.shape.get_bone_pose_position(i)
+		var size:=a.shape.get_bone_pose_scale(i)
+		row.append_array([move.x,move.y,move.z,size.x,size.y,size.z])
+	return row
+
 func run():
 	var a:=Player.new(1)
 	root.add_child(a)
@@ -38,10 +50,7 @@ func run():
 				a.pose(STEP)
 				var frame:=[]
 				for i in names.size():
-					var pose:=a.rig.get_bone_global_pose(i)
-					pose.origin.y+=a.position.y
-					var q:=(pose.basis*a.rest[i].transposed()).get_rotation_quaternion()
-					frame.append([q.w,q.x,q.y,q.z,pose.origin.x,pose.origin.y,pose.origin.z])
+					frame.append(bone_row(a,i,Vector3.UP*a.position.y))
 				frames.append(frame)
 			records.append({"name":label,"target":[p.x,p.y,p.z],"frames":frames})
 	var data:={"names":names,"grip":[rest.w,rest.x,rest.y,rest.z],"actions":records}
