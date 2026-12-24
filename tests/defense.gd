@@ -549,6 +549,16 @@ func check_dive_feet(t:float):
 		if t>=0. and t<=.29:
 			check(rotation.z.y>.98 and absf(angle-90.)<5.,"prone shoe angle "+side)
 
+func check_dive_face(incoming:Vector3,hand:int):
+	var grip:Transform3D=a.rig.get_bone_global_pose(a.bones.Grip)
+	var face:Vector3=-hand*grip.basis.z
+	var elbow:Vector3=a.shape.get_bone_global_pose(a.bones.WristR).origin
+	var ray:Vector3=(a.sweet_spot-elbow).normalized()
+	var source:Vector3=-incoming.normalized()
+	check(a.struck_hand==hand,"wrong side of diving racket")
+	check(face.dot(source)>.88 and face.dot(source.slide(ray).normalized())>.999,"dive face missed incoming lane")
+	check(absf(face.dot((grip.origin-elbow).normalized()))<.001,"grip rolled apart from wrist")
+
 func diving_saves():
 	low_feed(2.4,3.4,.22)
 	g.assist=true
@@ -589,12 +599,14 @@ func diving_saves():
 		tap(KEY_SPACE)
 		check(g.slot<0 and not g.jump_order,"overhead or jump during a dive")
 		if shot!=KEY_NONE: tap(shot)
+		var incoming:Vector3=g.expected_velocity
 		var landed:=false
 		var dt:=DT if shot==KEY_L else F.DT
 		for i in 420:
 			var before:bool=dive.struck
 			g.tick(dt,dt)
 			if not before and dive.struck:
+				check_dive_face(incoming,g.BACKHAND if shot==KEY_L else g.FOREHAND)
 				check(a.to_global(a.sweet_spot).distance_to(g.start)<.008,"dive missed the strings")
 				check(a.struck_kind==(F.BLOCK if shot==KEY_K else F.DRIVE),"illegal diving return")
 			if dive.age<dive.opening: check(a.position==dive.origin,"slid before pushing off")
@@ -698,10 +710,12 @@ func diving_saves():
 		var lateral=a.dive
 		check(lateral!=null and lateral.opening==0.,"no diving transition during a smash return")
 		if lateral==null: continue
+		var incoming:Vector3=g.expected_velocity
 		for i in 120:
 			g.tick(F.DT,F.DT)
 			if lateral.struck: break
 		check(lateral.struck and a.to_global(a.sweet_spot).distance_to(g.start)<.006,"smash rescue missed the strings")
+		check_dive_face(incoming,g.BACKHAND if lane==0 else g.FOREHAND)
 	g.multi=null
 	g.split_only=false
 	g.reset()
@@ -791,6 +805,7 @@ func profile_dives():
 			if y==.52: radii.append(drive.extension(y))
 			var goal:Vector3=a.position+Vector3(0,y,-2.83)
 			var save=a.Dive.new(a,goal,.35,.06,"",drive)
+			save.face_incoming(Vector3(-3.,-5.,6.),g.FOREHAND)
 			a.dive=save
 			save.advance(a,save.impact)
 			a.pose(0.)
@@ -802,6 +817,7 @@ func profile_dives():
 			check(angle>150. and angle<165.,"diving elbow locked")
 			check(absf(shoulder.distance_to(elbow)-drive.upper)<.001,"upper arm stretched")
 			check(absf(elbow.distance_to(grip)-drive.fore)<.001,"forearm stretched")
+			var face:Vector3=-a.grip_socket.transform.basis.z
 			var frame=g.Replay.Pose.new(a)
 			a.reset_motion()
 			check(a.rig.get_bone_pose_position(a.bones.HandR).is_equal_approx(a.rig.get_bone_rest(a.bones.HandR).origin),"dive wrist persisted")
@@ -810,6 +826,7 @@ func profile_dives():
 			frame.apply(a,frame,0.)
 			var tip:Vector3=a.to_global(a.grip_socket.transform*(Vector3.UP*a.Stroke.LENGTH))
 			check(tip.distance_to(goal)<.001,"dive replay off strings")
+			check(face.dot(-a.grip_socket.transform.basis.z)>.999,"dive replay changed racket face")
 			restored.apply(a,restored,0.)
 	check(radii[1]>radii[3] and radii[3]>radii[0] and radii[0]>radii[2],"profile reach order")
 

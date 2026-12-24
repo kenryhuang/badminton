@@ -1141,6 +1141,7 @@ func try_dive(running:=false)->bool:
 	route_name="鱼跃 · K / L"
 	round_head=false
 	planned_hand=BACKHAND if a.dive.axis.x<-.2 else FOREHAND
+	a.dive.face_incoming(expected_velocity,planned_hand)
 	if locked_hand!=0: locked_hand=planned_hand
 	a.hand=planned_hand
 	foot_phase=FootPhase.TRAVEL if running else FootPhase.SPLIT

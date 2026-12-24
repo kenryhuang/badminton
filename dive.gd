@@ -31,6 +31,7 @@ var support:String
 var entry:=Vector3.ZERO
 var launch:=Vector3.ZERO
 var pose_mix:=0.
+var contact_roll:=0.
 var entry_pose:Array[Quaternion]=[]
 var entry_hip:Vector3
 var plants:Dictionary={}
@@ -97,20 +98,22 @@ class Drive:
 		var dy:=y-hip_y(CONTACT_HIP)-cos(CONTACT_PITCH)*torso
 		return sin(CONTACT_PITCH)*torso+sqrt(maxf(0.,radius*radius-half_width*half_width-dy*dy))
 
-	# Same outward elbow and upward strings as a low touch, solved with
-	# this athlete's two arm lengths. The shaft itself never scales.
-	func touch(line:Vector3,outside:Vector3)->Stroke.Chain:
+	# Rotate the forearm and shaft together about the elbow-to-shuttle
+	# line. The bend, reach and sweet spot stay fixed for every grip.
+	func touch(line:Vector3,outside:Vector3,roll:=0.)->Stroke.Chain:
 		var d:=line.length()
 		var axis:=line/d
-		# Keep a slight bend at the grip. A 1.2 mm shortening of the
-		# forearm/shaft triangle gives ~152° elbow flexion at full reach.
+		# At full reach keep the upper arm nearly on the reach axis.
+		# The elbow then stays flexed on both sides of the wrist roll.
 		var span:=fore+Stroke.LENGTH-.0012-.16*(radius-d)
+		span=lerpf(span,d-upper+.00055,smoothstep(radius-.12,radius,d))
 		span=clampf(span,maxf(absf(d-upper),absf(fore-Stroke.LENGTH))+.0001,minf(d+upper,fore+Stroke.LENGTH)-.0001)
 		var c:=clampf((d*d+upper*upper-span*span)/(2.*d*upper),-1.,1.)
 		var u:=axis*c+outside.slide(axis).normalized()*sqrt(maxf(0.,1.-c*c))
 		var ray:=line-u*upper
 		var along:=(span*span+fore*fore-Stroke.LENGTH*Stroke.LENGTH)/(2.*span)
-		var f:=ray.normalized()*along+ray.cross(Vector3.UP).normalized()*sqrt(maxf(0.,fore*fore-along*along))
+		var bend:=ray.cross(Vector3.UP).normalized().rotated(ray.normalized(),roll)
+		var f:=ray.normalized()*along+bend*sqrt(maxf(0.,fore*fore-along*along))
 		return Stroke.Chain.new(u,f,ray-f,0.)
 
 	# A late dive rolls off the planted toe earlier. Only integrate
@@ -293,6 +296,20 @@ func _init(a,point:Vector3,eta:float,split:float,foot:String,impulse:Drive):
 	a.target=axis+Vector3.UP
 	a.time_to=.55
 
+# Solve once at the planned contact, before the rally switches to the
+# outgoing shuttle. Grip +Z is the back of the hand, so a forehand
+# presents -Z and a backhand presents +Z to the oncoming cork.
+func face_incoming(velocity:Vector3,hand:int):
+	var turn:=Basis(Vector3.UP,W.yaw(axis))
+	var trunk:=turn*Basis(Vector3.RIGHT,-CONTACT_PITCH)
+	var shoulder:=Vector3.UP*drive.hip_y(CONTACT_HIP)+trunk.y*drive.torso+turn.x*drive.half_width
+	var line:=(target-origin-offset-shoulder).limit_length(drive.radius)
+	var key:=drive.touch(line,turn.x+Vector3.UP*.12)
+	var ray:=(line-key.upper*drive.upper).normalized()
+	var back:=(velocity.normalized()*hand).slide(ray)
+	if back.length_squared()<.000001: back=Vector3.DOWN.slide(ray)*hand
+	contact_roll=key.hand_back().signed_angle_to(back,ray)
+
 func advance(a,dt:float):
 	var previous:=age
 	age+=dt
@@ -451,10 +468,12 @@ func apply(a):
 	var shoulder:=Vector3.UP*drive.hip_y(height)+trunk.y*drive.torso+side*drive.half_width
 	var line:=(tip-shoulder).limit_length(drive.radius)
 	var outside:=(side+Vector3.UP*.12).slide(line.normalized())
-	var key:=drive.touch(line,outside)
+	# Blend into the facing grip with the reach. Hold it through impact,
+	# then relax the wrist as the free hand takes the landing.
+	var key:=drive.touch(line,outside,contact_roll*(1.-smoothstep(.055,.38,t)))
 	var back:=key.hand_back()
 	# Near full extension the two arm segments can become collinear.
-	# Keep the elbow on the same side as the racket face turns upward.
+	# Keep the elbow on the same side as the wrist rolls.
 	a.skin_arm("R",a.down_axis(key.upper),Basis(back,-key.fore,back.cross(-key.fore)),outside)
 	var racket_basis:=Basis(key.shaft.cross(back),key.shaft,back)
 	a.orient("Grip",racket_basis*a.rest[a.bones["Grip"]].transposed())
