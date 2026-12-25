@@ -69,25 +69,26 @@ func close_feed(gap:float,depth:=0.):
 	game.plan()
 
 func shuffle_controls():
-	# A diagonal tap must commit exactly one adjustment.
+	# A single diagonal input must be combined before lift-off, then
+	# stay planted until another key press, even at the reach boundary.
 	for gap in [.0,.3,.9,1.5]:
 		close_feed(gap)
 		var start:Vector3=player.position
 		key(KEY_A)
 		key(KEY_DOWN)
 		var step=player.adjustment
-		key(KEY_A,false)
-		key(KEY_DOWN,false)
 		for i in 100:
 			game.tick(DT,DT)
 			check(player.covers(game.landing) and game.wrong_step==null,"shuffle left reach")
-			check(player.adjustment==step,"diagonal tap triggered another step")
+			check(player.adjustment==step,"held diagonal triggered another step")
 		var delta:Vector3=player.position-start
 		if gap==0.: check(delta.x<-.4 and delta.z>.2,"did not set behind the contact")
 		key(KEY_J)
 		key(KEY_J,false)
 		for i in 30: game.tick(DT,DT)
 		check(game.aim==0 and game.depth_aim==0,"shuffle leaked into aim")
+		key(KEY_A,false)
+		key(KEY_DOWN,false)
 	# A fresh key press can be buffered without redirecting an airborne foot.
 	close_feed(0.)
 	key(KEY_LEFT)
@@ -105,7 +106,6 @@ func one_step():
 		close_feed(.0,1.1 if code==KEY_W else 0.)
 		var origin:Vector3=player.position
 		key(code)
-		key(code,false)
 		var step=player.adjustment
 		var up:=[false,false]
 		var lifts:=[0,0]
@@ -114,7 +114,7 @@ func one_step():
 		var turn:=0.
 		for i in 130:
 			game.tick(DT,DT)
-			check(player.adjustment==step,"tap repeated "+char(code))
+			check(player.adjustment==step,"held input repeated "+char(code))
 			var line:Vector3=player.shoulder_position-player.rig.get_bone_global_pose(player.bones.ArmL).origin
 			var yaw:=atan2(line.z,line.x)
 			min_gap=minf(min_gap,shoe("L").distance_to(shoe("R")))
@@ -128,6 +128,7 @@ func one_step():
 				if i>60: check(ankle.distance_to(feet[j])<.002,"drift after landing")
 			if i==60: turn=yaw
 			if i>60: check(absf(angle_difference(turn,yaw))<.02,"re-turned after plant")
+		key(code,false)
 		check(min_gap>.19 and lifts.max()<=1,"colliding or repeated lifts "+char(code)+str(lifts))
 		check(player.position.distance_to(origin+step.offset)<.002,"missed planned base")
 		if code in [KEY_A,KEY_S]:
@@ -241,102 +242,12 @@ func close_stances():
 			else:
 				check(step.forward!=null and step.forward.progress>.99 and player.position.z<origin.z-.5,"missing forward recovery stride")
 
-func held_approach():
-	for gap in [0.,2.2]:
-		close_feed(gap)
-		key(KEY_D)
-		var target:Vector3=game.destination if gap>0. else player.position+player.adjustment.offset
-		var passed:=false
-		var stopped:=0
-		var reversed:=false
-		var changed:=false
-		var last:=shoe("R")
-		for i in 210:
-			var before:Vector3=player.position
-			var grip:Vector3=player.grip_position
-			var face:Vector3=player.absolute[player.bones.Head].x
-			game.movement(DT)
-			player.pose(DT)
-			var step=player.adjustment
-			var dx:float=player.position.x-before.x
-			if player.position.distance_to(target)<.002: passed=true
-			if step==null or not step.continuous: continue
-			check(passed,"held direction skipped first target")
-			check(grip.distance_to(player.grip_position)<.16,"guard snapped after plant")
-			check(face.angle_to(player.absolute[player.bones.Head].x)<deg_to_rad(16.),"gaze snapped after plant")
-			if not changed and player.position.x>target.x+.38:
-				key(KEY_D,false)
-				key(KEY_A)
-				changed=true
-			elif changed and dx<-.00001:
-				check(stopped>=5,"turned without both feet planted")
-				reversed=true
-			elif changed and absf(dx)<.00001 and maxf(shoe("R").y,shoe("L").y)<.115:
-				stopped+=1
-			if step.age>DT: check(last.distance_to(shoe("R"))<.105,"foot snapped on reversal")
-			last=shoe("R")
-			if reversed and player.position.x<target.x-.24: break
-		key(KEY_A,false)
-		check(changed and reversed and player.position.x<target.x-.24,"missing held travel or restart")
-		for i in 42: game.movement(DT); player.pose(DT)
-		var stop:Vector3=player.position
-		for i in 18: game.movement(DT); player.pose(DT)
-		check(player.position.is_equal_approx(stop),"continued after release")
-	# A change before reaching the original mark must finish the loaded
-	# step rather than drag the player all the way to the old intercept.
-	close_feed(2.7)
-	key(KEY_D)
-	for i in 34:
-		game.movement(DT)
-		player.pose(DT)
-	var at_turn:float=player.position.x
-	key(KEY_D,false)
-	key(KEY_A)
-	var furthest:=at_turn
-	var planted:=0
-	for i in 80:
-		var x:float=player.position.x
-		game.movement(DT)
-		player.pose(DT)
-		furthest=maxf(furthest,player.position.x)
-		if absf(x-player.position.x)<.00001 and maxf(shoe("R").y,shoe("L").y)<.115: planted+=1
-	check(planted>5 and furthest-at_turn<.45 and player.position.x<at_turn,"mid-route turn skipped braking")
-	key(KEY_A,false)
-	# Holding the original launch key must never turn a selected stroke.
-	close_feed(2.2)
-	key(KEY_D)
-	for i in 12: game.tick(DT,DT)
-	key(KEY_J)
-	for i in 45: game.tick(DT,DT)
-	check(is_zero_approx(game.aim) and game.on_route(),"launch steered the shot")
-	key(KEY_D,false)
-	key(KEY_J,false)
-	# Select a forehand while unwinding the backhand. The new chest
-	# target can move past the antipode of the old guard during the turn.
-	close_feed(0.)
-	key(KEY_D)
-	var selected:=false
-	for i in 340:
-		var step=player.adjustment
-		if not selected and step!=null and step.continuous and step.forward.progress>.19:
-			key(KEY_I)
-			key(KEY_I,false)
-			selected=true
-		var previous:Vector3=player.grip_position
-		game.tick(DT,DT)
-		if selected and player.stroke_time<-.16:
-			check(previous.distance_to(player.grip_position)<.16,"guard flipped on reselection")
-		if game.receiver==1 or game.phase!=game.PLAY: break
-	key(KEY_D,false)
-	check(selected and game.rally==1,"held step could not flow into the swing")
-
 func exercise():
 	game=load("res://main.tscn").instantiate()
 	root.add_child(game)
 	game.random.seed=12
 	player=game.players[0]
 	close_adjustments()
-	held_approach()
 	shuffle_controls()
 	one_step()
 	moving_contact()
@@ -400,11 +311,11 @@ func exercise():
 	player.position.z=game.landing.z-.24
 	game.plan()
 	key(KEY_D)
-	key(KEY_D,false)
 	for i in 80:
 		game.tick(DT)
 		check(player.covers(game.landing),"held direction escaped reach")
 	check(absf(player.position.x-game.landing.x-.8)<.01,"unnecessary backhand travel")
+	key(KEY_D,false)
 	check(game.planned_hand==-1 and game.locked_hand==0,"stale preview after moving")
 	key(KEY_I)
 	key(KEY_I,false)

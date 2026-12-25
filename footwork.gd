@@ -58,34 +58,9 @@ class Adjustment:
 	var right_step:=false
 	var malay:=false
 	var forward
-	var continuous:=false
-	var supported:=0.
-	var entry_hip:=Vector3.ZERO
-	var entry_gaze:=Basis.IDENTITY
-	var entry_guard
 	var path
 	var drive:=Vector3.ZERO
 	var counter:=0.
-
-	# Use the same stride planner as a held return without treating the
-	# incoming shuttle as a previous strike. Keep the visible plant and
-	# unwind the loaded backhand or round-the-head stance across the push.
-	func carry_from(a,axis:Vector3,crossing:bool,rate:float):
-		continuous=true
-		entry_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
-		from_hip=a.Footwork.yaw(-a.absolute[a.bones.Hip].z)
-		from_chest=a.Footwork.yaw(-a.absolute[a.bones.Chest].z)
-		entry_gaze=a.absolute[a.bones.Head]
-		entry_guard=a.Stroke.Chain.new(a.elbow_position-a.shoulder_position,
-				a.grip_position-a.elbow_position,a.sweet_spot-a.grip_position,a.last_twist)
-		forward=a.Recovery.new()
-		forward.axis=axis
-		forward.goal=origin
-		forward.crossing=crossing
-		forward.span=a.stride_scale()
-		forward.speed=minf(.56*rate,forward.span*a.max_step_hz*.5)
-		forward.shoes.assign(shoes)
-		forward.headings.assign(yaw_from)
 
 	static func manual_stride(a,crossing:bool)->float:
 		var scale:float=a.stride_scale()
@@ -166,7 +141,6 @@ class Adjustment:
 
 	func advance(a,dt:float):
 		if age>=duration:
-			supported+=dt
 			a.move_to(a.position,0.,dt)
 			return
 		if age==0. and dt>0.: duration=maxf(dt,roundf(duration/dt)*dt)

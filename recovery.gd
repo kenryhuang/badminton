@@ -10,8 +10,6 @@ var fast:=false
 var quick_chasse:=false
 var continuing:=false
 var held_time:=0.
-var support_time:=0.
-var push_age:=0.
 var relaxed:=false
 var active:=false
 var crossing:=false
@@ -58,7 +56,6 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	var carry:=extend and span>0.
 	var previous_speed:=speed
 	continuing=extend
-	support_time=0.
 	goal=mark
 	entry_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
 	origin=W.flat(a.position)
@@ -125,16 +122,6 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	settle=0.
 	interrupted=false
 	active=true
-
-# A direction change needs two planted shoes and a new push. The
-# braking clock above finishes the swing before this transfer starts.
-func ready_to_push(a,along:Vector3,dt:float)->bool:
-	var turn:=1.-clampf(axis.dot(along),-1.,1.)
-	if not interrupted and turn<.015: return true
-	var balance:=W.flat(a.weight_offset).length()
-	var wait:float=(.045+.044*turn+.08*balance)/clampf(a.braking_strength,.65,1.5)
-	support_time+=dt
-	return support_time>=wait
 
 static func stance(s:int)->Vector3:
 	return Vector3(HALF_STANCE*s,W.FLOOR,.13*s)
