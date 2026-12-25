@@ -312,6 +312,7 @@ var push_time:=0.
 var air_speed:=0.
 var air_brake:=.105
 var long_cross:=false
+var straight_retreat:=0.
 var rear_transfer:=0.
 # Includes the left support and the final right heel.
 var front_passes:=0
@@ -927,7 +928,14 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,_delay:float,eta:float,s
 	if net and length>=2.73*stride_scale:
 		pattern=CROSSOVER
 	if pattern in [CROSSOVER,CHASSE_CROSS]:
+		# Short or rushed straight retreats also need the side-on rear
+		# footprints. Keep the selected pattern and its original beat budget.
+		if rear_forehand and push<0:
+			straight_retreat=1.-smoothstep(.16,.50,absf(route.x))
+		var quick_rear:=not long_cross and straight_retreat>0.
+		if quick_rear: long_cross=true
 		plan_passes(a.crossover_length)
+		if quick_rear: beat_span=cross_stride
 		travel_limit=minf(speed,beat_span*a.max_step_hz)
 		run=length/travel_limit
 		spare=maxf(0.,available-run)
@@ -1351,14 +1359,22 @@ func passing_swing(s:int,first:Vector3,plant:Vector3,start:float,stop:float,lift
 	return foot-route*distance
 
 func rear_release(mark:float)->float:
-	return mark+minf((.045 if gather_finish else .14)*stride_scale,pass_length*.16)
+	# Release the right heel before the passing foot runs too far ahead.
+	# A long final stride already gives the right leg time to come through.
+	var hold:=.045 if gather_finish else .14
+	if straight_retreat>0.:
+		var closing:=mark>pad_mark+(passes-1)*pass_length
+		var early:=.125
+		if closing: early=clampf(.105*(3.2-pass_length/stride_scale)-.15*route.x,0.,hold)
+		hold-=straight_retreat*early
+	return mark+minf(hold*stride_scale,pass_length*.16)
 
 func rear_left_landing()->float:
 	return length-(.22*stride_scale if left_cross else .34)
 
 func rear_cross_stride(s:int,first:Vector3)->Vector3:
 	var lane:=-across(route)
-	var start:=pivot_release if left_cross else .23
+	var start:=pivot_release if left_cross else .23*(1.-straight_retreat)
 	if s<0:
 		if left_cross:
 			if distance<start: return pivot_start_foot(first)
@@ -1366,7 +1382,7 @@ func rear_cross_stride(s:int,first:Vector3)->Vector3:
 		else:
 			var gather:=route*pad_mark-lane*.123+Vector3.UP*FLOOR
 			start=.54
-			if distance<start: return rear_swing(s,first,gather,.075,gather_end(),.09)
+			if distance<start: return rear_swing(s,first,gather,.075+.035*straight_retreat,gather_end(),.09)
 			first=gather
 	for k in passes:
 		if s<0 and k==passes-1: break
@@ -1377,6 +1393,12 @@ func rear_cross_stride(s:int,first:Vector3)->Vector3:
 			var touch:=along-rear_lead()*(.38 if s<0 else 1.)
 			if s>0 and k==0:
 				if left_cross: return passing_foot(first,plant,touch)
+				if straight_retreat>0.:
+					# Open R as the split releases, ahead of the short L gather.
+					var u:=clampf(inverse_lerp(start,touch,distance),0.,1.)
+					var phase:=u+.10*straight_retreat*smoothstep(0.,.30,u)*(1.-smoothstep(.30,1.,u))
+					swing[1]=FootSwing.tuck(u)
+					return FootSwing.sample(first,plant,phase,.158,route,u)-route*distance
 				return rear_swing(s,first,plant,start,touch,.158)
 			return passing_swing(s,first,plant,start,touch,.15)
 		first=plant

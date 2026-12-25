@@ -147,6 +147,42 @@ func rear_pass(side:int,extra:float,dt:float):
 	var finish:Vector3=a.to_global(displayed("ShoeR"))-origin
 	check(finish.distance_to(w.route*w.length+W.REAR_STANCE)<.005,"shortened right plant"+label)
 
+func straight_pass(z:float,manual:bool):
+	g.reset()
+	g.assist=not manual
+	g.receiver=0
+	g.phase=g.PLAY
+	a.position=Vector3(0.,0.,z)
+	a.serving=false
+	a.pose(0.)
+	g.ball=F.shot(Vector3(0.,2.42,-4.85),F.CLEAR,-1,0.,0.,.66)
+	g.plan()
+	if manual: tap(KEY_S)
+	tap(KEY_J)
+	var w=a.footwork
+	var tag:=" straight retreat z=%.2f"%z
+	check(w.long_cross and not w.china_jump and absf(w.route.x)<.16,"missing side-on pass"+tag)
+	var origin:Vector3=a.position
+	var right_first:=false
+	var opening:=0.
+	var over:=0.
+	for frame in ceili(2./DT):
+		g.tick(DT,DT)
+		if w.distance<=0.: continue
+		var left:=displayed("ShoeL")
+		var right:=displayed("ShoeR")
+		var gap:float=(left-right).dot(w.route)
+		if w.distance<.11 and right.y>W.FLOOR+.004 and left.y<W.FLOOR+.003:
+			right_first=true
+		if w.distance<.54: check(gap<0.,"left gather led right"+tag)
+		if w.distance<w.cross_mark: opening=maxf(opening,-gap)
+		over=maxf(over,gap)
+		if w.distance>=w.length-.001: break
+	check(right_first and opening>.65,"missing right opening stride"+tag)
+	check(over>.03 and over<.16,"left foot overtake %.3f"%over+tag)
+	var finish:Vector3=a.to_global(displayed("ShoeR"))-origin
+	check(finish.distance_to(w.route*w.length+W.REAR_STANCE)<.005,"changed final plant"+tag)
+
 func exercise(wait:float,mode:int,jump:=false,height:=1.80):
 	feed(wait==0.,wait,height)
 	var w=a.footwork
@@ -240,6 +276,10 @@ func run():
 	g.random.seed=33
 	a=g.players[0]
 	smash_balance()
+	straight_pass(3.5,false)
+	straight_pass(3.,true)
+	straight_pass(1.56,false)
+	straight_pass(1.3,true)
 	for side in [-1,1]:
 		lateral_cross(side,1.9,DT)
 		lateral_cross(side,2.49,2.*DT)
