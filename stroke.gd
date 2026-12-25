@@ -9,6 +9,9 @@ const FOREARM=.345
 const ARM=UPPER+FOREARM
 const GUARD_LEAD=.43
 const GUARD_READY=.22
+const SMASH_GUARD=.25
+const SMASH_DROP=.225
+const SMASH_DRIVE=.1125
 const JUMP_SMASH_RELEASE=.1125
 # Player space, +X on the racket side. The elbow stays outside the hand.
 const GUARD_UPPER=Vector3(.88,-.47,.05)
@@ -203,6 +206,15 @@ static func forehand_impact(line:Vector3,clear:=0.)->Chain:
 	var fore:=axis.slide(normal).normalized().rotated(normal,-angle)
 	var upper:=fore.rotated(normal,-flare)*arm-normal*lead
 	return Chain.new(upper,fore,line-upper-fore*FOREARM,0.)
+
+# Use the full raised-guard interval in the air. The hand and forearm
+# rotate together fastest midway through the drop. Ease their shared
+# clock there and start the upward swing before the final 100 ms.
+static func smash_arm_time(t:float)->float:
+	if t>=-SMASH_DRIVE: return t*.10/SMASH_DRIVE
+	var u:=clampf((t+SMASH_DROP)/(SMASH_DROP-SMASH_DRIVE),0.,1.)
+	u+=.72*u*(1.-u)*(1.-2.*u)
+	return lerpf(-.19,-.10,u)
 
 # All overhead forehands use the same joint order, including jump smashes.
 static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:float,clear:=0.)->Chain:
@@ -570,13 +582,14 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 # then the forearm opens and the racket head trails behind the hand.
 static func takeoff(ready:Chain,weight:float,elapsed:float,t:float)->Chain:
 	var inward:=asin(.025)
-	var pitch:=Basis(Vector3.RIGHT,lerpf(carry_pitch(inward),SET_PITCH,smoothstep(-.36,-.22,t)))
+	var lift:=smoothstep(-.39,-SMASH_GUARD,t)
+	var pitch:=Basis(Vector3.RIGHT,lerpf(carry_pitch(inward),SET_PITCH,lift))
 	var low:=Chain.new(Vector3(.30,-.952,.05),Vector3(.26,.53,-.81),
 		pitch*Vector3.UP.rotated(Vector3.BACK,inward),-.30)
 	var phase:=elapsed/maxf(.20,elapsed-t)
 	var high:=raised_guard()
-	var rising:=blend(low,high,maxf(smoothstep(.06,.54,phase),smoothstep(-.34,-.22,t)),true)
-	rising.upper=low.upper.slerp(high.upper,smoothstep(-.118,.57,phase))
+	var rising:=blend(low,high,maxf(smoothstep(.06,.54,phase),lift),true)
+	rising.upper=low.upper.slerp(high.upper,maxf(smoothstep(-.118,.57,phase),smoothstep(-.40,-.165,t)))
 	return blend(ready,rising,weight,true)
 
 static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,kind:int,reach_early:=false)->Chain:

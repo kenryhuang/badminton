@@ -76,7 +76,10 @@ func check_overhead_turn(player,j:int):
 		var grip:=rig.get_bone_global_pose(player.bones["Grip"]).basis
 		check(absf(rad_to_deg(asin(grip.y.y))-60.)<1.,"early overhead guard elevation")
 		check_grip(player,grip)
-	if j in [-26,-25,-24,-23]:
+	# A jump completes the raised guard 30 ms sooner so the racket
+	# can start dropping while the player is still rising.
+	var guard_frames:=[-30,-29,-28,-27] if player.position.y>0. else [-26,-25,-24,-23]
+	if j in guard_frames:
 		var grip:=rig.get_bone_global_pose(player.bones["Grip"]).basis
 		var pitch:=rad_to_deg(atan2(-grip.y.z,grip.y.y))
 		check(absf(pitch-15.)<.5,"overhead racket pitch")

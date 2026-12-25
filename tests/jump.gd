@@ -132,8 +132,14 @@ func check_early_smash():
 	var lift:float=g.meet-sqrt(2.*g.jump_height/g.JUMP_G)
 	var axes:Array[Vector3]=[]
 	var gap:=0.
+	var windup_gap:=0.
+	var previous:Vector3
 	for j in 650:
 		g.tick(F.DT,F.DT)
+		var shown:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+		if a.stroke_time>=-.225 and a.stroke_time<-.10:
+			windup_gap=maxf(windup_gap,rad_to_deg(previous.angle_to(shown)))
+		previous=shown
 		if g.ball.elapsed>lift+F.DT and not g.rally:
 			check(a.position.y>0.,"late takeoff after early order")
 		if a.stroke_time>=-.100001:
@@ -144,6 +150,7 @@ func check_early_smash():
 		if g.rally: break
 	key(KEY_I,false)
 	check(g.last_jump and axes.size()==25 and axes.front().y<-.8,"incomplete drop to contact")
+	check(windup_gap<11.,"skipped a phase of the airborne drop: %.1f degrees per tick"%windup_gap)
 	check(gap<38.,"jump smash skipped through upward swing: %.1f degrees per frame"%gap)
 	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"early smash missed shuttle")
 
@@ -169,7 +176,9 @@ func check_smash_window():
 		var label:=" (input tick %d)"%wait
 		check(g.jump_order==(wait<110),"wrong jump fallback"+label)
 		if g.jump_order:
-			var load:float=g.meet-g.ball.elapsed-sqrt(2.*g.jump_height/g.JUMP_G)
+			var rise:=sqrt(2.*g.jump_height/g.JUMP_G)
+			var load:float=g.meet-g.ball.elapsed-rise
+			check(rise>=a.Stroke.SMASH_GUARD and g.meet-rise>=g.descent_at-F.DT,"takeoff before descent or too short"+label)
 			check(load>=-a.LOAD_START,"cut into takeoff load"+label)
 			check(g.jump_height>.55 if wait==0 else g.jump_height<.40,"jump height ignored time left"+label)
 		var axes:Array[Vector3]=[]
@@ -201,6 +210,9 @@ func check_smash_window():
 		if wait==222:
 			# The last reachable overhead is too low to wait another 80 ms.
 			check(a.struck_kind==F.SMASH and g.start.y<2.1,"lost quick standing return")
+			var low:=1.
+			for axis in axes: low=minf(low,axis.y)
+			check(axes.front().y>.5 and low<-.8 and axes.back().y>.5,"late smash skipped guard or drop")
 			continue
 		check(axes.size()>=46,"cut off elbow lead"+label)
 		if axes.size()<46: continue

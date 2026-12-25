@@ -74,7 +74,12 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	# striker uses the faster return, after the normal support delay.
 	quick_chasse=manual and (fast or a.struck_kind==F.DRIVE)
 	var urgent:=fast or remaining<.35
-	if not carry: crossing=easy and distance>1.1
+	# Coming out of the left rear or left sideline, open the racket
+	# foot toward base and gather the left. Keep the shot's return pace.
+	var rightward:=delta.x>.001 and (delta.z<=.001 or W.is_lateral(delta.x,delta.z))
+	if not carry:
+		crossing=easy and distance>1.1 and not rightward
+		if rightward and axis.x>.28: lead=1
 	# Keep the left support down while the racket foot finishes
 	# landing on a short first crossover after a grounded clear.
 	if crossing and not extend and lead==1 and a.footwork.exchange and a.landing_span==0.:

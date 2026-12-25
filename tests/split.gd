@@ -202,8 +202,13 @@ func check_high_guard(b,label:String):
 			check(grip.basis.z.z>.68,"sideways guard did not turn to net"+label)
 			check(hand.x.dot(grip.basis.z)>.999,"palm separated from strings"+label)
 			check(hand.y.slide(grip.basis.y).normalized().dot(-grip.basis.x)>.999,"thumb web slipped"+label)
-	elif b.time_to>=.19 and b.time_to<=.22:
-		check(absf(rad_to_deg(atan2(-grip.basis.y.z,grip.basis.y.y))-15.)<.5,"late guard pitch"+label)
+	else:
+		# The airborne smash starts dropping before the standing stroke.
+		var jumping:bool=b.kind==game.F.SMASH and b.position.y>0.
+		var ready:float=b.Stroke.SMASH_GUARD if jumping else b.Stroke.GUARD_READY
+		var drop:float=b.Stroke.SMASH_DROP if jumping else b.SWING_LEAD
+		if b.time_to>=drop and b.time_to<=ready:
+			check(absf(rad_to_deg(atan2(-grip.basis.y.z,grip.basis.y.y))-15.)<.5,"late guard pitch"+label)
 
 func approach(i:int,radius:float,dt:float):
 	a.reach_radius=radius
@@ -657,6 +662,7 @@ func pivot_check(number:int,nearby:bool,dt:float):
 	var right_air:=false
 	var first_leg:=Vector3.ZERO
 	var swing_arc:=0.
+	var leftward:=0.
 	for frame in ceili(.7/dt):
 		game.tick(dt,dt)
 		if w.age<w.split_time or w.distance<w.pad_end: continue
@@ -673,6 +679,8 @@ func pivot_check(number:int,nearby:bool,dt:float):
 			orbit=radial
 			first_leg=leg
 		swing_arc=maxf(swing_arc,first_leg.angle_to(leg))
+		if w.distance<=w.pivot_end:
+			leftward=maxf(leftward,first_leg.x-leg.x)
 		check(toe.distance_to(anchor)<.003,"left forefoot drift"+label)
 		turned=maxf(turned,bearing-start_yaw)
 		arc=maxf(arc,orbit.angle_to(radial))
@@ -682,6 +690,8 @@ func pivot_check(number:int,nearby:bool,dt:float):
 		if nearby and w.distance>=w.length-.001: break
 	check(right_air and turned>deg_to_rad(48.) and arc>deg_to_rad(45.),"missing loaded pivot"+label)
 	check(swing_arc>deg_to_rad(52.),"right foot did not sweep around the left"+label)
+	if not nearby:
+		check(leftward>.20 and start_yaw+turned>deg_to_rad(85.),"pivot went straight back"+label)
 	check(rebound>.065,"no rebound off the left leg"+label)
 
 func attacking_clear(auto_move:bool,position:Vector3):

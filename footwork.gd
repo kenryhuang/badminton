@@ -227,6 +227,7 @@ var pivot_delay:=0.
 var pivot_duration:=0.
 var pivot_weight:=0.
 var pivot_hip:=Vector3.ZERO
+var pivot_angle:=0.
 var travelled:=Vector3.ZERO
 var push:=0
 var split_only:=false
@@ -1101,6 +1102,7 @@ func sideways_stride(s:int,first:Vector3)->Vector3:
 	var lead:=s!=push
 	var lane:=across(route)*(-push)
 	var side:=(-.184 if lead else .202)*lane
+	if push<0 and lead: side-=.045*lane
 	var start:=0. if lead else .11*stride_scale
 	if side_pad>0.:
 		var gather:=route*(side_pad+(.14 if lead else -.16))+side+Vector3.UP*FLOOR
@@ -1111,7 +1113,8 @@ func sideways_stride(s:int,first:Vector3)->Vector3:
 		start=release
 	for k in side_pairs:
 		var beat:=side_pad+(2*k+1)*side_beat
-		var mark:=beat if lead else beat+minf(.64*side_beat,.67*stride_scale)
+		var pass_span:=.53 if push<0 else .64
+		var mark:=beat if lead else beat+minf(pass_span*side_beat,.67*stride_scale)
 		var plant:=route*mark+side+Vector3.UP*FLOOR
 		var stop:=mark-(.23 if lead else .025)*side_beat
 		var release:=mark+(.08 if lead else .16)*side_beat
@@ -1124,6 +1127,10 @@ func sideways_stride(s:int,first:Vector3)->Vector3:
 
 func side_swing(s:int,first:Vector3,goal:Vector3,start:float,stop:float,reopen:bool)->Vector3:
 	var u:=clampf(inverse_lerp(start,stop,distance),0.,1.)
+	# The racket foot opens into the same advancing stride as a
+	# forecourt run. Let the trailing heel clear behind it.
+	if push<0 and s>0 and not reopen:
+		return swing_foot(s,first,goal,u,.13,route)-route*distance
 	# As the trailing foot takes the load, the outside knee has already
 	# begun to open. Let the trailing heel settle a little earlier.
 	var trail:=s==push
@@ -1213,13 +1220,18 @@ func rear_swing(s:int,from:Vector3,to:Vector3,start:float,stop:float,lift:float)
 # Store the ball of the left foot in court space relative to the split.
 # A nearby shuttle only needs the right shoe to change footprints.
 func plan_left_pivot():
+	# Use the diagonal of the incoming shuttle as well as the stance
+	# mark, which can be almost straight back on a round-the-head shot.
+	var diagonal:=direction.lerp(route,.55)
+	pivot_angle=clampf(atan2(-diagonal.x,maxf(.01,diagonal.z)),0.,.84)
 	var bearing:=clampf(yaw(direction),-1.24,1.24)*.80+.22
 	pivot_toe=split_foot(-1)+BALL_OF_FOOT.rotated(Vector3.UP,bearing)
 	var span:=flat(route*length-pivot_ankle())
 	fixed_left=length<=.84*stride_scale and span.length()<.48
 	if not fixed_left:
 		pad_end=minf(.216*stride_scale,length*.24)
-		pivot_toe+=route*minf(.136*stride_scale,length*.15)
+		var pad:=Vector3.BACK.rotated(Vector3.UP,-pivot_angle)
+		pivot_toe+=pad*minf(.136*stride_scale,length*.15)
 	pivot_end=minf(.63*stride_scale,length*(.84 if fixed_left else .59))
 	pivot_release=minf(.72*stride_scale,length*.64)
 
@@ -1284,9 +1296,10 @@ func pivot_right(first:Vector3,plant:Vector3,stop:float,lift:float,compact:=fals
 		foot=flat(pivot_toe)+arc+Vector3.UP*foot.y
 	else:
 		var angle:=smoothstep(start,pivot_end*1.34,distance)
-		var radial:=flat(first-pivot_toe).rotated(Vector3.UP,-1.91*angle)
+		var radial:=flat(first-pivot_toe).rotated(Vector3.UP,-(1.91+pivot_angle)*angle)
 		var gather:=smoothstep(start,pivot_end,distance)
-		var arc:=pivot_toe+radial*lerpf(1.,.51,gather)
+		var tuck:=smoothstep(start,pivot_end*.77,distance)
+		var arc:=pivot_toe+radial*lerpf(1.,.51,lerpf(gather,tuck,pivot_angle))
 		arc.y=foot.y
 		foot=arc.lerp(foot,smoothstep(pivot_end*.68,minf(stop,pivot_end*1.84),distance))
 		var peak:=minf(stop*.60,pivot_end*.98)
@@ -1305,7 +1318,7 @@ func passing_foot(first:Vector3,plant:Vector3,stop:float)->Vector3:
 	elif u>1.-ease_out: t-=.5*pow(u-1.+ease_out,2.)/ease_out
 	t/=1.-.5*(ease_in+ease_out)
 	var arm:=first.distance_to(plant)*.35
-	var foot:=first.bezier_interpolate(first+Vector3.BACK.slerp(route,.68)*arm,plant-route*arm,plant,t)
+	var foot:=first.bezier_interpolate(first+route*arm,plant-route*arm,plant,t)
 	swing[1]=smoothstep(0.,.34,u)*(1.-smoothstep(.34,.87,u))
 	foot.y+=.169*smoothstep(.0,.33,u)*(1.-smoothstep(.33,1.,u))
 	return foot-travelled
@@ -1467,7 +1480,8 @@ func set_rear_feet(remaining:Vector3):
 	finish=load_in*p
 
 func overhead_foot(s:int,first:Vector3)->Vector3:
-	var goal:=route*length+Vector3(s*.21,FLOOR,s*.218)
+	var stance:=Vector3(s*.21,FLOOR,s*.218).rotated(Vector3.UP,-pivot_angle*.76)
+	var goal:=route*length+stance
 	if s>0: return pivot_right(first,goal,length-.015,.16)
 	if fixed_left or distance<pivot_release: return pivot_start_foot(first)
 	return rear_swing(s,pivot_ankle(),goal,pivot_release,length-.075,.112)
@@ -1497,7 +1511,7 @@ func pivot_motion():
 	shoulder_turn=smoothstep(.14,1.26,distance/pivot_end)
 	var press:=smoothstep(.0,.40,u)
 	var extend:=smoothstep(.36,1.,u)
-	var radius:=Vector3(.31,0,-.146).rotated(Vector3.UP,-1.69*smoothstep(.24,1.14,u))
+	var radius:=Vector3(.31,0,-.146).rotated(Vector3.UP,-(1.69+.62*pivot_angle)*smoothstep(.24,1.14,u))
 	radius*=1.-.13*smoothstep(.26,.68,u)
 	pivot_hip=flat(pivot_toe-travelled)+radius
 	pivot_hip.y=.751-.061*press+.117*extend
@@ -1511,7 +1525,7 @@ func retreat_heading(i:int,opening:float,until:float):
 	var split_yaw:=facing*.36-.22 if right else facing*.80+.22
 	var toe:=lerp_angle(start_angle[i],split_yaw,opening)
 	if right:
-		toe=lerp_angle(toe,-1.46,smoothstep(pad_end*.82,minf(pivot_end*1.23,length*.87),distance))
+		toe=lerp_angle(toe,-1.46-.40*pivot_angle,smoothstep(pad_end*.82,minf(pivot_end*1.23,length*.87),distance))
 	else:
 		if not fixed_left: toe=lerp_angle(toe,.0,smoothstep(.0,pad_end,distance))
 		var swivel:=smoothstep(pad_end,pivot_end,distance)
@@ -1914,12 +1928,17 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			if cycle>1. and cycle<1.74: step=inverse_lerp(1.,1.74,cycle)
 			var load_side:=cos(TAU*step)
 			takeoff=traveling*(-.041-.019*load_side)
+			if push<0: takeoff-=.025*traveling*(1.-finish)
 			var passing:=smoothstep(.52,1.15,cycle)*(1.-smoothstep(1.46,2.,cycle)) if phase<side_pairs*2 else 0.
 			for i in 2:
 				var lead:=2*i-1!=push
 				var open:=smoothstep(0. if lead else .11*stride_scale,.46*stride_scale,distance)
-				angles[i]=lerp_angle(angles[i],push*(.44 if lead else -.16),open)
-				knee_yaw[i]=angles[i]+(.06+.18*passing)*open*(1.-2*i)
+				if push<0:
+					angles[i]=lerp_angle(angles[i],-.52 if lead else -.08,open)
+					knee_yaw[i]=angles[i]+(-.16 if lead else .055+.16*passing)*open
+				else:
+					angles[i]=lerp_angle(angles[i],push*(.44 if lead else -.16),open)
+					knee_yaw[i]=angles[i]+(.06+.18*passing)*open*(1.-2*i)
 		if side_reach>0.:
 			var progress:=clampf(distance/length,0.,1.)
 			side_load=side_reach*smoothstep(.24,.97,progress)

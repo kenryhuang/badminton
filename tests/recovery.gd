@@ -97,7 +97,7 @@ func sample(x:int,z:int,kind:int)->float:
 	check(a.position.distance_to(mark)<.005,"failed to settle")
 	if x: check(absf(shoe("ShoeR" if x<0 else "ShoeL").x)<.035,"inside shoe missed line")
 	if z==0:
-		check(crossed==(kind==F.CLEAR),"wrong foot order "+F.NAMES[kind])
+		check(crossed==(x>0 and kind==F.CLEAR),"wrong foot order "+F.NAMES[kind])
 		print(F.NAMES[kind]," first ",first," peak ",peak," right swings ",plants)
 	return peak
 
@@ -195,6 +195,30 @@ func held_return(kind:int,code:int,reply:bool,practice:bool):
 		check(g.on_route(),"fresh start blocked")
 	g.multi=null
 	g.split_only=false
+
+func rightward_chasse():
+	for z in [0.,1.9]:
+		for kind in [F.CLEAR,F.LIFT]:
+			for manual in [false,true]:
+				send(g.BASE_MARK+Vector3(-2.32,0.,z),kind,not manual)
+				if manual:
+					key(KEY_D)
+					key(KEY_D,false)
+				var opening:=0.
+				var follow:=0.
+				var r=a.recovery
+				for i in 600:
+					g.movement(DT)
+					a.pose(DT)
+					if not r.active: continue
+					check(not r.crossing and r.lead==1,"left court return must open right")
+					var left:=visible_bone("ShoeL")
+					var right:=visible_bone("ShoeR")
+					check(right.x>left.x+.10,"left ankle passed right during chasse")
+					if r.progress<.65: opening=maxf(opening,right.y)
+					if r.progress>.43: follow=maxf(follow,left.y)
+				check(opening>.14 and follow>.14,"missing push or gather")
+				check(a.position.distance_to(g.return_mark)<.005,"rightward chasse missed target")
 
 func diagonal_pass(side:int):
 	send(g.BASE_MARK+Vector3(-side*2.,0.,2.),F.CLEAR)
@@ -326,8 +350,9 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	rightward_chasse()
+	rear_pass(-1)
 	for side in [-1,1]:
-		rear_pass(side)
 		diagonal_pass(side)
 		for z in [0,2,-2]:
 			for kind in [F.DROP,F.SMASH]:

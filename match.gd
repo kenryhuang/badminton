@@ -161,6 +161,7 @@ const JUMP_G=Athlete.JUMP_G
 @export_range(.25,1.20,.01) var player_step_ratio:=1.0
 var high_points:Array=[]
 var smash_points:Array=[]
+var descent_at:=0.
 var rear_points:Array=[]
 var jump_order:=false
 var close_jump:=false
@@ -847,8 +848,12 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		elif moving and not a.footwork.planted and a.footwork.age<a.footwork.drive_start+a.footwork.lead_time:
 			heading=a.footwork.route
 		if not heading.is_zero_approx() and (heading.x<.18 or heading.z<.05): return []
+	var attack:=player_jump and slot==4
 	var samples:=high_points if jumping else candidates
 	var target_height:float=(2.74 if jumping else 2.32)+height_delta(index)
+	if attack:
+		samples=smash_points
+		target_height=jump_base(0)+.54
 	if close_split!=null or straight: samples=rear_points
 	if opening_jump: target_height=rear_jump_height(a)
 	var best:=[]
@@ -892,7 +897,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 			if close_split!=null: split=close_split.split_time
 			var height:=p.y-jump_base(index)
 			var rise:=sqrt(2.*height/JUMP_G)
-			if player_jump and slot==4 and (rise<Stroke.GUARD_READY or eta<Stroke.GUARD_LEAD): continue
+			if attack and not smash_launch_fits(sample[2],rise): continue
 			var push:=eta-split-rise
 			var limit:float=a.step_limit() if opening_jump else 1.62
 			if push<.115 or (push>1.18 and not opening_jump) or span>limit: continue
@@ -2189,6 +2194,7 @@ func plan(incoming_kind:=-1):
 	high_points.clear()
 	smash_points.clear()
 	rear_points.clear()
+	descent_at=INF
 	var samples=[]
 	var step:=0
 	var clear_ceiling:=NORMAL_REACH+height_delta(0)
@@ -2198,6 +2204,7 @@ func plan(incoming_kind:=-1):
 	while not (ghost.landed or ghost.hit_net) and ghost.elapsed<5:
 		ghost.step()
 		step+=1
+		if ghost.v.y<=0. and descent_at==INF: descent_at=ghost.elapsed
 		# A grounded clear can meet the descending shuttle between two
 		# ordinary 60 Hz samples. Keep the actual last few reachable ticks.
 		if receiver==0 and ghost.v.y<0. and ghost.p.z>=2.18:
@@ -2356,7 +2363,15 @@ func rear_jump_spacing(local:Vector3,spacing:Vector3)->Vector3:
 # descending sample relative to the current feet, including any adjustment.
 func rear_jump_height(a)->float:
 	var fraction:=smoothstep(Athlete.INNER_RADIUS,a.reach_radius,rear_gap.length())
-	return jump_base(0)+lerpf(.31,.45,fraction)+.06*smoothstep(4.,7.,apex)
+	var extra:=.09 if slot==4 else 0.
+	return jump_base(0)+lerpf(.31,.45,fraction)+(.06+extra)*smoothstep(4.,7.,apex)
+
+# Work back from an actual descending contact, never from the floor mark.
+# An early order on a very high clear still has to wait for the shuttle
+# to come within one ascent of the player's highest contact.
+func smash_launch_fits(contact:float,rise:float)->bool:
+	return rise>=Stroke.SMASH_GUARD and contact-rise>=descent_at-F.DT \
+		and contact-ball.elapsed-delay>=Stroke.GUARD_LEAD
 
 func close_rear_spacing(local:Vector3,side:int)->Vector3:
 	var fraction:=smoothstep(Athlete.INNER_RADIUS,players[0].reach_radius,rear_gap.length())
@@ -2375,13 +2390,13 @@ func malay_jump_sample(a,w)->Array:
 	var target:=rear_jump_height(a)-jump_base(0)
 	var best:=[]
 	var error:=INF
-	for sample in (rear_points if close_ball else high_points):
+	for sample in (rear_points if close_ball else (smash_points if slot==4 else high_points)):
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-ball.elapsed-delay
 		var height:=p.y-jump_base(0)
 		if sample[2]>=meet or sample[2]<earliest_hit or absf(height-target)>=error: continue
 		var rise:=sqrt(2.*height/JUMP_G)
-		if slot==4 and (rise<Stroke.GUARD_READY or eta<Stroke.GUARD_LEAD): continue
+		if slot==4 and not smash_launch_fits(sample[2],rise): continue
 		var local:=Athlete.Footwork.flat(a.to_local(p))
 		if p.z<2.18: continue
 		var spacing:Vector3
@@ -2464,6 +2479,7 @@ func jump_window()->Dictionary:
 		var p:Vector3=sample[0]
 		var eta:float=sample[2]-ball.elapsed-delay
 		var rise:=sqrt(2.0*(p.y-jump_base(0))/JUMP_G)
+		if slot==4 and not smash_launch_fits(sample[2],rise): continue
 		var remaining:=eta-rise-load_time
 		if remaining<0. or sample[2]>=meet or sample[2]<earliest_hit: continue
 		var mark:Vector3=destination if fixed else stance_mark(p,locked_hand,1)
@@ -2490,10 +2506,11 @@ func jump_window()->Dictionary:
 			if remaining<0.:
 				window.reason="来不及转身"
 				continue
-		# Prefer height without forcing a deep backward or wide reach.
+		# The first feasible smash sample gives the earliest takeoff.
+		# Still scan later points for the end of the input window.
 		var offset:=Athlete.Footwork.flat(p-(a.position if stationary else mark))
 		var cost:float=-p.y+.36*maxf(0.,offset.z)+.14*absf(offset.x-.47)
-		if cost<best:
+		if window.sample.is_empty() or (not forehand_smash and cost<best):
 			window.sample=sample
 			best=cost
 		window.remaining=maxf(window.remaining,remaining)
@@ -2812,11 +2829,14 @@ func drive_contact(index:int)->Array:
 # lead. Keep the quick return if the shuttle would fall below the stroke.
 func late_smash_contact(first:Array)->Array:
 	if slot!=4 or locked_hand!=FOREHAND or F.choose(slot,first[0],first[1])!=F.SMASH: return first
+	var last:=first
 	for sample in candidates:
-		if sample[2]-ball.elapsed-delay<Athlete.SWING_LEAD: continue
+		if sample[2]<=first[2]: continue
 		if F.choose(slot,sample[0],sample[1])!=F.SMASH: break
-		if timing_reachable(sample): return sample
-	return first
+		if not timing_reachable(sample): continue
+		last=sample
+		if sample[2]-ball.elapsed-delay>=Athlete.SWING_LEAD: break
+	return last
 
 # Keep the approach and its plant. For a net touch, let a high shuttle
 # descend to a bent-arm contact instead of taking the first overhead.

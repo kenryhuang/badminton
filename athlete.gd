@@ -98,6 +98,7 @@ var high:=false
 var swing:=0.0
 var approaching:=false
 var time_to:=1.0
+var smash_lead:=SWING_LEAD
 var target:=Vector3.ZERO
 var kind:=F.CLEAR
 var effort:=.5
@@ -294,6 +295,7 @@ func reset_motion():
 	landing_span=0.
 	split_stance=0.
 	time_to=1.0
+	smash_lead=SWING_LEAD
 	effort=.5
 	kind=F.CLEAR
 	hit=Vector3.ZERO
@@ -407,6 +409,10 @@ func lateral_drive(p:Vector3)->bool:
 func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool,outgoing:=Vector3.ZERO):
 	missed_reach=false
 	var choose_drive:=not approaching or time_to>=.19 or kind!=shot or hand!=h
+	if shot==F.SMASH and (not approaching or kind!=shot or hand!=h):
+		# Remember the actual window on a last-moment standing smash.
+		# Keep the contact deadline fixed as the clock counts down.
+		smash_lead=clampf(until,.001,SWING_LEAD)
 	planned_direction=global_basis.inverse()*outgoing.normalized()
 	hand=h
 	approaching=true
@@ -885,6 +891,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	# both sides of impact. Grounded kills still use the compact stroke.
 	if shot==F.KILL and h>0 and (landing_span>0. if follow else jump_planned):
 		shot=F.SMASH
+	if not follow and approaching and shot==F.SMASH and not jump_planned and not jump_active and -t<=smash_lead and smash_lead<SWING_LEAD:
+		t*=SWING_LEAD/smash_lead
 	var high_clear:=shot==F.CLEAR
 	# Remember the high clear before mapping the shared overhead phases.
 	if shot==F.FLAT_CLEAR: shot=F.CLEAR
@@ -1264,7 +1272,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if footwork.lateral_pass and not footwork.struck and not footwork.china_jump:
 			# Carry one small turn into the travel, through both footfalls.
 			var carry:=smoothstep(.0,.72,footwork.distance)*foot_mix*(1.-drive)
-			pelvis_yaw-=.085*footwork.push*carry
+			pelvis_yaw-=.085*carry
 			hip.x-=.027*footwork.push*carry
 		# Tip the spine into the net pickup as the feet open. The lunge
 		# and striking pose take over without shifting either ankle.
@@ -1282,6 +1290,12 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 				shoulder_angle=lerpf(85.,80.,footwork.finish)
 				sway*=.52
 			if footwork.left_pivot:
+				# Follow the pad diagonally over the left forefoot. Ease
+				# into the normal overhead stance before the swing.
+				var settle_pivot:=smoothstep(footwork.pivot_end,footwork.length,footwork.distance)
+				var diagonal:=rad_to_deg(footwork.pivot_angle)*(1.-settle_pivot)
+				hip_angle+=minf(36.,diagonal*1.25)
+				shoulder_angle+=minf(90.-shoulder_angle,diagonal*.72)
 				# Hold the loaded stance until the stroke unwinds it once.
 				var pivot_mix:=foot_mix*footwork.pivot_weight
 				var rise:=.084 if footwork.left_cross else .043
@@ -1742,7 +1756,10 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# has its own low-arm preparation during the take-off.
 		if (adjusting or travelling or set_smash) and not footwork.china_jump:
 			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
-		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift),draw)
+		var guard_time:=t+.064*windup_load*lift*(1.-lift)
+		if smash and (jump_planned or taking_off):
+			guard_time+=(Stroke.SMASH_GUARD-Stroke.GUARD_READY)*smoothstep(-Stroke.GUARD_LEAD,-Stroke.SMASH_GUARD,t)
+		ready=Stroke.high_guard(ready,carry,guard_time,draw)
 	if step_guard>0. and t<-Stroke.GUARD_READY:
 		# Raise from the carrying pose only once, including when the
 		# shot is selected after the feet have already settled.
@@ -1759,7 +1776,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
 	var arm_time:=t
-	if setting and t<-.10:
+	if setting and smash_air>0.:
+		arm_time=Stroke.smash_arm_time(t)
+	elif setting and t<-.10:
 		var fold:=smoothstep(-.19,-.10,t)
 		arm_time+=.016*windup_load*fold*(1.-fold)
 	if high_serve and serve_mix>0.:
