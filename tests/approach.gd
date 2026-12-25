@@ -105,6 +105,11 @@ func rear_pass(side:int,extra:float,dt:float):
 	var trough:=1.
 	var rebound:=0.
 	var overtake:=0.
+	var width:=0.
+	var clearance:=INF
+	var lane:=W.across(w.route)
+	var head_min:=INF
+	var head_max:=-INF
 	var heel:=0.
 	var origin:Vector3=a.position
 	for frame in ceili(2./dt):
@@ -113,7 +118,18 @@ func rear_pass(side:int,extra:float,dt:float):
 		var left:=displayed("ShoeL")
 		var right:=displayed("ShoeR")
 		var hip:=displayed("Hip").y
-		overtake=maxf(overtake,(left-right).dot(w.route))
+		# Measure across the line of travel at the pass, not at the
+		# intentionally wider stance for the overhead shot.
+		var lead:float=(left-right).dot(w.route)
+		if lead>overtake:
+			overtake=lead
+			width=absf((left-right).dot(lane))
+		var near:=Geometry3D.get_closest_points_between_segments(left,displayed("CalfL"),right,displayed("CalfR"))
+		clearance=minf(clearance,near[0].distance_to(near[1]))
+		if w.finish<.30:
+			var head:=displayed("Head").dot(lane)
+			head_min=minf(head_min,head)
+			head_max=maxf(head_max,head)
 		if w.distance<w.cross_mark-w.rear_lead(): peak=maxf(peak,hip)
 		elif w.distance<w.rear_release(w.cross_mark):
 			var toe:Vector3=a.to_global(displayed("ToeR"))
@@ -123,7 +139,10 @@ func rear_pass(side:int,extra:float,dt:float):
 			trough=minf(trough,hip)
 		else: rebound=maxf(rebound,hip)
 		if w.distance>=w.length-.001: break
-	check(overtake>.14 and overtake<.36,"rear overtake %.3f"%overtake+label)
+	check(overtake>.14 and overtake<.30,"rear overtake %.3f"%overtake+label)
+	check(width>.18 and width<.32 and clearance>.09,"rear lane or shin clearance "+str([width,clearance])+label)
+	check(head_max-head_min<.055 and maxf(peak,rebound)-trough<.07,"excessive upper body movement"+label)
+	check(trough>.81 and peak<.94,"sitting or locking the hips during the passing stride"+label)
 	check(heel>.012 and minf(peak,rebound)>trough+.045,"missing heel release or load"+label)
 	var finish:Vector3=a.to_global(displayed("ShoeR"))-origin
 	check(finish.distance_to(w.route*w.length+W.REAR_STANCE)<.005,"shortened right plant"+label)

@@ -1316,13 +1316,13 @@ func passing_foot(first:Vector3,plant:Vector3,stop:float)->Vector3:
 	elif u>1.-ease_out: t-=.5*pow(u-1.+ease_out,2.)/ease_out
 	t/=1.-.5*(ease_in+ease_out)
 	var arm:=first.distance_to(plant)*.35
-	var foot:=first.bezier_interpolate(first+Vector3.BACK.slerp(route,.22)*arm,plant-route*arm,plant,t)
+	var foot:=first.bezier_interpolate(first+Vector3.BACK.slerp(route,.68)*arm,plant-route*arm,plant,t)
 	swing[1]=smoothstep(0.,.34,u)*(1.-smoothstep(.34,.87,u))
 	foot.y+=.169*smoothstep(.0,.33,u)*(1.-smoothstep(.33,1.,u))
 	return foot-travelled
 
 # Both rear approaches pass from left support to right and back. Keep the
-# original footprints and clock. Fold the passing shin under the pelvis
+# longitudinal footprints and clock. Fold the passing shin under the pelvis
 # until the right heel releases, then let the right foot open out early.
 func passing_swing(s:int,first:Vector3,plant:Vector3,start:float,stop:float,lift:float,closing_stride:=false)->Vector3:
 	var u:=clampf(inverse_lerp(start,stop,distance),0.,1.)
@@ -1330,26 +1330,31 @@ func passing_swing(s:int,first:Vector3,plant:Vector3,start:float,stop:float,lift
 	var phase:=u
 	if s<0:
 		var fold:=smoothstep(.08,.64,u)*(1.-smoothstep(.64,1.,u))
-		var lag:=.091 if left_cross else lerpf(.066,.043,smoothstep(2.65,3.5,pass_length/stride_scale))
+		var lag:=.084
+		if left_cross and not gather_finish: lag=.119
+		elif long_cross: lag+=.028*(1.-smoothstep(.0,.43,route.x))
 		phase-=lag*fold
 	else:
 		# On a repeated pass the next right plant is a full stride
 		# away. Bring the heel through sooner than on the closing step.
-		var advance:=.047 if closing_stride else .174
+		var advance:=.21
+		if closing_stride: advance=.047 if gather_finish else .066
 		phase+=advance*smoothstep(0.,.36,u)*(1.-smoothstep(.36,1.,u))
 	var i:=1 if s>0 else 0
 	swing[i]=FootSwing.tuck(u)
 	var foot:=FootSwing.sample(first,plant,phase,lift,route,u)
-	# Clear the support ankle behind it. Keep both endpoints stationary.
-	var arc:=sin(PI*u)
-	var clearance:=.115 if s>0 else -.082
-	if left_cross: clearance=s*.04
-	elif s>0: clearance+=.052*smoothstep(.50,.78,route.x)
-	foot+=lane*clearance*arc*arc
+	# Pass close to the support ankle along the retreat line. Open to the
+	# wider hitting stance only after the two shoes have cleared each other.
+	var through:=smoothstep(.0,.18,u)*(1.-smoothstep(.71,1.,u))
+	var width:=.108+.044*smoothstep(.30,.72,route.x)
+	foot+=lane*(s*width-foot.dot(lane))*through
 	return foot-route*distance
 
 func rear_release(mark:float)->float:
 	return mark+minf((.045 if gather_finish else .14)*stride_scale,pass_length*.16)
+
+func rear_left_landing()->float:
+	return length-(.22*stride_scale if left_cross else .34)
 
 func rear_cross_stride(s:int,first:Vector3)->Vector3:
 	var lane:=-across(route)
@@ -1359,14 +1364,14 @@ func rear_cross_stride(s:int,first:Vector3)->Vector3:
 			if distance<start: return pivot_start_foot(first)
 			first=pivot_ankle()
 		else:
-			var gather:=route*pad_mark-lane*.155+Vector3.UP*FLOOR
+			var gather:=route*pad_mark-lane*.123+Vector3.UP*FLOOR
 			start=.54
 			if distance<start: return rear_swing(s,first,gather,.075,gather_end(),.09)
 			first=gather
 	for k in passes:
 		if s<0 and k==passes-1: break
 		var along:=(cross_mark if s>0 else pad_mark+pass_length)+k*pass_length
-		var plant:=route*along+lane*s*(.19 if left_cross else .158)+Vector3.UP*FLOOR
+		var plant:=route*along+lane*s*.116+Vector3.UP*FLOOR
 		var release:=along+minf(.24*stride_scale,pass_length*.16) if s<0 else rear_release(along)
 		if distance<release:
 			var touch:=along-rear_lead()*(.38 if s<0 else 1.)
@@ -1378,8 +1383,7 @@ func rear_cross_stride(s:int,first:Vector3)->Vector3:
 		start=release
 	var goal:=route*length+flat(REAR_STANCE)*s+Vector3.UP*FLOOR
 	if s<0:
-		var stop:=length-(.22*stride_scale if left_cross else .34)
-		return passing_swing(s,first,goal,start,stop,.118 if gather_finish else .148)
+		return passing_swing(s,first,goal,start,rear_left_landing(),.118 if gather_finish else .148)
 	return passing_swing(s,first,goal,start,length-.015,.11 if gather_finish else .141,true)
 
 # Open the racket foot during the first swing and hold its heading
@@ -1396,6 +1400,8 @@ func crossing_heading():
 	var fold:=follow*smoothstep(.0,.105,shoes[0].y-FLOOR)
 	angles[0]+=fold*.24
 	knee_yaw[0]+=fold*.13
+	# Keep the left knee beside the rising right heel on the diagonal.
+	knee_yaw[0]+=.32*smoothstep(.35,.70,route.x)*smoothstep(.01,.12,shoes[1].y-FLOOR)*follow
 	var k:=clampi(roundi((distance-cross_mark)/pass_length),0,passes-1)
 	var plant:=cross_mark+k*pass_length
 	var release:=rear_release(plant)
@@ -1411,7 +1417,12 @@ func crossing_support()->float:
 	var k:=mini(passes-1,floori(offset/pass_length))
 	var d:=offset-k*pass_length
 	var mid:=cross_mark-pad_mark
-	var phase:=d/mid if d<mid else 1.+minf(1.,(d-mid)/(pass_length-mid))
+	# The last trailing shoe lands before the wide hitting stance is set.
+	# Let the hips absorb that contact while the racket foot is still free.
+	var next:=pass_length
+	if k==passes-1:
+		next=maxf(mid+.20,rear_left_landing()-pad_mark-k*pass_length)
+	var phase:=d/mid if d<mid else 1.+minf(1.,(d-mid)/(next-mid))
 	return -cos(PI*phase)
 
 func clear_stride(s:int,first:Vector3)->Vector3:
@@ -1874,8 +1885,13 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 		if long_cross or left_cross:
 			var support:=crossing_support()
 			rear_transfer=support*smoothstep(0.,pad_mark,distance)*(1.-finish)
-			takeoff=traveling*(.032-.071*support*support)*(1.-finish)
+			takeoff=traveling*(.028-.060*support*support)*(1.-finish)
 			crossing_heading()
+		elif pattern==CHASSE and not (left_pivot or turn_step or planted):
+			# The lead shoe lands while the trailing shoe can still be high.
+			# Load the lower ankle and rise when both supports release.
+			var rebound:=smoothstep(.002,.078,shoes[0].y-FLOOR)*smoothstep(.002,.078,shoes[1].y-FLOOR)
+			takeoff=traveling*lerpf(-.024,.016,rebound)*(1.-finish)
 		if lateral_pass:
 			# Absorb each landing with a soft knee. The opposite ankle can
 			# be high even as the pelvis sinks over the loaded shoe.

@@ -91,6 +91,7 @@ var clock:=0.0
 var hand:=1
 var serving:=false
 var serve_draw:=0.
+var short_step:=0.
 var prep:=0.0
 var windup_load:=0.
 var high:=false
@@ -260,6 +261,7 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 
 func reset_motion():
 	serve_draw=0.
+	short_step=0.
 	if dive!=null: rig.set_bone_pose_position(bones.HandR,rig.get_bone_rest(bones.HandR).origin)
 	dive=null
 	missed_reach=false
@@ -539,7 +541,13 @@ func skin_arm(suffix:String,upper:Basis,lower:Basis,elbow_pole:=Vector3.ZERO):
 	orient("Deltoid"+suffix,Basis(Quaternion.IDENTITY.slerp(swing,.50-.16*lift))*seam)
 	orient("UpperTwist"+suffix,Basis(swing)*seam*Basis(Vector3.BACK,side*PI*.25))
 
-func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:Vector3,jump_legs:float,side_plant:float,back_jump:bool,clear:float,serve_mix:float,single_push:float,standing_smash:float):
+# Local -Z faces the net at either end. Scale the diagonal to the fitted
+# shoulder girdle, with most of the separation along the court.
+func service_ankle(s:int,change:=0.)->Vector3:
+	var half_width:=Shape.SHOULDER*shape.shoulders
+	return Vector3(.54*half_width*s,Footwork.FLOOR+.035*sin(PI*change),(1.-2.*change)*half_width*s)
+
+func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:Vector3,jump_legs:float,side_plant:float,back_jump:bool,clear:float,serve_stance:float,receive:float,single_push:float,standing_smash:float):
 	var grounded:=clear+standing_smash
 	var key:="R" if s>0 else "L"
 	var step_weight:=run*(1-.75*stance)*(1.0-smoothstep(0,.15,position.y))
@@ -640,6 +648,18 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		else: foot+=Vector3(-.045,.046,.24)*arc
 		var turning:=sweep*(2.62 if s>0 else 2.18)
 		bend=Basis(Vector3.UP,turning)*Vector3(.26*s,0,-1)
+	var planted_heel:=0.
+	if receive>0.:
+		var planted:=service_ankle(s)
+		var direction:=-.28 if s>0 else .04
+		if s>0:
+			# Rotate the rear shoe about the forefoot, keeping its pad flat.
+			var toe:=Footwork.BALL_OF_FOOT
+			planted_heel=.31*receive
+			planted+=(toe-toe.rotated(Vector3.RIGHT,-.31)).rotated(Vector3.UP,direction)
+		foot=foot.lerp(planted,receive)
+		shoe_yaw=lerp_angle(shoe_yaw,direction,receive)
+		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,direction),receive)
 	# The torso can start unwinding while the Malay support is still
 	# loaded. Blend the planted shoes into the scissor only after toe-off.
 	var support_mix:=foot_mix
@@ -654,7 +674,6 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],support_mix)
 		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.knee_yaw[i])
 		bend=bend.normalized().slerp(pole,support_mix)
-	var planted_heel:=0.
 	if grounded>0. and not recovery.active:
 		var i:=1 if s>0 else 0
 		var step:=Footwork.clear_progress(stroke_time) if s>0 else 0.
@@ -680,18 +699,22 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		foot=foot.lerp(planted,grounded)
 		shoe_yaw=lerp_angle(shoe_yaw,direction,grounded)
 		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,pole),grounded)
-	if serve_mix>0.:
-		var push:=smoothstep(-.222,-.081,stroke_time)
-		var direction:=lerpf(-1.03,-.41,push) if s>0 else -.12
-		var planted:=Vector3(.17*s,Footwork.FLOOR,.232*s)
-		if s>0:
+	if serve_stance>0.:
+		# Change the lead in two small steps for a short serve.
+		var change:=smoothstep(.48,1.,short_step) if s>0 else smoothstep(0.,.52,short_step)
+		var planted:=service_ankle(s,change)
+		var direction:=lerpf(-1.03,-.09,change) if s>0 else lerpf(-.12,.57,change)
+		if s>0 and short_step==0.:
+			var push:=smoothstep(-.222,-.081,stroke_time)
+			direction=lerpf(-1.03,-.41,push)
+			var lift:=.53*push
 			var toe:=Footwork.BALL_OF_FOOT
 			var anchor:=toe.rotated(Vector3.UP,-1.03)
-			planted+=anchor-toe.rotated(Vector3.RIGHT,-.53*push).rotated(Vector3.UP,direction)
-			planted_heel=.53*push*serve_mix
-		foot=foot.lerp(planted,serve_mix)
-		shoe_yaw=lerp_angle(shoe_yaw,direction,serve_mix)
-		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,direction),serve_mix)
+			planted+=anchor-toe.rotated(Vector3.RIGHT,-lift).rotated(Vector3.UP,direction)
+			planted_heel=lift*serve_stance
+		foot=foot.lerp(planted,serve_stance)
+		shoe_yaw=lerp_angle(shoe_yaw,direction,serve_stance)
+		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,direction),serve_stance)
 	if recovery.active:
 		var i:=1 if s>0 else 0
 		foot=recovery.shoes[i]
@@ -818,9 +841,9 @@ func free_arm(shoulder:Vector3,goal:Vector3,ribs:Basis,support:float,guide:float
 func recovering_backhand()->bool:
 	return footwork.back_turn_at>0. and strike_age<footwork.landing_ready
 
-func pose(dt:float,jump_planned:=false):
+func pose(dt:float,jump_planned:=false,receive:=0.):
 	elbow_hold=0.
-	standing_pose(dt,jump_planned)
+	standing_pose(dt,jump_planned,receive)
 	if dive!=null: dive.apply(self)
 	# Use the motion clocks so pausing, slow motion and different render
 	# rates all sample the same release. No pose history or per-vertex work.
@@ -832,7 +855,7 @@ func pose(dt:float,jump_planned:=false):
 	shape.follow(true,dive.pose_mix if dive!=null else 0.,Shape.Crossover.sample(self),elbow_hold,
 			Vector3(swing_load,knee_drive,toe_drive))
 
-func standing_pose(dt:float,jump_planned:bool):
+func standing_pose(dt:float,jump_planned:bool,receive:float):
 	clock+=dt
 	# Preserve the exact contact pose for the physics step which hit the ball.
 	var back_landing:=recovering_backhand()
@@ -883,6 +906,9 @@ func standing_pose(dt:float,jump_planned:bool):
 	around_head=overhead and h>0 and point.x<-.001 and (approaching or follow)
 	var under:=style==Stroke.UNDER or style==Stroke.TOUCH
 	var service:=style==Stroke.SERVICE
+	var serve_stance:=0.
+	if service and (serving or follow):
+		serve_stance=1.-smoothstep(.18,.47,t) if follow else 1.
 	var high_serve:=shot==F.SERVE and (serving or approaching or follow)
 	var serve_mix:=0.
 	if high_serve:
@@ -1076,12 +1102,23 @@ func standing_pose(dt:float,jump_planned:bool):
 		lean+=footwork.balance_shift.z*1.25*settle
 		roll-=footwork.balance_shift.x*settle
 	var jump:=maxf(0,point.y-2.24)*drive if overhead and side<0 and launch_time<-.33 else 0.0
-	var hip:=Vector3(.064*h*weight,.808+.013*sin(3.9*clock),0)
+	# Carry the pelvis over the feet while waiting and travelling. Choosing
+	# a stroke early should not hold the legs in the strike's loading pose.
+	var upright:=1.-smoothstep(-.41,-.16,stroke_time)
+	if follow: upright=smoothstep(.12,.42,strike_age)
+	if service: upright=1.-serve_stance
+	if raising: upright*=1.-launch_weight
+	if footwork.active and (footwork.diagonal_front or footwork.malay_pad):
+		# The split still needs a loaded knee for a forward reach or pivot.
+		upright*=1.-footwork.load
+	var breathing:=lerpf(.013,.006,upright)*sin(3.9*clock)
+	var hip:=Vector3(.064*h*weight,lerpf(.808,.893,upright)+breathing,0)
+	lean=lerpf(lean,-.105,upright*.75)
 	# A late jump order can arrive partway through the load. Ease into
 	# the bend from the current stance instead of dropping in one frame.
 	var bend:=knee_bend*smoothstep(0.,.5,launch_weight) if raising else knee_bend
-	hip.y+=jump-bend+.099*drive-.078*weight-.285*low
-	hip.z+=weight*(.072-.134*release)
+	hip.y+=jump-bend+.099*drive-lerpf(.078,.027,upright)*weight-.285*low
+	hip.z+=weight*(lerpf(.072,.036,upright)-.134*release)-.028*upright
 	hip.x+=drive*clampf(point.x*.21,-.23,.23)
 	if overhead: hip.y+=.014*drive
 	# Load the racket leg before the pelvis unwinds, then brake on
@@ -1194,6 +1231,10 @@ func standing_pose(dt:float,jump_planned:bool):
 		hip.x=lerpf(hip.x,shift.x,pressure)
 		hip.z=lerpf(hip.z,shift.z,pressure)
 		hip.y+=footwork.bounce*foot_mix
+		# Fade the idle motion so the same footfall always gets the same lift.
+		var chasse:=footwork.pattern==Footwork.CHASSE and not (footwork.left_pivot or footwork.turn_step)
+		if not follow and not footwork.china_jump and (footwork.long_cross or footwork.left_cross or chasse):
+			hip.y-=breathing*smoothstep(0.,.44,footwork.distance)*(1.-footwork.finish)*foot_mix
 		if footwork.side_load>0.:
 			# Sink over the receiving leg without moving the reach circle.
 			var brace:=footwork.side_load*foot_mix*(1.-drive)
@@ -1218,6 +1259,7 @@ func standing_pose(dt:float,jump_planned:bool):
 			var chest_align:=align
 			var hip_angle:=66.
 			var shoulder_angle:=72.
+			if footwork.long_cross or footwork.left_cross: sway*=.46
 			if footwork.left_cross:
 				hip_angle=lerpf(79.,74.,footwork.finish)
 				shoulder_angle=lerpf(85.,80.,footwork.finish)
@@ -1225,15 +1267,16 @@ func standing_pose(dt:float,jump_planned:bool):
 			if footwork.left_pivot:
 				# Hold the loaded stance until the stroke unwinds it once.
 				var pivot_mix:=foot_mix*footwork.pivot_weight
-				hip=hip.lerp(footwork.pivot_hip,pivot_mix)
+				var rise:=.084 if footwork.left_cross else .043
+				hip=hip.lerp(footwork.pivot_hip+Vector3.UP*(rise*upright),pivot_mix)
 				sway*=smoothstep(footwork.pivot_end,footwork.pivot_end+.28,footwork.distance) if footwork.left_cross else 0.
 				align=foot_mix*(1.-smoothstep(-.255,-.14,t))
 				chest_align=foot_mix*(1.-smoothstep(-.219,-.104,t))
 			pelvis_yaw=lerp_angle(pelvis_yaw,-deg_to_rad(hip_angle)+sway,align*footwork.hip_turn)
 			yaw=lerp_angle(yaw,-deg_to_rad(shoulder_angle)+sway*.54,chest_align*footwork.shoulder_turn)
 			rear_support=footwork.rear_transfer*align*footwork.hip_turn*(1.-footwork.pivot_weight)
-			hip-=Footwork.across(footwork.route)*(.038*rear_support)
-			pelvis_yaw-=.085*rear_support
+			hip-=Footwork.across(footwork.route)*(.016*rear_support)
+			pelvis_yaw-=.048*rear_support
 		elif footwork.rear and not follow:
 			var turn:=footwork.turn*(1.-pivot)*foot_mix
 			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
@@ -1242,7 +1285,8 @@ func standing_pose(dt:float,jump_planned:bool):
 			# Load the right leg, then let the stroke or take-off transfer weight.
 			var set_right:=footwork.finish*foot_mix*(1.-smoothstep(-.30,-.13,t))
 			hip.x=lerpf(hip.x,.094,set_right)
-			hip.z=lerpf(hip.z,.093,set_right)
+			var rear_depth:=.093 if jump_step else lerpf(.093,.055,upright)
+			hip.z=lerpf(hip.z,rear_depth,set_right)
 		if jump_step and footwork.jump_plant_height==0.:
 			# Carry the height of the last travelling stride into the
 			# plant. Once the final shoe swings, only allow compression.
@@ -1341,7 +1385,7 @@ func standing_pose(dt:float,jump_planned:bool):
 		roll-=.10*step_drive.x-.045*step_swing
 		lean-=.09*step_drive.length()-.05*step_drive.z
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
-	if rear_support!=0.: waist*=Basis(Vector3.BACK,-.064*rear_support)
+	if rear_support!=0.: waist*=Basis(Vector3.BACK,-.037*rear_support)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
 	# after release. The final 52 ms still use the exact contact triangle.
 	var air:=smoothstep(.0,.21,position.y)
@@ -1438,6 +1482,20 @@ func standing_pose(dt:float,jump_planned:bool):
 		yaw=lerp_angle(yaw,.83,clear*smoothstep(-.18,-.076,stroke_time))
 		pelvis_yaw=lerp_angle(pelvis_yaw,.115,clear*smoothstep(-.21,-.092,stroke_time))
 		waist=waist.slerp(Basis(Vector3.UP,pelvis_yaw),clear)
+	if receive>0.:
+		# Sink onto the left leg and lean towards the net over the front foot.
+		hip=hip.lerp(Vector3(-.064,.896+.004*sin(3.9*clock),-.106),receive)
+		pelvis_yaw=lerpf(pelvis_yaw,-.38,receive)
+		waist=Basis(Vector3.UP,pelvis_yaw)
+		lean=lerpf(lean,-.19,receive)
+		yaw=lerp_angle(yaw,-.18,receive)
+	elif serve_stance>0. and (not follow or shot==F.SHORT):
+		var change:=smoothstep(0.,1.,short_step)
+		var ready_hip:=Vector3(lerpf(.018,-.012,change),.903+.003*sin(3.9*clock),.01)
+		ready_hip.z+=.115*sin(PI*change)
+		hip=hip.lerp(ready_hip,serve_stance)
+		pelvis_yaw=lerpf(pelvis_yaw,lerpf(-.48,.36,change),serve_stance)
+		waist=Basis(Vector3.UP,pelvis_yaw)
 	if serve_mix>0.:
 		# Extend the rear leg, turn the pelvis, then bring the shoulder
 		# through. Hold the front support while the racket wraps up.
@@ -1595,12 +1653,15 @@ func standing_pose(dt:float,jump_planned:bool):
 	var leg_air:=0. if lateral_jump else jump_legs
 	for s in [-1,1]:
 		leg(s,hip+waist.x*s*.109,weight,jump,lead,waist.get_euler().y,lunge,leg_air,
-			side_plant,back_takeoff or back_landing,clear,serve_mix,single_push,standing_smash)
+			side_plant,back_takeoff or back_landing,clear,serve_stance,receive,single_push,standing_smash)
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-free_collar.x*.145-free_scapula.x*.086
 	var sway:=cos(gait)*run*.18
 	if recovery.active: sway=cos(TAU*recovery.progress)*run*.105
-	var balance:=Vector3(-.39,.99,-.43+sway)
+	# Carry the relaxed hand up with the shoulder instead of straightening
+	# the free elbow as the legs extend.
+	var hand_rise:=clampf(hip.y-.808,0.,.085)*upright
+	var balance:=Vector3(-.39,.99+hand_rise,-.43+sway-.028*upright)
 	balance+=Vector3(-.105*step_drive.length(),.055*step_swing,-.105*step_swing)
 	var support:=0.
 	var guide_weight:=0.

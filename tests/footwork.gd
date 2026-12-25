@@ -85,6 +85,7 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 	var locked:=false
 	var crossed:=false
 	var caught:=false
+	var rear_pass:=0.
 	var rear_turn:=false
 	var contacts:=[]
 	var footprints:=[]
@@ -140,6 +141,7 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 			var diff:Vector3=bone("Shoe"+push)-bone("Shoe"+lead)
 			var gap:float=diff.dot(w.route)
 			if gap>.22: crossed=true
+			if w.long_cross: rear_pass=maxf(rear_pass,gap)
 			if absf(gap)<.14 and diff.length()<.43: caught=true
 		if k==3 and w.distance>.86 and w.turn*player.hand<-.5: rear_turn=true
 		if w.closing:
@@ -192,7 +194,9 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 				check(contacts==[0,1,0,1],"forehand footfalls "+str(contacts)+tag)
 				if footprints.size()==4:
 					check(footprints[2]-footprints[0]>2.20,"short crossover"+tag)
-				check(caught and crossed,"forehand must gather then pass"+tag)
+				# The trailing ankle just clears the lead shoe on this retreat.
+				# Keep the full distance between plants checked above.
+				check(caught and rear_pass>.14 and rear_pass<.22,"forehand must gather then pass closely"+tag)
 				check(player.position.z>game.start.z+.20,"did not get behind the shuttle"+tag)
 				check(bone("ShoeR").z>bone("ShoeL").z+.25,"lost forehand plant"+tag)
 			else:

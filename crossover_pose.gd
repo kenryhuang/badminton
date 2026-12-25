@@ -106,17 +106,24 @@ func chasse_balance(a,r):
 	# Trail pushes through .23, lead takes the landing at .68 and
 	# yields to the gathering shoe at the end of the cycle.
 	var on_lead:=smoothstep(.25,.74,u)*(1.-smoothstep(.76,1.,u))
-	var lift:=-.016*cos(TAU*(u-.025))
+	# Peak between toe-off and landing. Absorb the first contact before
+	# the trailing shoe gathers so the next push starts from a soft knee.
+	var lift:=-.016*cos(TAU*(u+.055))
 	# Give the follow-through priority while it still drives the torso.
 	var released:=smoothstep(.14,.225,a.strike_age)
 	var push:=smoothstep(0.,.34,p)
 	chasse_flex=push*(1.-smoothstep(r.pairs-.29,r.pairs,p))
 	var support:=W.flat(back.lerp(front,on_lead))
 	var stride:=smoothstep(.38,1.21,r.span)
-	body+=support.limit_length(.36)*.105
-	roll=(on_lead-.5)*r.lead*.075*chasse_flex
+	body+=support.limit_length(.36)*.078
+	roll=(on_lead-.5)*r.lead*.052*chasse_flex
 	var hip:Vector3=a.rig.get_bone_global_pose(a.bones.Hip).origin
-	var depth:=.013+.012*stride
+	# Long returns need room for the trailing leg before the feet close.
+	# Spread this flexion over the whole stride instead of sinking at reach.
+	var reach:=smoothstep(.94,1.30,r.span)
+	body+=W.flat((front+back)*.5-hip).limit_length(.22)*(.34*reach)
+	# The follow-through already supplies the bend on the first push.
+	var depth:=.013+.012*stride+.022*reach*smoothstep(.30,.42,a.strike_age)
 	var height:float=r.base_height-depth+lift*stride
 	body.y+=height-hip.y
 	body*=chasse_flex
@@ -142,6 +149,7 @@ func approach(a,axis:Vector3,weight:float,rear_pass:=false):
 	# shin. Only add the clearance still needed between the two ankles.
 	twist=(.11 if rear_pass else .23)*signf(lateral)*open
 	knee=atan2(-across.z,across.x)+.49*signf(lateral)
+	if rear_pass: knee+=.24*smoothstep(.35,.70,axis.x)
 	var lead:=1 if lateral>0. else 0
 	var trail:=1-lead
 	var shoe:=left if trail==0 else right
@@ -151,7 +159,9 @@ func approach(a,axis:Vector3,weight:float,rear_pass:=false):
 	var arc:=open*swing*window
 	var depth:=(shoe-other).dot(back)
 	var lift:=.012 if rear_pass else .041
-	shift[trail]=back*clampf(.37-depth,.045,.30)*arc+Vector3.UP*(lift*arc)
+	# The rear stride already has its own passing lane in court space.
+	var clearance:=clampf(.19-depth,0.,.065) if rear_pass else clampf(.37-depth,.045,.30)
+	shift[trail]=back*clearance*arc+Vector3.UP*(lift*arc)
 	tuck[trail]=arc
 	yaw[trail]=.18*signf(lateral)*arc
 	yaw[lead]=-.13*signf(lateral)*open*smoothstep(.04 if rear_pass else .01,.12,other.y-W.FLOOR)

@@ -61,6 +61,7 @@ var serve_clock:=-1.0
 var serve_short:=false
 var serve_strength:=.5
 var serve_release:=Vector3.ZERO
+var receive_load:=0.
 var earliest_hit:=0.0
 var players=[]
 var arena
@@ -549,6 +550,7 @@ func reset(keep_stamina:=false):
 	phase=READY
 	foot_phase=FootPhase.WAIT
 	serve_clock=-1
+	receive_load=0. if split_only else 1.
 	rally=0
 	last=""
 	launch=0
@@ -563,7 +565,7 @@ func reset(keep_stamina:=false):
 		a.reset_motion()
 		a.serving=i==server
 		a.position=Vector3(a.side*(.79 if scores[server]%2==0 else -.79),0,a.side*(3.65 if i==server else 3.91))
-		a.pose(0)
+		a.pose(0,false,receive_load if i!=server else 0.)
 	var s=players[server]
 	ball=F.new(s.to_global(SHORT_CONTACT),Vector3.ZERO)
 	arena.tail.clear()
@@ -2118,6 +2120,9 @@ func start_approach(hold_split:=false):
 	if locked_hand!=0: plan_timing()
 
 func plan(incoming_kind:=-1):
+	# A direct feed can enter play without going through the server's strike.
+	players[receiver].serving=false
+	if incoming_kind<F.SERVE: receive_load=0.
 	standing_block=false
 	dive_requested=false
 	incoming_smash=incoming_kind==F.SMASH
@@ -3255,6 +3260,8 @@ func tick(dt:float,wall_dt:float=-1):
 	if phase==READY:
 		var a=players[server]
 		var drawing:=not serve_short if serve_clock>=0. else (server==0 and slot==1)
+		var short_service:=serve_short if serve_clock>=0. else (server==0 and slot==2)
+		a.short_step=move_toward(a.short_step,1. if short_service else 0.,dt/.216)
 		var draw_time:=.235 if serve_clock<0. and drawing else Stroke.SERVE_DRAW
 		a.serve_draw=move_toward(a.serve_draw,1. if drawing else 0.,dt/draw_time)
 		if serve_clock>=0:
@@ -3310,7 +3317,18 @@ func tick(dt:float,wall_dt:float=-1):
 				if rally!=before: break
 		update_trail(held)
 	if not (single_shot_drill() and rally==1): cue_impact(dt,held)
-	for a in players: a.pose(dt,a.side==1 and jump_order)
+	# Keep both supports during perception or while waiting for manual input.
+	# The split already starts from the two ankles captured by begin_split.
+	if receive_load>0. and phase!=READY:
+		var receiving=players[1-server]
+		if phase!=PLAY or rally!=1 or players[server].struck_kind<F.SERVE:
+			receive_load=0.
+		elif receiving.footwork.active:
+			receive_load=minf(receive_load,1.-receiving.footwork.opening_mix)
+		elif receiving.approaching or receiving.adjustment!=null or receive_load<1.:
+			receive_load=move_toward(receive_load,0.,dt/.12)
+	for i in 2:
+		players[i].pose(dt,i==0 and jump_order,receive_load if i!=server else 0.)
 	if phase==READY and (serve_clock<0. or serve_clock>=Stroke.SERVE_SWING):
 		# Track the fitted display hand, including differences in wingspan.
 		var a=players[server]

@@ -238,6 +238,56 @@ func check_clear_framing():
 	game.ball.p=ball
 	press(KEY_HOME)
 
+func joint(a,bone:String)->Vector3:
+	return a.shape.get_bone_global_pose(a.bones[bone]).origin
+
+func check_ready_legs(a):
+	var hip:=joint(a,"Hip")
+	var trunk:=joint(a,"Neck")-hip
+	check(hip.z<0. and hip.y>.86 and trunk.z<0. and trunk.z>-.11,"ready pelvis and trunk")
+	for side in ["L","R"]:
+		var thigh:=joint(a,"Thigh"+side)
+		var knee:=joint(a,"Calf"+side)
+		var angle:=rad_to_deg((thigh-knee).angle_to(joint(a,"Shoe"+side)-knee))
+		check(angle>132. and angle<158.,"ready knees should stay soft")
+		check(rad_to_deg(trunk.angle_to(thigh-knee))<40.,"deep hip fold while waiting")
+
+func check_service_ready():
+	var dt:float=game.F.DT
+	for server in 2:
+		game.server=server
+		game.reset()
+		game.assist=false
+		var a=game.players[server]
+		var b=game.players[1-server]
+		check_ready_legs(b)
+		b.pose(0.)
+		check_ready_legs(b)
+		b.pose(0.,false,1.)
+		var left:=joint(b,"ShoeL")
+		var right:=joint(b,"ShoeR")
+		var hip:=joint(b,"Hip")
+		check(left.z<right.z-.30 and hip.x<-.035 and hip.z<-.06 and joint(b,"Chest").z<hip.z-.02,"receive over left leg")
+		check(absf(left.y-.11)<.002 and right.y>left.y+.025 and absf(joint(b,"ToeR").y-.041)<.002,"receive on right forefoot")
+		check(joint(a,"ShoeL").z<joint(a,"ShoeR").z-.35,"default forehand lead")
+		if server==0:
+			press(KEY_K)
+			for n in 64: game.tick(dt,dt)
+			check(joint(a,"ShoeR").z<joint(a,"ShoeL").z-.35,"short serve lead during charge")
+			press(KEY_K,false)
+		else:
+			game.wind_up(false)
+		var short_serve:bool=game.serve_short
+		for n in 120:
+			game.tick(dt,dt)
+			if game.phase==game.PLAY: break
+		var front:=joint(a,"ShoeR" if short_serve else "ShoeL")
+		var rear:=joint(a,"ShoeL" if short_serve else "ShoeR")
+		check(front.z<rear.z-.33 and front.distance_to(rear)<.52,"staggered service feet")
+		check(game.phase==game.PLAY and (server!=0 or short_serve),"serve selection")
+		for n in 12: game.tick(dt,dt)
+		check(joint(b,"ShoeL").distance_to(left)<.002 and joint(b,"ShoeR").distance_to(right)<.002,"receiver moved before reacting")
+
 func check_high_serve():
 	game.server=0
 	game.reset()
@@ -252,6 +302,11 @@ func check_high_serve():
 	var front:Vector3=a.rig.get_bone_global_pose(a.bones.ShoeL).origin
 	var rear:Vector3=a.rig.get_bone_global_pose(a.bones.ShoeR).origin
 	check(front.z<rear.z-.38,"high serve lead foot")
+	check(absf(front.distance_to(rear)-joint(a,"ArmL").distance_to(joint(a,"ArmR")))<.06,"shoulder-width service stance")
+	for side in ["L","R"]:
+		var knee:=joint(a,"Calf"+side)
+		var angle:=rad_to_deg((joint(a,"Thigh"+side)-knee).angle_to(joint(a,"Shoe"+side)-knee))
+		check(angle>135. and angle<170.,"slightly bent service knee")
 	game.update_aim_preview(dt)
 	var contact:Vector3=game.aim_path[0]
 	var predicted:Vector3=game.aim_path[-1]
@@ -386,6 +441,7 @@ func exercise():
 	check(is_equal_approx(predicted,game.launch),"short hold preview")
 	check_space_before_selection()
 	check_cancel()
+	check_service_ready()
 	check_high_serve()
 	print("Input tests failed: ",errors)
 	quit(errors)
