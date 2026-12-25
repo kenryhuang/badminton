@@ -154,33 +154,134 @@ func check_early_smash():
 	check(gap<38.,"jump smash skipped through upward swing: %.1f degrees per frame"%gap)
 	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"early smash missed shuttle")
 
+# Keep the previous stroke and the interrupted recovery alive. A fresh
+# stationary feed cannot reproduce a return brake resuming at toe-off.
+func check_smash_after_return(late:bool):
+	g.reset()
+	g.random.seed=47
+	g.assist=false
+	g.phase=g.PLAY
+	g.receiver=0
+	var a=g.players[0]
+	a.serving=false
+	a.position=Vector3(1.45,0.,4.5)
+	a.pose(0.)
+	g.ball=F.new(a.position+Vector3(.44,2.36,-.51),Vector3.ZERO)
+	g.fire(0,F.FLAT_CLEAR,1,.4)
+	a.pose(F.DT)
+	var requested:=false
+	for i in 650:
+		g.tick(F.DT,F.DT)
+		if g.receiver==0 or g.phase!=g.PLAY: break
+		if not requested and not g.reading_return and g.meet-g.ball.elapsed<.26:
+			key(KEY_W)
+			key(KEY_W,false)
+			requested=true
+	check(g.rally==2 and a.recovery.interrupted and not g.smash_points.is_empty(),"expected a clear during recovery")
+	if g.smash_points.is_empty(): return
+	var high:Array=g.smash_points.front()
+	var rise:=sqrt(2.*(high[0].y-g.jump_base(0))/g.JUMP_G)
+	var deadline:float=high[2]-rise+a.LOAD_START
+	while g.ball.elapsed<deadline+(.04 if late else -.10) and g.phase==g.PLAY: g.tick(F.DT,F.DT)
+	check(g.close_ball and not g.needs_support(0) and g.ball.v.y<0.,"expected settled feet under descending clear")
+	key(KEY_SPACE)
+	key(KEY_I)
+	key(KEY_SPACE,false)
+	key(KEY_I,false)
+	check(g.jump_order!=late,"wrong launch after interrupted return")
+	var contact:float=g.meet
+	var drift:=0.
+	var dropped:=false
+	var swung:=false
+	var airborne:=0
+	for i in 260:
+		g.tick(F.DT,F.DT)
+		if g.receiver!=0 or g.phase!=g.PLAY: break
+		if a.position.y<=.001: continue
+		airborne+=1
+		drift=maxf(drift,absf(a.stroke_time+contact-g.ball.elapsed))
+		var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+		if shaft.y<-.8: dropped=true
+		if dropped and shaft.y>.25: swung=true
+	check(g.rally==3 and g.last_jump!=late and a.struck_kind==F.SMASH,"lost smash after recovery")
+	check(airborne==0 if late else (airborne>70 and swung and drift<.00001),"return brake froze airborne swing")
+
+func check_vertical_smash():
+	var a=g.players[0]
+	var assist:bool=g.assist
+	g.assist=false
+	for depth in [1.1,3.05]:
+		for backhand in [false,true]:
+			for late in [false,true]:
+				g.reset()
+				g.phase=g.PLAY
+				g.receiver=0
+				g.ball=F.new(Vector3(.1,6.6,depth),Vector3(0.,-.01,.16))
+				g.plan(F.CLEAR)
+				a.position=g.landing.slide(Vector3.UP)
+				a.pose(0.)
+				g.plan(F.CLEAR)
+				if backhand:
+					key(KEY_D)
+					key(KEY_D,false)
+				var high:Array=g.smash_points.front()
+				var rise:=sqrt(2.*(high[0].y-g.jump_base(0))/g.JUMP_G)
+				var deadline:float=high[2]-rise+a.LOAD_START
+				while g.ball.elapsed<deadline+(.04 if late else -.05): g.tick(F.DT,F.DT)
+				key(KEY_SPACE)
+				key(KEY_SPACE,false)
+				key(KEY_I)
+				key(KEY_I,false)
+				var tag:=" vertical z %.2f backhand %s late %s"%[depth,backhand,late]
+				check(g.locked_hand==(-1 if backhand else 1),"wrong hand"+tag)
+				check(g.jump_order!=late,"wrong jump decision"+tag)
+				if not late: check(is_equal_approx(g.meet,high[2]),"lowered contact"+tag)
+				var drop:=false
+				var release:=false
+				var peak:=0.
+				for i in 250:
+					g.tick(F.DT,F.DT)
+					peak=maxf(peak,a.position.y)
+					if g.rally: break
+					if a.position.y<=.001: continue
+					var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+					if shaft.y<-.6: drop=true
+					if drop and shaft.y>.20: release=true
+				check(g.rally==1 and g.last_jump!=late and a.struck_kind==(F.KILL if depth<2.18 else F.SMASH),"lost return"+tag)
+				check(peak==0. if late else (drop and release and peak>.55),"incomplete jump swing"+tag)
+				if backhand and not late: check(a.recovering_backhand(),"missing landing"+tag)
+	g.assist=assist
+
 func check_smash_window():
 	# The same feed passes over the front court at jump height but
 	# reaches the standing strike farther back, past the short line.
 	var a=g.players[0]
 	var assist:bool=g.assist
 	g.assist=false
-	for wait in [0,88,110,197,222]:
+	for wait in [-1,0,88,110,197,222]:
+		# A lower feed still permits a natural single-foot jump. On the
+		# high feed, tick 88 used to buy a late jump by lowering contact.
+		var low_feed:bool=wait==-1
 		g.server=1
 		g.reset()
 		g.phase=g.PLAY
 		g.receiver=0
-		g.ball=F.new(Vector3(.47,2.4,-2.),Vector3(0,6.,8.))
+		g.ball=F.new(Vector3(.47,2.4,-2.),Vector3(0,4.4 if low_feed else 6.,8.))
 		g.plan()
 		a.position=Vector3(0,0,g.landing.z+.1)
 		g.plan()
-		for i in wait: g.tick(F.DT,F.DT)
+		for i in maxi(0,wait): g.tick(F.DT,F.DT)
 		key(KEY_I)
 		key(KEY_SPACE)
 		key(KEY_SPACE,false)
 		var label:=" (input tick %d)"%wait
-		check(g.jump_order==(wait<110),"wrong jump fallback"+label)
+		check(g.jump_order==(wait<=0),"wrong jump fallback"+label)
 		if g.jump_order:
 			var rise:=sqrt(2.*g.jump_height/g.JUMP_G)
 			var load:float=g.meet-g.ball.elapsed-rise
 			check(rise>=a.Stroke.SMASH_GUARD and g.meet-rise>=g.descent_at-F.DT,"takeoff before descent or too short"+label)
 			check(load>=-a.LOAD_START,"cut into takeoff load"+label)
-			check(g.jump_height>.55 if wait==0 else g.jump_height<.40,"jump height ignored time left"+label)
+			check(g.jump_height<.40 if low_feed else g.jump_height>.55,"jump height ignored feed"+label)
 		var axes:Array[Vector3]=[]
 		var peak:=0.
 		var single_support:=false
@@ -188,24 +289,24 @@ func check_smash_window():
 		for i in 320:
 			g.tick(F.DT,F.DT)
 			peak=maxf(peak,a.position.y)
-			if wait==88 and a.launch_time>-.05 and a.launch_time<0.:
+			if low_feed and a.launch_time>-.05 and a.launch_time<0.:
 				var right:Vector3=bone.call("ShoeR")
 				var left:Vector3=bone.call("ShoeL")
 				if right.y<.12 and left.y>.20 and bone.call("Hip").x>.065: single_support=true
 			axes.append(a.shape.get_bone_global_pose(a.bones.Grip).basis.y)
 			if g.rally: break
 		key(KEY_I,false)
-		check(g.rally==1 and g.last_jump==(wait<110),"wrong smash contact"+label)
-		if wait==88:
+		check(g.rally==1 and g.last_jump==(wait<=0),"wrong smash contact"+label)
+		if low_feed:
 			check(single_support,"low smash did not push off the right foot")
 			check(bone.call("CalfR").z<bone.call("CalfL").z-.08,"missing airborne leg exchange")
-		if wait>=110 and wait<222:
+		if wait>0 and wait<222:
 			check(bone.call("Hip").y>.85,"grounded smash collapsed at contact"+label)
 			for side in ["L","R"]:
 				var shin:Vector3=bone.call("Shoe"+side)-bone.call("Calf"+side)
 				check(shin.z<(.105 if side=="L" else .175),"shin pitched forward "+side+label)
 			check(absf(bone.call("ShoeL").y-.11)<.006,"lost front support"+label)
-		if wait>=110: check(peak==0.,"hopped on a late ball"+label)
+		if wait>0: check(peak==0.,"hopped on a late ball"+label)
 		check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"missed strings"+label)
 		if wait==222:
 			# The last reachable overhead is too low to wait another 80 ms.
@@ -282,6 +383,25 @@ func check_late_load():
 		check(absf(height-prior)<.025,"abrupt hip displacement after late jump order")
 		prior=height
 	key(KEY_I,false)
+
+func check_late_smash_switch():
+	nearby(6.12)
+	key(KEY_J)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	key(KEY_J,false)
+	var a=g.players[0]
+	for i in 660:
+		if g.meet-g.ball.elapsed<.085: break
+		g.tick(F.DT,F.DT)
+	check(g.jump_order and a.position.y>.1,"missing airborne clear")
+	key(KEY_I)
+	key(KEY_I,false)
+	check(g.slot==1 and g.jump_order,"late smash replaced a stroke in flight")
+	for i in 36:
+		g.tick(F.DT,F.DT)
+		if g.rally: break
+	check(g.last_jump and g.rally==1 and a.struck_kind==F.FLAT_CLEAR,"lost original jump contact")
 
 func check_smash_clocks():
 	# Both smashes leave the strings at the apex. Let each fly without a receiver.
@@ -471,11 +591,16 @@ func run():
 	check_opposite_reply()
 	g.assist=true
 	check_early_smash()
+	check_smash_after_return(false)
+	check_smash_after_return(true)
+	g.assist=true
+	check_vertical_smash()
 	check_smash_window()
 	check_smash_clocks()
 	for code in [KEY_I,KEY_J]: check_takeoff(code)
 	check_standing_smash()
 	check_late_load()
+	check_late_smash_switch()
 	for depth in [4.4,6.12]:
 		var ground:=take(depth,false,KEY_S)
 		var center:=take(depth,false,0)

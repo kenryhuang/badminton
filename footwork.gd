@@ -267,6 +267,7 @@ var travel_start:=0.
 var heel_lift:Array[float]=[0.,0.]
 var china_jump:=false
 var straight_jump:=false
+var rear_smash:=false
 var gather_distance:=0.
 var china_entry:=-1.
 var china_speed:=0.
@@ -1689,6 +1690,9 @@ func plan_malay_jump(a,mark:Vector3,lift:float,velocity:Vector3,rate:float):
 	entry_speed=maxf(0.,a.approach_velocity.dot(route))
 	cruise=(path.length()-.5*ramp*entry_speed)/(lead_time-.5*(ramp+brake))
 
+static func china_gather(span:float,spare:float)->float:
+	return minf(.17,span*.34)*smoothstep(0.,.24,spare)
+
 func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO,manual:=false):
 	china_jump=true
 	if straight_jump:
@@ -1723,7 +1727,7 @@ func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO,manual:
 	# Keep the shoes anchored while loading the takeoff leg on a high
 	# clear. Only the final push sets the horizontal velocity in flight.
 	var spare:=lift_at-maxf(age,split_time)-push_time
-	gather_distance=minf(.17,remaining*.34)*smoothstep(0.,.24,spare) if manual else 0.
+	gather_distance=china_gather(remaining,spare) if manual else 0.
 	air_speed=(remaining-gather_distance)/(rise+push_time*.5)
 	air_brake=landing_brake(air_speed,braking)
 	lead_time=land_at+air_brake-split_time

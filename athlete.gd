@@ -155,6 +155,7 @@ func fit_model():
 
 # Shared by live play, the Blender sampler and the slow-motion preview.
 const JUMP_G:=9.81
+const SMASH_BEHIND:=.08 # Horizontal tolerance behind the hips at the apex.
 # Relative to toe-off. Leave time for a shallow countermovement and
 # accelerate through the last part of the push, before ballistic flight.
 const LOAD_START:=-.240
@@ -172,15 +173,24 @@ var jump_brake:=0.
 
 # In the player's frame -Z is toward the net. A comfortable overhead
 # contact leaves room for the racket in front of a vertical jump.
-func takeoff_velocity(point:Vector3,base:Vector3,rise:float)->Vector3:
+func takeoff_velocity(point:Vector3,base:Vector3,rise:float,smash:=false)->Vector3:
 	if footwork.active and not footwork.struck and footwork.malay_jump:
 		return footwork.malay_velocity
 	var reach:=(point.z-base.z)*side
 	var push:=reach-clampf(reach,-.62,-.18)
-	var carry:=approach_velocity.move_toward(Vector3.ZERO,.22)*.32
+	# A planned smash reserves a full plant before the push. Do not
+	# project the speed from the start of the run into the later flight.
+	var carry:=Vector3.ZERO if smash else approach_velocity.move_toward(Vector3.ZERO,.22)*.32
 	var lateral:=(point.x-base.x)*side
 	var shift:=lateral-clampf(lateral,-.68,.68)
 	var velocity:=(carry+Vector3(1.15*shift,0.,1.55*push)).limit_length(1.55)*side
+	if smash and reach>0.:
+		# A rearward push has to cover the gap by the apex. Keep the
+		# lateral component and reserve the whole descent and braking run.
+		var speed:=minf(.60*STEP_SPEED*push_strength,step_limit()/(2.*rise))
+		var rear_gap:=reach-velocity.z*side*rise
+		var push_mix:=smoothstep(-.12,SMASH_BEHIND,rear_gap)
+		velocity.z=lerpf(velocity.z,side*minf((reach+.18)/rise,speed),push_mix)
 	# Limit the push on the floor, never clamp a trajectory in midair.
 	var duration:=2.*rise+Footwork.landing_brake(velocity.length(),braking_strength)*(1. if velocity.z*side<0. else .5)
 	var end:=base+velocity*duration
@@ -190,14 +200,14 @@ func takeoff_velocity(point:Vector3,base:Vector3,rise:float)->Vector3:
 
 # The horizontal clock starts at toe-off and survives contact, a change of
 # possession and the end of the rally. Only ground contact can slow it down.
-func advance_jump(point:Vector3,rise:float):
+func advance_jump(point:Vector3,rise:float,smash:=false):
 	if launch_time<0.: return
 	if not jump_active:
 		if launch_time>=2.*rise: return
 		jump_active=true
 		jump_duration=2.*rise
 		jump_origin=Footwork.flat(position)
-		jump_velocity=takeoff_velocity(point,jump_origin,rise)
+		jump_velocity=takeoff_velocity(point,jump_origin,rise,smash)
 		jump_brake=Footwork.landing_brake(jump_velocity.length(),braking_strength)
 		approach_velocity=Vector3.ZERO
 		stride=Vector3.ZERO
@@ -341,6 +351,21 @@ func inside_radius(local_delta:Vector3)->bool:
 func covers(p:Vector3)->bool:
 	return inside_radius(to_local(p)-weight_offset)
 
+# Earliest time the current support can take a new load. Work in player
+# space, from the actual shoes, including a step interrupted by a chord.
+func smash_support_time(travel:Vector3)->float:
+	var left:Vector3=rig.get_bone_global_pose(bones.ShoeL).origin
+	var right:Vector3=rig.get_bone_global_pose(bones.ShoeR).origin
+	var floor_y:=Footwork.FLOOR+.026
+	var airborne:=maxf(0.,minf(left.y,right.y)-floor_y)
+	var base:=Footwork.flat(left if left.y<right.y else right)
+	if absf(left.y-right.y)<.05:
+		base=Geometry3D.get_closest_point_to_segment(weight_offset,Footwork.flat(left),Footwork.flat(right))
+	var transfer:=maxf(0.,weight_offset.distance_to(base)-.10)/TRANSFER_SPEED
+	var opposite:=maxf(0.,-approach_velocity.dot(travel.normalized()))
+	var brake:=.10*clampf(opposite/STEP_SPEED,0.,1.)/braking_strength
+	return maxf(sqrt(2.*airborne/JUMP_G),maxf(transfer,brake))
+
 # On a close block the contact can be in front and the landing behind.
 # Use the same support limit for choosing a sample and playing it.
 func adjustment_support(goal:Vector3,landing:Vector3)->Vector3:
@@ -406,7 +431,7 @@ func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 func lateral_drive(p:Vector3)->bool:
 	return p.x>.38 and p.y>=1.18 and absf(p.z)<.66
 
-func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool,outgoing:=Vector3.ZERO):
+func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:bool,outgoing:=Vector3.ZERO,smash_jump:=false):
 	missed_reach=false
 	var choose_drive:=not approaching or time_to>=.19 or kind!=shot or hand!=h
 	if shot==F.SMASH and (not approaching or kind!=shot or hand!=h):
@@ -427,7 +452,7 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 	effort=strength
 	high=target.y>1.80
 	time_to=maxf(0,until) if committed else maxf(.2,until)
-	if footwork.active and not footwork.struck and not jump_active and not footwork.china_jump:
+	if not smash_jump and footwork.active and not footwork.struck and not jump_active and not footwork.china_jump:
 		# A late contact cannot drag the trunk past the split. Prepare the
 		# arm, but only release the stroke as the legs close the distance.
 		var gap:=Footwork.flat(to_local(point)-weight_offset)
@@ -452,6 +477,11 @@ func prepare(point:Vector3,h:int,until:float,shot:int,strength:float,committed:b
 		prep=maxf(prep,smoothstep(.025,.135,footwork.age)*(1.-smoothstep(.34,.55,time_to)))
 	if committed: prep=maxf(prep,.42+.25*effort)
 
+# A high interception over the forecourt keeps the kill's outgoing flight,
+# but both hands need the existing overhead swing and landing in the air.
+static func jump_stroke(shot:int)->int:
+	return F.SMASH if shot==F.KILL else shot
+
 func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	adjustment=null
 	# A stationary manual reply may follow the previous recovery without
@@ -469,7 +499,7 @@ func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
 	struck_drive=shot==F.DRIVE and h>0 and (prepared_drive if approaching and kind==shot else lateral_drive(hit))
 	forehand_contact=null
 	landing_span=0.
-	var back_jump:=h<0 and Stroke.family(hit,shot)==Stroke.OVERHEAD
+	var back_jump:=h<0 and Stroke.family(hit,jump_stroke(shot))==Stroke.OVERHEAD
 	if (h>0 or back_jump) and position.y>.12 and (shot==F.SMASH or launch_time>=0.):
 		# Contact can fall between physics ticks or just after the apex.
 		landing_span=jump_duration-launch_time if jump_active else sqrt(2.*position.y/JUMP_G)
@@ -872,7 +902,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	clock+=dt
 	# Preserve the exact contact pose for the physics step which hit the ball.
 	var back_landing:=recovering_backhand()
-	var follow:=back_landing or (strike_age<.515 and not (approaching and time_to<.22))
+	var timed_smash:=approaching and kind in [F.SMASH,F.KILL] and (jump_planned or (footwork.china_jump and not footwork.struck))
+	var follow:=back_landing or (strike_age<.515 and not timed_smash and not (approaching and time_to<.22))
 	var t:float=strike_age if follow else (-time_to if approaching else -1.0)
 	if missed_reach and not follow:
 		# A miss still has momentum. Unload the reaching arm and hips
@@ -882,15 +913,12 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if time_to>=.4: missed_reach=false
 	# The first frame of a second split still belongs to the balanced
 	# plant. Blend into a late pickup instead of snapping the hips forward.
-	if approaching and not follow and footwork.replant and footwork.age<footwork.split_time:
+	if approaching and not follow and not timed_smash and footwork.replant and footwork.age<footwork.split_time:
 		t=lerpf(minf(t,-.34),t,smoothstep(0.,footwork.split_time,footwork.age))
 	var h:=struck_hand if follow else hand
 	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
-	# A jump can meet the shuttle in front of the short service line.
-	# Keep the net kill's flight, but use the full overhead motion on
-	# both sides of impact. Grounded kills still use the compact stroke.
-	if shot==F.KILL and h>0 and (landing_span>0. if follow else jump_planned):
-		shot=F.SMASH
+	if (landing_span>0. if follow else jump_planned):
+		shot=jump_stroke(shot)
 	if not follow and approaching and shot==F.SMASH and not jump_planned and not jump_active and -t<=smash_lead and smash_lead<SWING_LEAD:
 		t*=SWING_LEAD/smash_lead
 	var high_clear:=shot==F.CLEAR
@@ -1737,6 +1765,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
 	var setting:=overhead and h>0 and t<0.
+	# Use the same arm clock for the lift, drop and release. The legs,
+	# trunk and shuttle stay on the real contact deadline.
+	var air_smash:=setting and smash and (jump_planned or taking_off)
+	var rear_smash:=air_smash and footwork.rear_smash
+	var arm_time:=Stroke.rear_smash_time(t) if rear_smash else t
 	var adjusting:=adjustment_weight>0.
 	var travelling:=approaching and footwork.active and not footwork.struck
 	var carry_weight:=1. if setting else 1.-smoothstep(0.,.6,load_weight)
@@ -1750,35 +1783,36 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			carry=maxf(carry,.60*smoothstep(0.,footwork.split_time,footwork.age))
 		# Preserve the carrying pose and the raised guard at either
 		# end of the lift. Lead with the arm sooner for a loaded stroke.
-		var lift:=smoothstep(-.43,-.22,t)
+		var lift:=smoothstep(-.43,-.22,arm_time)
 		var draw:=0.
 		# Open with the shoulders on the side step. The China jump
 		# has its own low-arm preparation during the take-off.
 		if (adjusting or travelling or set_smash) and not footwork.china_jump:
 			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
-		var guard_time:=t+.064*windup_load*lift*(1.-lift)
-		if smash and (jump_planned or taking_off):
-			guard_time+=(Stroke.SMASH_GUARD-Stroke.GUARD_READY)*smoothstep(-Stroke.GUARD_LEAD,-Stroke.SMASH_GUARD,t)
+		var guard_time:=arm_time+.064*windup_load*lift*(1.-lift)
+		if air_smash:
+			guard_time+=(Stroke.SMASH_GUARD-Stroke.GUARD_READY)*smoothstep(-Stroke.GUARD_LEAD,-Stroke.SMASH_GUARD,arm_time)
 		ready=Stroke.high_guard(ready,carry,guard_time,draw)
 	if step_guard>0. and t<-Stroke.GUARD_READY:
 		# Raise from the carrying pose only once, including when the
 		# shot is selected after the feet have already settled.
 		ready=Stroke.lift_guard(ready,Stroke.raised_guard(),step_guard)
 	if not follow and smash_air>0. and t<0. and not set_smash:
-		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
+		ready=Stroke.takeoff(ready,smash_air,launch_time,arm_time)
 	# A close pivot can turn the shoulders before a shot is selected.
 	# It has its own clock and never starts the full approach.
 	var guarding:=(h>0 and not service and not reaching_net) if approaching else not serving
 	if not follow and guarding and (adjusting or travelling):
-		var carry_turn:=smoothstep(.22,.27,-t) if overhead else smoothstep(.31,.43,-t)
+		var carry_turn:=smoothstep(.22,.27,-arm_time) if overhead else smoothstep(.31,.43,-t)
 		if not adjusting: carry_turn*=smoothstep(0.,.14,footwork.age)
 		Stroke.turn_guard(ready,guard_line,carry_turn)
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
-	var arm_time:=t
-	if setting and smash_air>0.:
-		arm_time=Stroke.smash_arm_time(t)
-	elif setting and t<-.10:
+	var arm_lead:=.31 if reach_early else SWING_LEAD
+	if air_smash:
+		arm_lead=Stroke.smash_draw(launch_time-t)
+		if rear_smash: arm_lead=-Stroke.rear_smash_time(-arm_lead)
+	if setting and not air_smash and t<-.10:
 		var fold:=smoothstep(-.19,-.10,t)
 		arm_time+=.016*windup_load*fold*(1.-fold)
 	if high_serve and serve_mix>0.:
@@ -1788,7 +1822,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			impact=Stroke.serve_impact(point-right,outgoing)
 			if follow: forehand_contact=impact
 		key=Stroke.high_serve(t,ready,impact,serve_mix)
-	elif arm_time>(-.31 if reach_early else -.19) and t<.49:
+	elif arm_time > -arm_lead and t<.49:
 		var outgoing:=struck_direction if follow else planned_direction
 		# Once the shuttle leaves the strings it no longer constrains
 		# the arm. Retain the contact frame as the start of the arc.
@@ -1801,7 +1835,10 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 				if not outgoing.is_zero_approx(): Stroke.steer_forehand(impact,outgoing,smoothstep(-.18,.18,point.x))
 				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
-			key=Stroke.forehand(arm_time,ready,impact,shot,power,jump_weight,clear)
+			if air_smash:
+				key=Stroke.jump_smash(arm_time,arm_lead,ready,impact)
+			else:
+				key=Stroke.forehand(arm_time,ready,impact,shot,power,jump_weight,clear)
 			elbow_hold=clear*smoothstep(-.16,-.10,arm_time)*(1.-smoothstep(.0,.06,arm_time))
 		elif side_drive:
 			var impact:=forehand_contact if follow else null

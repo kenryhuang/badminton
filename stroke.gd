@@ -9,7 +9,13 @@ const FOREARM=.345
 const ARM=UPPER+FOREARM
 const GUARD_LEAD=.43
 const GUARD_READY=.22
+const SMASH_DRAW=.075
 const SMASH_GUARD=.25
+# The one-step rear jump needs to finish the draw during the push.
+# Reserve the whole drop and forward stroke after toe-off.
+const REAR_SMASH_GUARD=.30
+const REAR_SMASH_DROP=SMASH_DROP*REAR_SMASH_GUARD/SMASH_GUARD
+const REAR_SMASH_LEAD=GUARD_LEAD+REAR_SMASH_GUARD-SMASH_GUARD
 const SMASH_DROP=.225
 const SMASH_DRIVE=.1125
 const JUMP_SMASH_RELEASE=.1125
@@ -207,23 +213,56 @@ static func forehand_impact(line:Vector3,clear:=0.)->Chain:
 	var upper:=fore.rotated(normal,-flare)*arm-normal*lead
 	return Chain.new(upper,fore,line-upper-fore*FOREARM,0.)
 
-# Use the full raised-guard interval in the air. The hand and forearm
-# rotate together fastest midway through the drop. Ease their shared
-# clock there and start the upward swing before the final 100 ms.
-static func smash_arm_time(t:float)->float:
-	if t>=-SMASH_DRIVE: return t*.10/SMASH_DRIVE
-	var u:=clampf((t+SMASH_DROP)/(SMASH_DROP-SMASH_DRIVE),0.,1.)
-	u+=.72*u*(1.-u)*(1.-2.*u)
-	return lerpf(-.19,-.10,u)
+# Start drawing the elbow during push-off. A lower jump has less ascent,
+# but the wrist still gets the same time for the drop and release.
+static func smash_draw(rise:float)->float:
+	return minf(GUARD_LEAD,rise+SMASH_DRAW)
 
-# All overhead forehands use the same joint order, including jump smashes.
+static func rear_smash_time(t:float)->float:
+	# Start the guard 50 ms earlier. Stretch the drop and the beginning
+	# of extension, then return to real time at the strings.
+	var lead:=REAR_SMASH_GUARD-SMASH_GUARD
+	if t<=-REAR_SMASH_GUARD: return t+lead
+	var u:=-t/REAR_SMASH_GUARD
+	return t+lead*u*smoothstep(0.,.25,u)
+
+static func jump_smash(t:float,lead:float,ready:Chain,hit:Chain)->Chain:
+	var drop_u:=Vector3(.46,.84,-.29).normalized()
+	var drop_f:=Vector3(0,.195,.981).normalized()
+	var cock:=deg_to_rad(84.)
+	if t < -SMASH_DRIVE:
+		# The elbow is already moving up and out while the strings
+		# still face the net. Keep the hand behind the rising elbow.
+		var outside:=Vector3(.80,.025,.60).normalized()
+		var upper:=ready.upper.slerp(outside,smoothstep(-lead,-.16,t))
+		upper=upper.slerp(drop_u,smoothstep(-.216,-SMASH_DRIVE,t))
+		var u:=clampf((t+SMASH_DROP)/(SMASH_DROP-SMASH_DRIVE),0.,1.)
+		u+=.60*u*(1.-u)*(1.-2.*u)
+		var fold:=smoothstep(0.,1.,u)
+		# Fold the hand inwards as it passes the ear. A direct arc
+		# between guards would straighten the arm before the drop.
+		var f:=ready.fore.slerp(drop_f,fold)
+		var tuck:=sin(PI*fold)
+		f=(f-Vector3(.40,0.,.17)*tuck*tuck).normalized()
+		var back:=ready.hand_back().slerp(Vector3.RIGHT,smoothstep(.06,1.,u))
+		return held(upper,f,back,lerpf(ready.fore.angle_to(ready.shaft),cock,fold),0.)
+
+	# Lead with the upper arm. Carry the dropped hand frame along the
+	# forearm arc, then pronate into the exact aimed contact frame.
+	var u:=1.+t/SMASH_DRIVE
+	var upper:=drop_u.slerp(hit.upper,smoothstep(-SMASH_DRIVE,-.042,t))
+	var reach:=u*u*(2.55-1.55*u)
+	var f:=drop_f.slerp(hit.fore,reach)
+	var start:=f.cross(Vector3.BACK).normalized()
+	var end:=Quaternion(hit.fore,f)*hit.hand_back()
+	var spin:=start.signed_angle_to(end,f)
+	var roll:=spin*(.14*reach+.86*pow(u,3.35))
+	var open:=lerpf(cock,hit.fore.angle_to(hit.shaft),smoothstep(-.083,0.,t))
+	return held(upper,f,start,open,roll)
+
+# Ground strokes and the shared overhead follow-through.
 static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:float,clear:=0.)->Chain:
 	var jump:=kind==F.SMASH and air>0.
-	if jump and t<0.:
-		# Start accelerating earlier out of the drop. Keep both the
-		# elbow lead and the contact pose on the original shuttle clock.
-		var phase:=clampf(1.+t/.10,0.,1.)
-		t+=.032*phase*phase*(1.-phase)
 	var drop_u:=Vector3(.46,.84,-.29).normalized()
 	# Set the upper arm at the drop. The forearm then rotates about
 	# this elbow all the way through the square contact and turnover.

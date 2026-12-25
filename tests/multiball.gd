@@ -110,6 +110,67 @@ func session(i:int,first_lane:=-1):
 	if i==8: check(net,"missing block after smash")
 	print("Practice ",i," feeds ",m.feeds," hits ",m.hits," best ",m.longest)
 
+func running_smash(lane:int,late:=false):
+	g.assist=false
+	tap(KEY_5)
+	g.multi.bag.assign([lane])
+	g.multi.choose_feed()
+	var a=g.players[0]
+	for i in 900:
+		g.tick(F.DT,F.DT)
+		if g.phase==g.PLAY and g.receiver==0: break
+	for i in 30: g.tick(F.DT,F.DT)
+	tap(KEY_S)
+	# Approach from centre first. Request Space + I on the descent,
+	# just before or just after the deadline for this same high point.
+	var high:Array=g.smash_points.front()
+	var rise:=sqrt(2.*(high[0].y-g.jump_base(0))/g.JUMP_G)
+	var deadline:float=high[2]-rise+a.LOAD_START
+	var at:=deadline+(.03 if late else -.03)
+	for i in 450:
+		if g.ball.elapsed>=at: break
+		g.tick(F.DT,F.DT)
+	check(g.ball.v.y<0.,"feed should be descending")
+	tap(KEY_SPACE)
+	tap(KEY_I)
+	var label:String=" "+g.multi.label
+	if late:
+		check(not g.jump_order,"lowered the smash to force a late jump"+label)
+		var peak:=0.
+		var low:=1.
+		for i in 240:
+			g.tick(F.DT,F.DT)
+			peak=maxf(peak,a.position.y)
+			low=minf(low,a.shape.get_bone_global_pose(a.bones.Grip).basis.y.y)
+			if g.receiver==1: break
+		check(peak==0. and not g.last_jump and g.receiver==1 and a.struck_kind==F.SMASH,"missing grounded smash"+label)
+		check(low<-.8 and a.to_global(a.sweet_spot).distance_to(g.start)<.003,"incomplete grounded swing"+label)
+		return
+	check(is_equal_approx(g.meet,high[2]),"changed the optimal contact"+label)
+	check(g.jump_order and g.locked_hand==1,"missing running jump"+label)
+	var lift:=0.
+	var dropped:=false
+	var lag:=false
+	for i in 600:
+		g.tick(F.DT,F.DT)
+		if g.receiver==1: break
+		if a.position.y<=0.: continue
+		var upper:Vector3=a.elbow_position-a.shoulder_position
+		var fore:Vector3=a.grip_position-a.elbow_position
+		var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+		var bend:=rad_to_deg((-upper).angle_to(fore))
+		if a.launch_time<F.DT: lift=upper.y
+		if absf(a.stroke_time+.2)<.5*F.DT:
+			check(upper.y>lift+.05 and shaft.y>.5,"elbow did not lead the drop"+label)
+		if a.stroke_time>-.21 and a.stroke_time<-.115:
+			check(bend<125.,"arm opened before drop"+label)
+		if absf(a.stroke_time+.1125)<.5*F.DT:
+			dropped=upper.y>.22 and fore.z>.30 and shaft.y<-.90
+		if absf(a.stroke_time+.05)<.5*F.DT:
+			lag=dropped and bend<135. and fore.z>.12 and shaft.z>.75
+	check(lag and g.last_jump and g.receiver==1 and a.struck_kind==F.SMASH,"missing drop or lag"+label)
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"missed running smash"+label)
+
 func smash_follow(side:int,manual:bool):
 	tap(KEY_8)
 	g.assist=true
@@ -293,6 +354,9 @@ func run():
 			session(i,0)
 			session(i,1)
 		else: session(i)
+	for lane in 2:
+		running_smash(lane)
+		running_smash(lane,true)
 	smash_follow(-1,false)
 	smash_follow(1,true)
 	tap(KEY_3)

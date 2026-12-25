@@ -113,7 +113,10 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	a.position=g.landing.slide(Vector3.UP)-Vector3(1.22*side,0,1.06).normalized()*radius
 	a.pose(0.)
 	g.plan(F.CLEAR)
-	for i in 36: g.tick(DT,DT)
+	# On this flatter match feed the high contact needs an earlier split
+	# than the control strokes, especially for the round-the-head turn.
+	var ticks:=18 if stroke==KEY_I and not practice else 36
+	for i in ticks: g.tick(DT,DT)
 	var close:bool=g.close_ball
 	tap(direction)
 	var w=a.footwork
@@ -161,6 +164,108 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	check(a.position.y<.002 and support.y<.119 and trail.y>(.138 if side>=0 else .12),"wrong landing foot"+label)
 	g.split_only=false
 	return launch
+
+func check_rear_smash(side:int,late:bool,practice:bool)->Array:
+	g.split_only=practice
+	g.multi=null
+	if practice:
+		g.multi=g.MultiBall.new()
+		g.multi.mode=g.MultiBall.ATTACK
+	g.reset()
+	g.assist=false
+	g.phase=g.PLAY
+	g.receiver=0
+	a.serving=false
+	var lane:=-1 if side<0 else 1
+	var src:=Vector3(.15,2.48,-4.95)
+	g.ball=F.new(src,g.MultiBall.arc(src,Vector3(lane*2.08,0.,5.96),.14,true))
+	g.plan(F.CLEAR)
+	a.position=g.landing.slide(Vector3.UP)-Vector3(.54*side,0.,.61)
+	a.pose(0.)
+	g.plan(F.CLEAR)
+	var at:float=g.smash_points.front()[2]-.50 if late else .26
+	while g.ball.elapsed<at: g.tick(DT,DT)
+	tap(KEY_S if side==0 else (KEY_A if side<0 else KEY_D))
+	for i in 8: g.tick(DT,DT)
+	tap(KEY_I)
+	var tag:=" rear smash %d late %s practice %s"%[side,late,practice]
+	var plan:=[g.meet,g.intercept,g.destination,g.jump_order]
+	check(g.jump_order!=late,"wrong launch decision"+tag)
+	var air:=0.
+	var dropped:=false
+	var rising:=false
+	var previous:=Vector3.ZERO
+	var guard:=false
+	for i in 570:
+		g.tick(F.DT,F.DT)
+		if g.receiver!=0 or g.phase!=g.PLAY: break
+		if a.position.y<=.001: continue
+		var left:float=g.meet-g.ball.elapsed
+		air=maxf(air,left)
+		var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+		check(absf(a.stroke_time+left)<.00001,"arm lost contact deadline"+tag)
+		if not previous.is_zero_approx():
+			check(rad_to_deg(shaft.angle_to(previous))<11.,"racket skipped frames"+tag)
+		previous=shaft
+		if left>.27 and shaft.y>.85: guard=true
+		if left>.155 and shaft.y<-.6: dropped=true
+		if left>.02 and left<.05 and dropped and shaft.y>.2: rising=true
+	check(g.last_jump!=late and g.rally==1 and a.struck_kind==F.SMASH,"lost smash"+tag)
+	if late: check(air==0.,"late hop"+tag)
+	else:
+		check(air>.32 and guard and dropped and rising,"incomplete swing"+tag)
+		check(a.hit.z<-.19 and a.to_global(a.sweet_spot).distance_to(g.start)<.003,"rear contact"+tag)
+	g.split_only=false
+	g.multi=null
+	return plan
+
+func check_smash_support():
+	# With the same flight and time left a balanced stance can load,
+	# but a displaced centre or two suspended shoes cannot.
+	g.assist=false
+	feed(Vector3(0.,0.,.60),false)
+	a.pose(0.)
+	var sample:Array=g.smash_points.front()
+	var p:Vector3=sample[0]
+	var mark:=Vector3(p.x-.35,0.,p.z+.22)
+	var rise:=sqrt(2.*(p.y-g.jump_base(0))/g.JUMP_G)
+	g.ball.elapsed=sample[2]-rise+a.LOAD_START-.035
+	var margin:=func():return g.smash_margin(0,p,sample[2],mark,0.,-a.LOAD_START)
+	check(margin.call()>0.,"balanced takeoff rejected")
+	a.weight_offset=Vector3.BACK*a.MAX_TRANSFER
+	check(margin.call()<0.,"ignored weight transfer before takeoff")
+	a.weight_offset=Vector3.ZERO
+	var hip:int=a.bones.Hip
+	var original:Vector3=a.rig.get_bone_pose_position(hip)
+	a.rig.set_bone_pose_position(hip,original+Vector3.UP*.15)
+	check(margin.call()<0.,"loaded before the feet came down")
+	a.rig.set_bone_pose_position(hip,original)
+	check(g.smash_margin(0,p,sample[2],mark+Vector3.FORWARD*.55,0.,-a.LOAD_START)<0.,"accepted contact behind hips")
+
+func check_deep_smash():
+	# The same deep feed can be taken after a retreat, but there is
+	# no room to chase it with a single backward hop and still land.
+	for at in [.86,1.05,1.54]:
+		# At 1.05 the old planner lowered contact to squeeze in a jump.
+		var early:bool=at<1.
+		g.assist=false
+		g.reset()
+		g.phase=g.PLAY
+		g.receiver=0
+		a.serving=false
+		var src:=Vector3(.15,2.48,-4.95)
+		g.ball=F.new(src,g.MultiBall.arc(src,Vector3(2.08,0.,6.59),.14,true))
+		g.plan(F.CLEAR)
+		a.position=g.landing.slide(Vector3.UP)-Vector3.BACK*1.78
+		a.pose(0.)
+		g.plan(F.CLEAR)
+		while g.ball.elapsed<at: g.tick(F.DT,F.DT)
+		tap(KEY_S)
+		for i in 17: g.tick(F.DT,F.DT)
+		tap(KEY_I)
+		check(not a.footwork.china_jump and g.jump_order==early,"unsafe deep jump or missed retreat")
+		play()
+		check(g.last_jump==early and a.hit.z<0.,"forced a deep contact behind the hips")
 
 func close_rear_limits():
 	g.split_only=false
@@ -251,6 +356,12 @@ func run():
 				rear_opening(practice,side,KEY_S,KEY_I,1.10,.141,rate)
 				rear_opening(practice,side,KEY_S,KEY_J,2.25,.139,rate)
 				rear_opening(practice,side,KEY_S,KEY_I,2.25,.141,rate)
+	for side in [-1,0,1]:
+		for late in [false,true]:
+			var live:=check_rear_smash(side,late,false)
+			check(live==check_rear_smash(side,late,true),"different live and multiball jump plans")
+	check_smash_support()
+	check_deep_smash()
 	close_rear_limits()
 	china_limits()
 	for nearby in [false,true]:

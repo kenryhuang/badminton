@@ -192,6 +192,17 @@ func check_high_guard(b,label:String):
 	var grip:Transform3D=b.rig.get_bone_global_pose(b.bones["Grip"])
 	var skull:Vector3=b.rig.get_bone_global_pose(b.bones["Head"]).origin
 	var rim:=grip*Vector3(0,.665,0)
+	if b.footwork.rear_smash and b.kind==game.F.SMASH:
+		# The one-step guard is already up before a normal jump's guard.
+		# During the drop the rim passes behind the head in the rear view.
+		# Check the whole racket in 3D, including the frame radius.
+		var closest:=Geometry3D.get_closest_point_to_segment(skull,grip.origin,rim)
+		check(closest.distance_to(skull)>.25,"rear racket too close to head"+label)
+		if b.time_to<.27:
+			if b.time_to<=.21: check(grip.basis.y.y<.35,"rear drop not underway"+label)
+			return
+		if b.time_to<=.30:
+			check(absf(rad_to_deg(atan2(-grip.basis.y.z,grip.basis.y.y))-15.)<.5,"rear guard pitch"+label)
 	check(rim.x>skull.x+.125,"racket crossed head during approach"+label)
 	if b.time_to>=.44:
 		check(absf(rad_to_deg(asin(grip.basis.y.y))-60.)<1.,"moving guard elevation"+label)
