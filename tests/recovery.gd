@@ -196,6 +196,28 @@ func held_return(kind:int,code:int,reply:bool,practice:bool):
 	g.multi=null
 	g.split_only=false
 
+func reversed_return():
+	send(Vector3(-1.55,0.,4.2),F.DROP,false)
+	key(KEY_D)
+	var r=a.recovery
+	for i in 480:
+		g.movement(DT)
+		a.pose(DT)
+		if r.continuing and r.progress>.45: break
+	check(r.continuing,"return did not continue")
+	var from:Vector3=a.position
+	key(KEY_D,false)
+	key(KEY_A)
+	var plants:=0
+	for i in 160:
+		var before:Vector3=a.position
+		g.movement(DT)
+		a.pose(DT)
+		if before.is_equal_approx(a.position) and maxf(shoe("ShoeL").y,shoe("ShoeR").y)<.115: plants+=1
+		if a.position.x<before.x-.00001: check(plants>=10,"reversed before settling")
+	check(a.position.x<from.x-.25,"held return did not restart")
+	key(KEY_A,false)
+
 func rightward_chasse():
 	for z in [0.,1.9]:
 		for kind in [F.CLEAR,F.LIFT]:
@@ -350,6 +372,7 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	reversed_return()
 	rightward_chasse()
 	rear_pass(-1)
 	for side in [-1,1]:

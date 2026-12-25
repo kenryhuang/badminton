@@ -35,9 +35,20 @@ func play(track_load:=false):
 	var idle:=0.
 	var hanging:=0.
 	var hip:=Vector3.ZERO
+	var overhead:bool=g.jump_order and g.locked_hand==g.FOREHAND
+	var drop:=1.
+	var forward:=0
+	var last_axis:=Vector3.ZERO
 	for i in 500:
 		if g.phase!=g.PLAY or g.rally: break
 		g.tick(DT,DT)
+		if overhead and a.stroke_time>=-.225:
+			var axis:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+			if not last_axis.is_zero_approx():
+				check(rad_to_deg(last_axis.angle_to(axis))<36.,"skipped airborne swing frame")
+			last_axis=axis
+			drop=minf(drop,axis.y)
+			if drop<-.75 and a.stroke_time>-.10: forward+=1
 		if track_load and a.position.y<=.001:
 			var next:Vector3=a.to_global(a.rig.get_bone_global_pose(a.bones["Hip"]).origin)
 			idle=idle+DT if hip.distance_to(next)<.0001 else 0.
@@ -47,6 +58,7 @@ func play(track_load:=false):
 			check(idle<.18,"froze between opening and takeoff")
 			check(hanging<.5,"held the moving foot off the floor waiting for a clear")
 	check(g.rally==1,"missing return")
+	if overhead: check(drop<-.75 and forward>=10,"missing airborne drop or upward swing")
 	if g.rally:
 		var error:float=a.to_global(a.sweet_spot).distance_to(g.start)
 		worst_contact=maxf(worst_contact,error)

@@ -380,7 +380,7 @@ func contact_offset(p:Vector3,landing:Vector3,eta:float,travel:=Vector3.ZERO)->V
 	# A completed run no longer carries the current stride into the swing.
 	var support:=Vector3.ZERO if not travel.is_zero_approx() else stride
 	var goal:=plant_offset(p-travel,landing-travel,support)
-	if adjustment!=null and not jump_active: goal=adjustment_support(goal,landing-travel)
+	if adjustment!=null and not adjustment.continuous and not jump_active: goal=adjustment_support(goal,landing-travel)
 	var transfer:=weight_offset.move_toward(goal,maxf(0.,eta)*TRANSFER_SPEED)
 	return to_local(p-travel)-transfer
 
@@ -397,7 +397,7 @@ func step_balance(dt:float,committed:bool,p:Vector3,landing:Vector3,eta:float):
 		return
 	elif strike_age<.065:
 		return
-	if adjustment!=null and not jump_active: goal=adjustment_support(goal,landing)
+	if adjustment!=null and not adjustment.continuous and not jump_active: goal=adjustment_support(goal,landing)
 	weight_offset=weight_offset.move_toward(goal,dt*(TRANSFER_SPEED if committed else 2.1))
 
 # Keep the shorter swing for shots at the body, low digs and reaches
@@ -912,7 +912,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		point.z=bounded.z
 	var power:=struck_power if follow else effort
 	var style:=Stroke.family(point,shot)
-	if shot==F.DRIVE and footwork.malay_jump and (follow or (approaching and not footwork.struck)):
+	var airborne_stroke:=landing_span>0. if follow else jump_planned
+	if shot==F.DRIVE and h>0 and airborne_stroke:
 		style=Stroke.OVERHEAD
 	current_style=style
 	var overhead:=style==Stroke.OVERHEAD
@@ -995,7 +996,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	# End the shoulder turn with the swing. The hip and landing still
 	# follow the full leg cycle while the arm hangs beside the thigh.
 	var shoulder_finish:=smoothstep(.02,.16,shoulder_time)*(1.-smoothstep(.18,.41,t))
-	var side_drive:=struck_drive if follow else (approaching and prepared_drive and h>0 and shot==F.DRIVE)
+	var side_drive:=not overhead and (struck_drive if follow else (approaching and prepared_drive and h>0 and shot==F.DRIVE))
 	var open_drive:=smoothstep(-.205,-.117,t)*(1.-smoothstep(-.110,-.048,t)) if side_drive else 0.
 	var compact:=shot in [F.NET,F.CROSS,F.BLOCK,F.SHORT,F.KILL]
 	if compact:
@@ -1087,7 +1088,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var desired:=turn_in*(1.-turn_out)
 	pivot=move_toward(pivot,desired,dt*7.5)
 	if high_back and t>=-.052: pivot=desired
-	if pivot>0.:
+	# On a held continuation the captured torso owns the unwind.
+	if pivot>0. and not (adjustment!=null and adjustment.continuous and not approaching):
 		yaw=lerpf(yaw,3.03-.23*drive,pivot)
 		pelvis_yaw=lerpf(pelvis_yaw,2.62,pivot)
 		lean=lerpf(lean,-.095+.25*drive,pivot)
@@ -1405,6 +1407,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		var hold:=step_guard*(1.-smoothstep(-.30,-.20,t))
 		pelvis_yaw=lerp_angle(pelvis_yaw,-.52,hold)
 		yaw=lerp_angle(yaw,-.78,hold)
+	var carry_pose:=0.
 	adjustment_weight=0.
 	if adjustment!=null and not jump_active:
 		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
@@ -1429,6 +1432,14 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			yaw+=adjustment.turn*balance_mix
 		roll-=.10*step_drive.x-.045*step_swing
 		lean-=.09*step_drive.length()-.05*step_drive.z
+		if adjustment.continuous:
+			var turn_span:=lerpf(.18,.32,smoothstep(.75,2.62,absf(adjustment.from_hip)))
+			carry_pose=adjustment_weight*(1.-smoothstep(0.,turn_span,adjustment.age))
+			hip=hip.lerp(adjustment.entry_hip,carry_pose)
+			# Unwind through the net-facing stance. A new forehand target
+			# can push the angle past PI midway and flip a shortest arc.
+			pelvis_yaw=lerpf(pelvis_yaw,adjustment.from_hip,carry_pose)
+			yaw=lerpf(yaw,adjustment.from_chest,carry_pose)
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
 	if rear_support!=0.: waist*=Basis(Vector3.BACK,-.037*rear_support)
 	# Arch peaks between hip drive and elbow lift. The rib cage closes
@@ -1675,6 +1686,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		var gaze_yaw:=atan2(-struck_direction.x,-struck_direction.z)
 		var gaze_pitch:=clampf(asin(clampf(struck_direction.y,-1.,1.)),-.37,.46)
 		gaze=gaze.slerp(Basis.from_euler(Vector3(gaze_pitch,gaze_yaw,0)),watch)
+	if carry_pose>0.: gaze=gaze.slerp(adjustment.entry_gaze,carry_pose)
 	orient("Neck",ribs.slerp(gaze,.52))
 	orient("Head",gaze)
 	var lead:=weight*(.98 if h<0 or under else lerpf(-.49,1.0,release))
@@ -1757,7 +1769,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if (adjusting or travelling or set_smash) and not footwork.china_jump:
 			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
 		var guard_time:=t+.064*windup_load*lift*(1.-lift)
-		if smash and (jump_planned or taking_off):
+		if airborne_stroke or (smash and taking_off):
 			guard_time+=(Stroke.SMASH_GUARD-Stroke.GUARD_READY)*smoothstep(-Stroke.GUARD_LEAD,-Stroke.SMASH_GUARD,t)
 		ready=Stroke.high_guard(ready,carry,guard_time,draw)
 	if step_guard>0. and t<-Stroke.GUARD_READY:
@@ -1776,7 +1788,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
 	var arm_time:=t
-	if setting and smash_air>0.:
+	if setting and (airborne_stroke or smash_air>0.):
 		arm_time=Stroke.smash_arm_time(t)
 	elif setting and t<-.10:
 		var fold:=smoothstep(-.19,-.10,t)
@@ -1837,6 +1849,14 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# Carry the racket farther ahead on a running crossover.
 		var carry:=lerpf(.28,.92,smoothstep(1.6,2.5,footwork.length))
 		key=Stroke.blend(ready,key,lerpf(carry,1.,send),true)
+	if carry_pose>0.:
+		# Carry the racket with the turning chest first. Interpolating
+		# opposite world-space forearms can flip the elbow across the body.
+		var turn_guard:=Basis(Vector3.UP,yaw-adjustment.from_chest)
+		var start_guard:Stroke.Chain=adjustment.entry_guard
+		var carried:=Stroke.Chain.new(turn_guard*start_guard.upper,turn_guard*start_guard.fore,
+				turn_guard*start_guard.shaft,start_guard.twist)
+		key=Stroke.blend(carried,key,1.-carry_pose,true)
 	shoulder_position=right
 	elbow_position=right+key.upper*Stroke.UPPER
 	grip_position=elbow_position+key.fore*Stroke.FOREARM
