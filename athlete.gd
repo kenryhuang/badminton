@@ -643,7 +643,14 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 				plant-=Footwork.flat(position-footwork.back_plant)*side
 		foot=foot.lerp(plant,place)
 		var arc:=sin(PI*place)
-		if s>0: foot+=Vector3(-.10,.18,-.64)*arc
+		if approaching and not back_jump and footwork.lateral_chasse():
+			# The backhand can finish turning before the root finishes
+			# braking. Plant in court space, not under the moving pelvis.
+			var remaining:=maxf(0.,footwork.length-footwork.distance)
+			var reach:=lunge*(1.06 if s>0 else .47)*smoothstep(.09,.21,time_to)
+			foot+=(footwork.route*remaining-reach)*smoothstep(.64,1.,place)
+			foot+=(Vector3(-.04,.098,-.51) if s>0 else Vector3(.025,.046,.24))*arc
+		elif s>0: foot+=Vector3(-.10,.18,-.64)*arc
 		elif back_jump: foot.y+=.04*arc
 		else: foot+=Vector3(-.045,.046,.24)*arc
 		var turning:=sweep*(2.62 if s>0 else 2.18)
@@ -901,6 +908,16 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		style=Stroke.OVERHEAD
 	current_style=style
 	var overhead:=style==Stroke.OVERHEAD
+	var close_load:=0.
+	if adjustment!=null and adjustment.overhead_hand!=0 and not follow and not jump_planned and not jump_active:
+		close_load=smoothstep(.06,.92,adjustment.age/adjustment.duration)
+		if not approaching:
+			h=adjustment.overhead_hand
+			overhead=true
+	var lateral_chasse:=approaching and footwork.lateral_chasse()
+	var lateral_load:=0.
+	if lateral_chasse and not follow and overhead and not jump_planned:
+		lateral_load=smoothstep(.16,.92,footwork.distance/maxf(.01,footwork.length))
 	var high_back:=overhead and h<0
 	var back_takeoff:=high_back and approaching and not follow and (jump_planned or launch_time>-.5)
 	around_head=overhead and h>0 and point.x<-.001 and (approaching or follow)
@@ -1046,7 +1063,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		lean=lerpf(lean,clampf(.53*contact_depth,-.74,.65),reach_weight)
 	# A high backhand is played with the back to the net. Keep player
 	# coordinates fixed so the contact, footwork and camera agree.
-	var turn_in:=smoothstep(-.54,-.195,t) if high_back else 0.
+	var turn_in:=maxf(smoothstep(-.54,-.195,t),maxf(close_load,lateral_load)) if high_back else 0.
 	# Let the approach own the backhand turn. Keep the foot planted
 	# through impact even when the shuttle takes longer to descend.
 	if high_back and footwork.turn_step and (approaching or follow):
@@ -1367,6 +1384,13 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	lean=lerpf(lean,-.075,open_drive)
 	var step_drive:=Vector3.ZERO
 	var step_swing:=0.
+	var step_guard:=0.
+	if overhead and h>0 and (lateral_load>0. or close_load>0.):
+		step_guard=maxf(lateral_load,close_load)
+		# Turn during the gather. Leave the release and impact unchanged.
+		var hold:=step_guard*(1.-smoothstep(-.30,-.20,t))
+		pelvis_yaw=lerp_angle(pelvis_yaw,-.52,hold)
+		yaw=lerp_angle(yaw,-.78,hold)
 	adjustment_weight=0.
 	if adjustment!=null and not jump_active:
 		adjustment_weight=smoothstep(.05,.18,time_to)*(1.-jump_legs) if approaching else 1.
@@ -1380,8 +1404,15 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		var balance_mix:=adjustment_weight*(1.-weight)
 		step_drive=adjustment.drive*balance_mix
 		step_swing=adjustment.counter*balance_mix
-		pelvis_yaw+=adjustment.twist*balance_mix
-		yaw+=adjustment.turn*balance_mix
+		if adjustment.malay and not follow and overhead and h>0:
+			# Keep the same turned stance across key-down. The arm can
+			# be ready while the shuttle is still above hitting height.
+			var hold:=1.-smoothstep(-.30,-.20,t)
+			pelvis_yaw=lerp_angle(pelvis_yaw,adjustment.twist,hold)
+			yaw=lerp_angle(yaw,adjustment.turn,hold)
+		elif close_load<=0. or not overhead:
+			pelvis_yaw+=adjustment.twist*balance_mix
+			yaw+=adjustment.turn*balance_mix
 		roll-=.10*step_drive.x-.045*step_swing
 		lean-=.09*step_drive.length()-.05*step_drive.z
 	var waist:=Basis(Vector3.UP,pelvis_yaw)
@@ -1712,6 +1743,10 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if (adjusting or travelling or set_smash) and not footwork.china_jump:
 			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
 		ready=Stroke.high_guard(ready,carry,t+.064*windup_load*lift*(1.-lift),draw)
+	if step_guard>0. and t<-Stroke.GUARD_READY:
+		# Raise from the carrying pose only once, including when the
+		# shot is selected after the feet have already settled.
+		ready=Stroke.lift_guard(ready,Stroke.raised_guard(),step_guard)
 	if not follow and smash_air>0. and t<0. and not set_smash:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,t)
 	# A close pivot can turn the shoulders before a shot is selected.

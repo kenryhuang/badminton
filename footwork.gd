@@ -37,7 +37,6 @@ class FootSwing:
 # One manual stride from the current support. The match clips its endpoint
 # to the court and landing circle before we plan the two contacts.
 class Adjustment:
-	const HANDOFF:=.30
 	var origin:Vector3
 	var offset:=Vector3.ZERO
 	var lead:=0
@@ -49,16 +48,13 @@ class Adjustment:
 	var plants:Array[Vector3]=[]
 	var yaw_from:Array[float]=[]
 	var yaw_to:Array[float]=[]
-	var entry_speed:=0.
-	var exit_speed:=0.
-	var can_continue:=false
-	var braking_at:=1.
 	var transfer:=Vector3.ZERO
 	var bounce:=0.
 	var twist:=0.
 	var turn:=0.
 	var from_hip:=0.
 	var from_chest:=0.
+	var overhead_hand:=0
 	var right_step:=false
 	var malay:=false
 	var forward
@@ -71,7 +67,7 @@ class Adjustment:
 		var stride:float=CROSS_BEAT*scale*a.crossover_length if crossing else CHASSE_BEAT*scale/a.chasse_frequency
 		return minf(a.step_limit(),stride)
 
-	func _init(a,step:Vector3,request:Vector3,budget:float,rate:float,defending:=false):
+	func _init(a,step:Vector3,request:Vector3,budget:float,rate:float,defending:=false,pivot:=false):
 		origin=a.position
 		# Take the same support and heading sample as a full start, without
 		# inserting a second split-step before a nearby contact.
@@ -79,7 +75,7 @@ class Adjustment:
 		path.begin_split(a,a.reach_center()+request)
 		shoes=path.initial
 		yaw_from=path.start_angle
-		if budget<=.06 or step.is_zero_approx(): return
+		if budget<=.06 or (step.is_zero_approx() and not pivot): return
 		quick=defending or budget<.16
 		var axis:=step.normalized()
 		var span:=shoes[1]-shoes[0]
@@ -87,7 +83,6 @@ class Adjustment:
 		var ahead:=1 if along>=0. else -1
 		var previous=a.adjustment
 		if previous!=null and previous.age>=previous.duration:
-			entry_speed=previous.exit_speed*maxf(0.,axis.dot(previous.offset.normalized()))
 			drive=previous.drive
 			from_hip=previous.twist
 			from_chest=previous.turn
@@ -107,13 +102,11 @@ class Adjustment:
 				pattern=CHASSE
 		var acceleration:float=21.*minf(a.push_strength,a.braking_strength)
 		var span_time:=sqrt(6.*travel/acceleration)
-		if entry_speed>.1: span_time*=.85
+		if pivot: span_time=maxf(.255,span_time)
 		duration=minf(budget,maxf(1.5*travel/limit,span_time))
 		right_step=request.x>0. and request.z==0. and offset.x>.04
-		malay=request.x<=0. and request.z>=0. and duration>=.26 and travel>.22 and not quick
-		# Once turned, continue in that stance instead of pivoting a
-		# second time on an already turned support foot.
-		if malay and from_hip>-.7:
+		malay=pivot and not quick
+		if malay:
 			path.begin_close_pivot(offset)
 			lead=-1
 			return
@@ -127,78 +120,52 @@ class Adjustment:
 		# Narrow the tracks to pass, then open back out on a side shuffle.
 		# Keep the existing stance for a quick defensive catch.
 		var stance:=Vector3(.163,0.,.084) if pattern==CROSSOVER else Vector3(.214,0.,.118)
-		if malay: stance=Vector3(.21,0.,.218)
 		var change:=0. if quick else smoothstep(.10,.26,travel)
 		for i in 2:
 			var side:=2*i-1
 			var plant:=stance*side+Vector3.UP*FLOOR
 			plants.append(offset+shoes[i].lerp(plant,change))
 			var facing:float=-side*(.11 if pattern==CROSSOVER else .21)-axis.x*.13
-			if malay: facing=-1.46 if side>0 else -.82
 			if right_step: facing=path.parallel_heading(side,travel,travel,1.)
 			yaw_to.append(lerp_angle(yaw_from[i],facing,change))
 
-	# Cubic endpoint tangent with no change in speed at the splice.
-	static func tail(u:float,from:float)->float:
-		if u<=from: return 0.
-		var t:=(u-from)/(1.-from)
-		return t*t*(1.-u)
+	# Settle into the same footprints used by the high backhand so the
+	# swing can take over without dragging either ankle across the floor.
+	func set_backhand():
+		malay=false
+		forward=null
+		path.left_pivot=false
+		plants.assign([offset+Vector3(.10,FLOOR,-.155),offset+Vector3(-.44,FLOOR,.26)])
+		yaw_to.assign([2.18,2.62])
+		lead=-1
 
-	func advance(a,dt:float,held:=Vector3.ZERO):
+	func advance(a,dt:float):
 		if age>=duration:
-			exit_speed=0.
-			drive=drive.move_toward(Vector3.ZERO,dt*8.)
-			if not malay and forward==null:
-				bounce=-.046*drive.length()
-				twist=-.23*drive.x
-				turn=-.14*drive.x
 			a.move_to(a.position,0.,dt)
 			return
-		# Resolve a whole contact on a simulation tick, so even a fraction
-		# of a leftover tick won't kill the velocity between two steps.
 		if age==0. and dt>0.: duration=maxf(dt,roundf(duration/dt)*dt)
-		var start:=age/duration
 		age=minf(duration,age+dt)
 		if duration-age<.00001: age=duration
 		var u:=age/duration
 		var axis:=offset.normalized()
-		var speed:=offset.length()/duration
-		if can_continue and start<HANDOFF and u>=HANDOFF and held.dot(axis)>.84:
-			exit_speed=speed
-		if exit_speed>0. and held.dot(axis)<=.84 and braking_at==1.:
-			braking_at=start
-		# Keep the pelvis moving through the support change. A late release
-		# cancels the outgoing velocity over the rest of this step.
-		var d:=offset.length()*smoothstep(0.,1.,u)
-		d+=duration*(minf(entry_speed,speed)*u*(1.-u)*(1.-u)-exit_speed*(tail(u,HANDOFF)-tail(u,braking_at)))
-		a.move_to(origin+axis*d,2.*speed,dt)
-		if age==duration and braking_at<1.: exit_speed=0.
-		# One load, push and catch per stride. Stay low through linked
-		# steps rather than rising to the ready pose between footfalls.
+		a.move_to(origin+offset*smoothstep(0.,1.,u),2.*offset.length()/duration,dt)
 		var strength:=smoothstep(.04,.22,offset.length())*smoothstep(.07,.24,duration)
-		var moving:=exit_speed>0. and braking_at==1.
-		var effort:=strength*(1. if moving else 1.-smoothstep(.62,1.,u))
-		drive=drive.move_toward(axis*effort,dt*10.)
+		var effort:=strength*(1.-smoothstep(.55,.94,u))
+		drive=axis*effort*smoothstep(0.,.23,u)
 		var spring:=sin(PI*u)**2*strength
 		counter=lead*spring
 		var support:=shoes[1]-shoes[0]
 		support.y=0.
-		transfer=support.slide(axis).limit_length(.4)*(-.072*lead*sin(TAU*u)*spring)
-		bounce=.053*spring-.046*drive.length()
+		if not axis.is_zero_approx(): transfer=support.slide(axis).limit_length(.4)*(-.072*lead*sin(TAU*u)*spring)
+		bounce=.029*spring-.020*drive.length()-.016*strength*sin(TAU*u)**2
 		var blend:=smoothstep(0.,.45,u)
 		twist=lerp_angle(from_hip,-.23*drive.x+.21*counter*axis.z,blend)
 		turn=lerp_angle(from_chest,-.14*drive.x-.12*counter,blend)
 		if path.left_pivot:
-			path.advance_close_pivot(a.position-origin)
-			twist=lerp_angle(from_hip,-1.02,path.hip_turn)
-			turn=lerp_angle(from_chest,-1.16,path.shoulder_turn)
-			bounce-=.042*path.pivot_weight
-			# Root travel already contains the forward component of the turn.
-			var support_shift:Vector3=path.pivot_hip*Vector3(1.,0.,1.)
-			transfer=transfer.lerp(support_shift.slide(axis),.24*path.pivot_weight)
-		elif malay:
-			twist=from_hip+.12*counter
-			turn=from_chest-.09*counter
+			path.advance_close_pivot(offset,a.position-origin,u)
+			twist=lerp_angle(from_hip,-.74,path.hip_turn)
+			turn=lerp_angle(from_chest,-1.06,path.shoulder_turn)
+			bounce-=.018*path.pivot_weight
 		elif forward!=null:
 			forward.advance(a,dt)
 			bounce=forward.spring_height()
@@ -216,7 +183,7 @@ class Adjustment:
 		var i:=(s+1)/2
 		if path.left_pivot: return path.angles[i]
 		if forward!=null: return forward.headings[i]
-		if duration<=0.: return yaw_from[i]
+		if duration<=0. or yaw_to.is_empty(): return yaw_from[i]
 		return lerp_angle(yaw_from[i],yaw_to[i],smoothstep(.06,.90,swing_phase(s)))
 
 	func ankle(s:int,position:Vector3)->Vector3:
@@ -224,8 +191,13 @@ class Adjustment:
 		if path.left_pivot: return path.shoes[index]
 		if forward!=null: return forward.shoes[index]
 		var moved:=position-origin
-		if duration<=0.: return shoes[index]-moved
-		var lift:=.167 if pattern==CROSSOVER else (.115 if s==lead else .105)
+		if duration<=0. or plants.is_empty(): return shoes[index]-moved
+		if overhead_hand<0:
+			var phase:=smoothstep(0.,1.,swing_phase(s))
+			var shoe:=shoes[index].lerp(plants[index],phase)
+			shoe+=Vector3(0.,.078,.115*s)*sin(PI*phase)
+			return shoe-moved
+		var lift:=.167 if pattern==CROSSOVER else (.076 if s==lead else .055)
 		lift*=smoothstep(0.,.44,offset.length())
 		return FootSwing.sample(shoes[index],plants[index],swing_phase(s),lift,offset.normalized())-moved
 
@@ -1084,6 +1056,9 @@ func lateral_foot(s:int,d:float,first:Vector3)->Vector3:
 	var lift:=.115*side_reach if lead else .047*smoothstep(.0,.26,goal.distance_to(first))
 	return swing_foot(s,first,goal,u,lift,route)-route*d
 
+func lateral_chasse()->bool:
+	return active and parallel and short_run and pattern==CHASSE and not defense and not china_jump
+
 func short_stride(s:int,d:float,first:Vector3,lane:Vector3)->Vector3:
 	if side_reach>0.: return lateral_foot(s,d,first)
 	var lead:=s!=push
@@ -1104,14 +1079,17 @@ func short_stride(s:int,d:float,first:Vector3,lane:Vector3)->Vector3:
 			if d<=length*.42:
 				goal=pad
 				stop=length*.32
-				lift=.092
+				lift=.074 if parallel else .092
 			else:
 				first=pad
 				start=length*.42
 		else:
 			start=.21 if entry==MALAY else .11
 			stop=length*.92
-			lift=.13
+			lift=.073 if parallel else .13
+		if parallel:
+			if lead and start>0.: lift=.083
+			if not lead: start=.085
 	var u:=clampf((d-start)/maxf(.001,stop-start),0.,1.)
 	var shoe:=swing_foot(s,first,goal,u,lift,route)-route*d
 	if entry==BACK_TURN and s==1: shoe.z-=.18*swing[1]
@@ -1249,34 +1227,37 @@ func pivot_ankle()->Vector3:
 	var offset:=BALL_OF_FOOT.rotated(Vector3.UP,PIVOT_YAW)
 	return pivot_toe-offset
 
-# A nearby Malay turn starts on the live left forefoot. Use the rear
-# approach's pad, pivot and ankle arc, without assuming a split landing.
+# The close turn runs on the one-step clock, even when the player is
+# already in hitting range and only has to pivot about the forefoot.
 func begin_close_pivot(offset:Vector3):
 	entry=MALAY
-	route=offset.normalized()
-	length=offset.length()
 	left_pivot=true
-	pad_end=length*.23
-	pivot_end=length*.50
-	pivot_release=length*.59
-	pivot_toe=initial[0]+BALL_OF_FOOT+route*minf(.22,length*.33)
+	fixed_left=offset.length()<.12
+	pivot_toe=initial[0]+BALL_OF_FOOT.rotated(Vector3.UP,start_angle[0])
 	shoes.assign(initial)
 	angles.assign(start_angle)
 
-func advance_close_pivot(delta:Vector3):
-	travelled=flat(delta)
-	distance=minf(length,travelled.length())
-	pivot_motion()
+func advance_close_pivot(offset:Vector3,delta:Vector3,u:float):
+	hip_turn=smoothstep(.04,.66,u)
+	shoulder_turn=smoothstep(.13,.83,u)
+	pivot_weight=sin(PI*hip_turn)
+	var anchor:=pivot_toe-delta
 	for i in 2:
 		var s:=2*i-1
-		var goal:=route*length+Vector3(s*.21,FLOOR,s*.218)
-		if s>0:
-			shoes[i]=pivot_right(initial[i],goal,length*.84,.14,true)
-		elif distance<pivot_release:
-			shoes[i]=pivot_start_foot(initial[i])
-		else:
-			shoes[i]=rear_swing(s,pivot_ankle(),goal,pivot_release,length,.09)
-		retreat_heading(i,0.,1.)
+		var phase:=smoothstep(.0,.60,u) if i==0 else smoothstep(.30,.96,u)
+		if fixed_left: phase=hip_turn if i==0 else smoothstep(.12,.87,u)
+		angles[i]=lerp_angle(start_angle[i],-.64 if i==0 else -1.32,phase)
+		if i==0 and fixed_left:
+			heel_lift[0]=.17*pivot_weight
+			var lever:=BALL_OF_FOOT.rotated(Vector3.RIGHT,-heel_lift[0])
+			shoes[0]=anchor-lever.rotated(Vector3.UP,angles[0])
+			continue
+		# Each shoe lifts just once. The right foot opens behind the hip
+		# as the leading leg takes the load, with no preliminary pad.
+		var goal:=offset+Vector3(.19*s,FLOOR,.205*s)
+		var lift:=(.054 if i==0 else .073)*smoothstep(.02,.36,initial[i].distance_to(goal))
+		shoes[i]=initial[i].lerp(goal,phase)-delta
+		shoes[i].y+=lift*sin(PI*phase)
 
 func parallel_heading(s:int,d:float,span:float,reach:float)->float:
 	if s==push: return 0.
@@ -1914,6 +1895,15 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			# Load the lower ankle and rise when both supports release.
 			var rebound:=smoothstep(.002,.078,shoes[0].y-FLOOR)*smoothstep(.002,.078,shoes[1].y-FLOOR)
 			takeoff=traveling*lerpf(-.024,.016,rebound)*(1.-finish)
+			if lateral_chasse():
+				# Unload the split, yield onto the outside foot at .32,
+				# then spring through the gather before the last plant.
+				var u:=clampf(distance/length,0.,1.)
+				var push:=smoothstep(0.,.21,u)*(1.-smoothstep(.21,.38,u))
+				var gather:=smoothstep(.38,.66,u)*(1.-smoothstep(.66,.93,u))
+				var release:=smoothstep(0.,.19,u)
+				var height:=.042*push+.029*gather-.024*release
+				takeoff=height*(1.-smoothstep(.90,1.,u))
 		if lateral_pass:
 			# Absorb each landing with a soft knee. The opposite ankle can
 			# be high even as the pelvis sinks over the loaded shoe.

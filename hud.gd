@@ -457,10 +457,12 @@ func draw_footwork(incoming:bool,y:int):
 				if g.rear_opening_key(): detail="直接选招 · 方向＋击球蹬跳"
 				if a.adjustment!=null and a.adjustment.age<a.adjustment.duration:
 					stage=["收短步幅","并步","交叉步"][a.adjustment.pattern]
-					if a.adjustment.path.left_pivot: stage="马来步转身"
+					if a.adjustment.overhead_hand<0: stage="反手转身"
+					elif a.adjustment.offset.is_zero_approx(): stage="原地侧身"
+					elif a.adjustment.path.left_pivot: stage="侧身让位"
 					elif a.adjustment.forward!=null: stage="向前回动"
 					elif a.adjustment.right_step: stage="向右让位"
-					detail="长按连续移动 · 松开收步"
+					detail="一次调整 · 可同时选招"
 	elif w.defense and w.struck and a.strike_age<w.DEFENSE_PLANT:
 		stage="右脚落地"
 		detail="随挥 · 屈膝缓冲"

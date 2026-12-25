@@ -179,11 +179,19 @@ def bind(sleeve_blends):
                 # Intermediate rotations keep the seat round through
                 # flexion. Share both sides only near the saddle.
                 t=min(1,max(0,(drop-.003)/.184))
-                span=max(.0005,.080*(1-t))
+                # Lift the front panel with the hip crease before the
+                # cuff turns up. Leave the shared saddle and seat stable.
+                panel=min(1,max(0,(abs(x)-.045)/.055))*min(1,max(0,(y+.018)/.095))
+                t+=.24*panel*t*(1-t)
+                # Share more of the rear panel between legs so a deep
+                # lunge cannot drag the centre seam down to a point.
+                rear=min(1,max(0,(-y-.015)/.105))
+                span=max(.0005,(.080+.125*rear)*(1-t))
                 right=min(1,max(0,.5+.5*x/span))
+                right+=rear*(right*right*(3-2*right)-right)
                 # Overlap the two transitions on the outside of the
                 # leg. At the centre keep at most four influences.
-                overlap=.19*min(1,max(0,(abs(x)-.06)/.04))
+                overlap=.19*min(1,max(0,(abs(x)-max(.06,span))/.04))
                 u=min(1,t/(.5+overlap))
                 vleg=max(0,(t-.5+overlap)/(.5+overlap))
                 hip=1-u*u*(3-2*u)

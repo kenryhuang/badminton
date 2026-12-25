@@ -40,33 +40,20 @@ func close_adjustments():
 		player.pose(0.)
 		game.plan()
 		var origin:Vector3=player.position
-		var feet:=[shoe("L"),shoe("R")]
-		var slip:=0.
-		var lift:=Vector2.ZERO
-		var handoff:=0.
 		key(KEY_D)
 		key(KEY_D,false)
+		var step=player.adjustment
 		for i in 64:
 			game.tick(DT,DT)
-			if gap>1.5: continue
-			var step=player.adjustment
-			if step==null: continue
-			# The outside shoe opens. The pushing leg releases just before
-			# the catch and neither planted shoe may drift across the floor.
-			if step.swing_phase(-1)==0.: slip=maxf(slip,feet[0].distance_to(shoe("L")))
-			if step.swing_phase(1)==1.: slip=maxf(slip,(origin+step.plants[1]).distance_to(shoe("R")))
-			handoff=maxf(handoff,minf(shoe("L").y,shoe("R").y)-.11)
-			lift=lift.max(Vector2(shoe("L").y,shoe("R").y))
+			if gap<=1.5: check(player.covers(game.landing),"lost close coverage")
 		if gap>1.5:
 			check(game.on_route(),"outside reach skipped split")
 			continue
-		check(not game.on_route() and game.close_ball,"inside reach forced split")
+		check(step!=null and game.close_ball and not game.on_route(),"inside reach forced split")
 		var travel:Vector3=player.position-origin
-		check(absf(travel.x-.65)<.002,"wrong standard chasse length "+str(gap))
-		check(lift.x>.20 and lift.y>.21 and slip<.005,"shuffle failed to plant")
-		check(handoff>.01 and handoff<.045,"missing or exaggerated chasse push")
-		check(shoe("L").distance_to(feet[0]+travel)<.025,"trailing foot did not close")
-		check(shoe("R").distance_to(feet[1]+travel)<.025,"outside foot did not reopen")
+		check(absf(travel.x-.65)<.002,"right stride exceeded the step limit "+str(gap))
+		for i in 2:
+			check(shoe("L" if i==0 else "R").distance_to(origin+step.plants[i])<.005,"missed final support")
 		key(KEY_J)
 		key(KEY_J,false)
 		for i in 480:
@@ -74,104 +61,137 @@ func close_adjustments():
 			game.tick(DT,DT)
 		check(game.receiver==1 and player.to_global(player.sweet_spot).distance_to(game.start)<.005,"missed adjusted stroke "+str(gap))
 
-func shuffle_controls():
-	for gap in [.0,.3,.9,1.5]:
-		incoming(.2,.2)
-		player.position=Vector3(game.landing.x-gap,0.,game.landing.z)
-		player.pose(0.)
-		game.plan()
-		var start:Vector3=player.position
-		# A and down choose a position to the left and behind the shuttle.
-		key(KEY_A)
-		key(KEY_DOWN)
-		for i in 58:
-			game.tick(DT,DT)
-			check(player.covers(game.landing) and game.wrong_step==null,"shuffle left reach")
-		var delta:Vector3=player.position-start
-		if gap==0.:
-			check(delta.x<-.50 and is_equal_approx(-delta.x,delta.z),"held diagonal stride")
-		elif gap<1.:
-			check(delta.x<-.35 and delta.z>.45,"lost diagonal travel at rim")
-		else:
-			check(delta.z>.1 and delta.x>=0.,"no tangential movement on rim")
-		key(KEY_J)
-		key(KEY_J,false)
-		for i in 60: game.tick(DT,DT)
-		var stop:Vector3=player.position
-		for i in 12: game.tick(DT,DT)
-		check(stop.is_equal_approx(player.position) and game.aim==0 and game.depth_aim==0,"shuffle leaked into aim")
-		key(KEY_A,false)
-		key(KEY_DOWN,false)
-	# Queue a tap during the leading foot's swing, then release both keys.
+func close_feed(gap:float,depth:=0.):
 	incoming(.2,.2)
-	player.position=Vector3(game.landing.x,0.,game.landing.z)
+	player.serving=false
+	player.position=Vector3(game.landing.x-gap,0.,game.landing.z+depth)
 	player.pose(0.)
 	game.plan()
-	var origin:Vector3=player.position
+
+func shuffle_controls():
+	# A single diagonal input must be combined before lift-off, then
+	# stay planted until another key press, even at the reach boundary.
+	for gap in [.0,.3,.9,1.5]:
+		close_feed(gap)
+		var start:Vector3=player.position
+		key(KEY_A)
+		key(KEY_DOWN)
+		var step=player.adjustment
+		for i in 100:
+			game.tick(DT,DT)
+			check(player.covers(game.landing) and game.wrong_step==null,"shuffle left reach")
+			check(player.adjustment==step,"held diagonal triggered another step")
+		var delta:Vector3=player.position-start
+		if gap==0.: check(delta.x<-.4 and delta.z>.2,"did not set behind the contact")
+		key(KEY_J)
+		key(KEY_J,false)
+		for i in 30: game.tick(DT,DT)
+		check(game.aim==0 and game.depth_aim==0,"shuffle leaked into aim")
+		key(KEY_A,false)
+		key(KEY_DOWN,false)
+	# A fresh key press can be buffered without redirecting an airborne foot.
+	close_feed(0.)
 	key(KEY_LEFT)
 	key(KEY_LEFT,false)
 	for i in 7: game.tick(DT,DT)
 	var first=player.adjustment
-	key(KEY_S)
-	key(KEY_S,false)
+	key(KEY_D)
+	key(KEY_D,false)
 	check(first!=null and first==player.adjustment,"redirected a foot in mid-air")
 	for i in 112: game.tick(DT,DT)
-	var shift:Vector3=player.position-origin
-	check(shift.x<-.50 and shift.z>.78 and shift.length()<1.4,"lost buffered turn or rear stride")
-	# A held outward direction should shorten the last stride and stop
-	# with the shuttle still covered, including the weight transfer.
-	incoming(.2,.2)
-	player.position=Vector3(game.landing.x-1.2,0.,game.landing.z)
-	player.pose(0.)
-	game.plan()
-	origin=player.position
-	key(KEY_LEFT)
-	for i in 90:
-		game.tick(DT,DT)
-		check(player.covers(game.landing),"stride exceeded the reach circle")
-		if i==52: check(player.approach_velocity.length()<.25,"braked too late at rim")
-	key(KEY_LEFT,false)
-	var gap:=Vector2(game.landing.x-player.position.x,game.landing.z-player.position.z)
-	check(origin.x-player.position.x>.2 and absf(gap.length()-1.47)<.002,"held direction pushed past rim")
+	check(player.adjustment!=first and player.adjustment.right_step,"lost fresh buffered press")
 
-func continuous_steps():
+func one_step():
 	for code in [KEY_D,KEY_A,KEY_S,KEY_W]:
-		incoming(.2,.2)
-		player.position=Vector3(game.landing.x,0.,game.landing.z)
-		player.pose(0.)
-		game.plan()
+		close_feed(.0,1.1 if code==KEY_W else 0.)
+		var origin:Vector3=player.position
 		key(code)
-		var previous:Vector3=player.position
-		var speed:=0.
-		var minimum:=INF
-		var crossed:=false
-		var heights:=Vector2(INF,-INF)
-		var previous_hip:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones.Hip).origin)
-		var slowest_hip:=INF
+		var step=player.adjustment
+		var up:=[false,false]
+		var lifts:=[0,0]
+		var feet:=[shoe("L"),shoe("R")]
+		var min_gap:=INF
 		var turn:=0.
-		for i in 150:
-			if i==86: key(code,false)
+		for i in 130:
 			game.tick(DT,DT)
-			var step=player.adjustment
-			var now:Vector3=player.position
-			speed=(now-previous).dot(game.MOVE_AXIS[code])/DT
-			previous=now
-			var hip:Vector3=player.to_global(player.rig.get_bone_global_pose(player.bones.Hip).origin)
-			if i>9 and i<86:
-				minimum=minf(minimum,speed)
-				slowest_hip=minf(slowest_hip,(hip-previous_hip).dot(game.MOVE_AXIS[code])/DT)
-			previous_hip=hip
-			heights=Vector2(minf(heights.x,hip.y),maxf(heights.y,hip.y))
-			var chest:int=player.bones.Thorax
-			var torso:Basis=player.rig.get_bone_global_pose(chest).basis*player.rest[chest].transposed()
-			turn=maxf(turn,absf(torso.get_euler().y))
-			if step!=null and step.pattern==player.Footwork.CROSSOVER:
-				if shoe("L").z>shoe("R").z+.025: crossed=true
-			check(shoe("L").distance_to(shoe("R"))>.19,"colliding adjustment feet")
-		check(minimum>.3 and absf(speed)<.001,"stop between strides or drift after release")
-		check(heights.y-heights.x>.022,"missing leg compression")
-		check(slowest_hip>.35 and turn>.07,"stalled pelvis or rigid chest")
-		check(crossed==(code==KEY_S),"unexpected passing step")
+			check(player.adjustment==step,"held input repeated "+char(code))
+			var line:Vector3=player.shoulder_position-player.rig.get_bone_global_pose(player.bones.ArmL).origin
+			var yaw:=atan2(line.z,line.x)
+			min_gap=minf(min_gap,shoe("L").distance_to(shoe("R")))
+			for j in 2:
+				var ankle:=shoe("L" if j==0 else "R")
+				if ankle.y>.134 and not up[j]:
+					up[j]=true
+					lifts[j]+=1
+				if ankle.y<.119: up[j]=false
+				if i==60: feet[j]=ankle
+				if i>60: check(ankle.distance_to(feet[j])<.002,"drift after landing")
+			if i==60: turn=yaw
+			if i>60: check(absf(angle_difference(turn,yaw))<.02,"re-turned after plant")
+		key(code,false)
+		check(min_gap>.19 and lifts.max()<=1,"colliding or repeated lifts "+char(code)+str(lifts))
+		check(player.position.distance_to(origin+step.offset)<.002,"missed planned base")
+		if code in [KEY_A,KEY_S]:
+			check(turn>.95 and player.grip_position.y>1.4,"late turn or guard")
+		if code==KEY_D: check(turn<-2.7,"late backhand pivot")
+	# On either side of the centre the same high ball can already
+	# have room for the overhead. Pivot without displacing the base.
+	for gap in [-.35,.35]:
+		close_feed(gap)
+		var origin:Vector3=player.position
+		key(KEY_A)
+		key(KEY_A,false)
+		var step=player.adjustment
+		for i in 85:
+			game.tick(DT,DT)
+			var toe:Vector3=player.Footwork.BALL_OF_FOOT.rotated(Vector3.RIGHT,-step.path.heel_lift[0])
+			check((shoe("L")+toe.rotated(Vector3.UP,step.heading(-1))).distance_to(origin+step.path.pivot_toe)<.004,"pivot toe slipped")
+		check(player.position.distance_to(origin)<.001 and step.path.shoulder_turn>.99,"unneeded shuffle")
+
+# Select late enough for the last plant and forward swing to overlap.
+func moving_contact():
+	for gap in [.0,.35]:
+		close_feed(gap)
+		for i in 192: game.tick(DT,DT)
+		key(KEY_A)
+		key(KEY_J)
+		key(KEY_A,false)
+		key(KEY_J,false)
+		var schedule:float=game.meet
+		var step=player.adjustment
+		var ready:=false
+		for i in 90:
+			game.tick(DT,DT)
+			if game.receiver!=0 or game.phase!=game.PLAY: break
+			check(is_equal_approx(schedule,game.meet),"replanned contact after step")
+			if player.stroke_time<-.2 and step.path.hip_turn>.8:
+				if player.grip_position.y>1.30 and step.age<step.duration: ready=true
+		check(ready and game.receiver==1,"failed to load on the step or hit")
+		check(player.to_global(player.sweet_spot).distance_to(game.start)<.005,"late adjustment missed strings")
+
+func lateral_plant():
+	close_feed(-1.98)
+	for i in 177: game.tick(DT,DT)
+	key(KEY_A)
+	key(KEY_A,false)
+	key(KEY_J)
+	key(KEY_J,false)
+	var w=player.footwork
+	check(w.lateral_chasse(),"expected lateral chasse")
+	var anchors:=[]
+	var clearance:=INF
+	var slip:=0.
+	for i in 100:
+		game.tick(DT,DT)
+		if game.receiver!=0: break
+		var l:=shoe("L")
+		var r:=shoe("R")
+		clearance=minf(clearance,l.distance_to(r))
+		if player.pivot<.999 or player.time_to<.21: continue
+		if anchors.is_empty(): anchors=[l,r]
+		slip=maxf(slip,maxf(l.distance_to(anchors[0]),r.distance_to(anchors[1])))
+	check(not anchors.is_empty() and slip<.005 and clearance>.19,"sliding or overlapping backhand plant")
+	check(game.receiver==1 and player.to_global(player.sweet_spot).distance_to(game.start)<.005,"lateral contact")
 
 func close_stances():
 	for code in [KEY_A,KEY_S,KEY_D,KEY_W]:
@@ -210,11 +230,7 @@ func close_stances():
 						else: after_selection+=1
 				if step.age<step.duration:
 					check(player.covers(game.landing),"lost coverage during "+char(code))
-					if step.path.left_pivot and step.path.distance>step.path.pad_end and step.path.distance<step.path.pivot_end:
-						var toe:Vector3=player.Footwork.BALL_OF_FOOT.rotated(Vector3.RIGHT,-step.path.heel_lift[0])
-						toe=shoe("L")+toe.rotated(Vector3.UP,step.heading(-1))
-						check(toe.distance_to(origin+step.path.pivot_toe)<.004,"sliding left forefoot")
-						planted+=1
+					if step.path.left_pivot and step.path.hip_turn>.95: planted+=1
 			var relative:Vector3=game.start-player.position
 			check(game.receiver==1 and player.hand==hand,"missed adjusted shot "+char(code))
 			if code in [KEY_A,KEY_S]:
@@ -222,7 +238,7 @@ func close_stances():
 				check(planted>3 and step.path.hip_turn>.99 and step.path.shoulder_turn>.99,"missing Malay pivot")
 				check(relative.x>.25 and relative.z<-.2,"ball not in front of racket shoulder")
 			elif code==KEY_D:
-				check(player.position.x>origin.x+.5 and relative.x<-.25,"right step did not clear the backhand")
+				check(player.position.x>origin.x+.4 and relative.x<-.25,"right step did not clear the backhand")
 			else:
 				check(step.forward!=null and step.forward.progress>.99 and player.position.z<origin.z-.5,"missing forward recovery stride")
 
@@ -233,7 +249,9 @@ func exercise():
 	player=game.players[0]
 	close_adjustments()
 	shuffle_controls()
-	continuous_steps()
+	one_step()
+	moving_contact()
+	lateral_plant()
 	close_stances()
 	for h in [-1,1]:
 		incoming(h*1.32,h*1.32)
@@ -287,7 +305,7 @@ func exercise():
 		game.tick(DT)
 		key(towards,false)
 		check(game.locked_hand==0 and player.position.x==at_press,"cancel consumed old aim as movement")
-	# Crossing the one-metre threshold before pressing must change the preview.
+	# A ball already to the left needs a turn, not another full right step.
 	incoming(.1,.1)
 	player.position.x=game.landing.x+.8
 	player.position.z=game.landing.z-.24
@@ -296,7 +314,7 @@ func exercise():
 	for i in 80:
 		game.tick(DT)
 		check(player.covers(game.landing),"held direction escaped reach")
-	check(player.reach_center().x>game.landing.x+1.,"never crossed the hand boundary")
+	check(absf(player.position.x-game.landing.x-.8)<.01,"unnecessary backhand travel")
 	key(KEY_D,false)
 	check(game.planned_hand==-1 and game.locked_hand==0,"stale preview after moving")
 	key(KEY_I)

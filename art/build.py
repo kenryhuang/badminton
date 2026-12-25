@@ -582,43 +582,53 @@ def shorts_mesh(base,shade):
             F.append(quad if side>0 else quad[::-1])
             C.append(shade if hem else base if len(top)==32 and i==8 else dark)
     ring=[]
-    for drop,w,d,offset in [(-.012,.165,.111,.003),(.018,.179,.119,.006),
-                             (.048,.192,.126,.009),(.080,.199,.128,.011)]:
+    for drop,w,d,offset in [(-.012,.165,.111,.003),(.018,.183,.118,.006),
+                             (.048,.196,.123,.009),(.064,.200,.125,.010),
+                             (.080,.202,.125,.011)]:
         row=[]
         for i in range(48):
             a=i*pi/24
             x=w*sin(a)
             rear=max(0,cos(a))
-            z=offset+d*cos(a)+.021*rear*bulge(abs(x),.091,.063)
+            z=offset+d*cos(a)+.013*rear*bulge(abs(x),.086,.074)
             row.append(vertex(x,-drop-.026*rear**4*(drop/.08)**2,z))
         if ring: strip(ring,row)
         ring=row
     bridge=[]
     for i in range(1,8):
         t=i/8
-        bridge.append(vertex(0,-.080-.026*t-.037*sin(pi*t),.010-.128*cos(pi*t)))
+        bridge.append(vertex(0,-.080-.026*t-.037*sin(pi*t),.011-.125*cos(pi*t)))
     for s in (-1,1):
         top=[ring[s*i] for i in range(25)]+bridge
         # Taper into the quadriceps, then turn the fabric under the
         # opening. The return sits inside the upper leg even from below.
-        for drop,w,d,offset in [(.118,.102,.127,.009),(.154,.103,.119,.004),
-                                 (.181,.105,.115,0),(.203,.107,.114,-.002),
-                                 (.216,.108,.115,-.002),(.220,.107,.114,-.002),
-                                 (.221,.102,.110,-.002),(.218,.086,.093,-.002)]:
+        for drop,w,d,offset in [(.118,.099,.118,.011),(.154,.098,.111,.007),
+                                 (.181,.096,.105,.003),(.203,.095,.102,.001),
+                                 (.216,.095,.102,.001),(.220,.094,.101,.001),
+                                 (.221,.090,.097,.001),(.218,.077,.084,.001)]:
             row=[]
             for i in range(32):
                 a=(i-4)*pi/16
                 x=.104+w*sin(a)+max(0,w-.098)*max(0,-sin(a))**3
-                y=-drop+.016*max(0,sin(a))**3*bulge(drop,.22,.058)
+                y=-drop+.006*max(0,sin(a))**3*bulge(drop,.22,.058)
                 # Follow the seat into the back of each thigh. Lower
                 # the inner seam gradually as it leaves the shared saddle.
                 y-=max(0,.174-drop)*(.30*max(0,cos(a))+.49*max(0,-sin(a)))
                 # A little ease over the outer quadriceps, tapering to
                 # zero at the saddle so the two inseams stay apart.
                 fold=bulge(drop,.205,.061)*max(0,sin(a))
-                x+=fold*(.004+.005*sin(6*a+.6*s))
-                z=offset+d*cos(a)+fold*.006*sin(5*a+18*drop)
+                x+=fold*(.002+.0025*sin(6*a+.6*s))
+                z=offset+d*cos(a)+fold*.003*sin(5*a+18*drop)
                 row.append(vertex(s*x,y,z))
+            # Only the hip fold needs extra rows when a lunge stretches
+            # the fabric. Keep the whole garment at one subdivision.
+            if drop in (.118,.154):
+                mid=[]
+                for a,b in zip(top,row):
+                    mid.append(len(V))
+                    V.append(tuple((u+v)*.5 for u,v in zip(V[a],V[b])))
+                strip(top,mid,s)
+                top=mid
             strip(top,row,s,drop>.21)
             top=row
     shorts=finish('Hip')

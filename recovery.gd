@@ -182,9 +182,12 @@ func advance(a,dt:float):
 				foot=swing(pass_at,pass_at+axis*span,maxf(0.,phase-.85)/.57,.105)
 		else:
 			var lift:=.37 if crossing else (0. if first else .23)
-			if pair==0 and first and not crossing: lift=first_lift
+			if pair==0 and not crossing:
+				# Release the trailing heel earlier on the long first push
+				# so the loaded knee does not lock at full extension.
+				lift=first_lift if first else lerpf(.23,.125,smoothstep(.7,1.1,span))
 			var land:=.93 if crossing else (1. if not first else (.80 if pair==pairs-1 else .68))
-			foot=swing(before,after,clampf((phase-lift)/(land-lift),0.,1.),.105 if crossing else .075)
+			foot=swing(before,after,clampf((phase-lift)/(land-lift),0.,1.),.105 if crossing else (.074 if first else .068))
 		shoe_velocity[i]=(foot-previous-shoes[i])/maxf(dt,.00001)
 		shoes[i]=foot-travel
 		headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,.56,progress))

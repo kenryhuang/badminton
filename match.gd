@@ -2031,14 +2031,23 @@ func close_stride(a,origin:Vector3,direction:Vector3)->Vector3:
 	# Skilled players can place a shorter adjustment without changing gait.
 	stride=minf(a.step_limit(),stride*lerpf(1.,a.precision_step(),.28))
 	var travel:=direction*stride
-	# Use the contact, not the floor projection, for forehand clearance.
-	# Keep the requested axis dominant and never steer against it.
-	if direction.x<=0. and direction.z>=0. and meet<9.:
+	# Fit one step to the contact. A slightly left high shuttle can
+	# already be taken around the head without moving the base.
+	if meet<9. and defense_samples.is_empty():
+		var relative:=intercept-origin
 		var target:=contact_stance(intercept,FOREHAND,1)-origin
-		if direction.z==0.:
-			travel.z=clampf(target.z,0.,stride*.70)
-		elif direction.x==0.:
-			travel.x=clampf(target.x,-stride*.72,0.)
+		if direction.x<=0. and direction.z>=0.:
+			if intercept.y>1.80 and relative.z<-.12 and relative.z>-.75 and (
+					absf(target.x)<.19 or (relative.x<-.15 and relative.x>-.43)):
+				return Vector3.ZERO
+			travel.x=minf(0.,target.x)
+			travel.z=maxf(0.,target.z)
+			if direction.z==0.: travel.z=minf(travel.z,stride*.65)
+			if direction.x==0.: travel.x=maxf(travel.x,-stride*.72)
+		elif direction.x>0. and direction.z==0.:
+			travel.x=maxf(0.,relative.x+STANCE_GAP)
+		elif direction.x==0. and direction.z<0.:
+			travel.z=minf(0.,target.z)
 		travel=travel.limit_length(stride)
 	var step:=manual_mark(origin,travel)-origin
 	# Leave a margin for weight transfer. At the rim a diagonal can
@@ -2059,7 +2068,10 @@ func adjust_close(a,from_brake:bool):
 		if previous!=null and previous.age==0. and previous.duration>0.: a.adjustment=null
 		return
 	var step:=close_stride(a,a.position,direction)
-	if step.is_zero_approx() and not from_brake: return
+	var high:=intercept.y>1.80 and meet<9. and defense_samples.is_empty()
+	var pivot:=high and direction.x<=0. and direction.z>=0.
+	var right:=direction.x>0. and direction.z==0.
+	if step.is_zero_approx() and not from_brake and not high: return
 	var budget:float=meet-ball.elapsed-delay-.08
 	# A short block and the receiving step can happen together. The
 	# forward swing already sets a lower bound on time to contact.
@@ -2067,10 +2079,14 @@ func adjust_close(a,from_brake:bool):
 	if quick: budget=FORWARD_SWING if meet>=9. else maxf(FORWARD_SWING,meet-ball.elapsed-delay)
 	# Even without time for a step, keep the planted feet after braking.
 	if budget>.06 or from_brake:
-		var stride:=Athlete.Footwork.Adjustment.new(a,step,direction,budget,run_speed(0),quick)
-		# Brake into the last plant instead of carrying speed into a blocked step.
-		stride.can_continue=budget>stride.duration+.06 and not close_stride(a,a.position+stride.offset,direction).is_zero_approx()
+		var stride:=Athlete.Footwork.Adjustment.new(a,step,direction,budget,run_speed(0),quick,pivot)
 		a.adjustment=stride
+		if high and budget>=.16 and not stride.quick:
+			stride.right_step=right
+			stride.overhead_hand=stance_for(a)
+			stride.duration=minf(budget,maxf(stride.duration,.32 if stride.overhead_hand<0 else .255))
+			if stride.overhead_hand<0:
+				stride.set_backhand()
 
 # Assistance supplies the start signal only. A manual tap or drill uses
 # the same split, hand selection and stride plan from the current feet.
@@ -2683,16 +2699,19 @@ func manual_intercept():
 	var a=players[0]
 	var best_cost:=INF
 	var first:=maxf(maxf(ball.elapsed+F.DT,earliest_hit),reaction+.05)
+	var travel:=Vector3.ZERO
+	if a.adjustment!=null and not a.adjustment.quick:
+		travel=a.adjustment.origin+a.adjustment.offset-a.position
 	for sample in candidates:
 		var when:float=sample[2]
 		var p:Vector3=sample[0]
 		if round_head and p.y<=1.80: continue
 		if when<first: continue
-		var offset:Vector3=a.contact_offset(p,landing,when-ball.elapsed)
+		var offset:Vector3=a.contact_offset(p,landing,when-ball.elapsed,travel)
 		if not a.inside_radius(offset): continue
 		# A wide return is easier lower down. Height ranks real points on
 		# the flight, never cuts a sector out of the horizontal circle.
-		var gap:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
+		var gap:=Athlete.Footwork.flat(p-a.position-travel).length()
 		var target:=F.drive_height(p) if slot==3 else lerpf(2.35,1.36,smoothstep(.94,1.66,gap))
 		if absf(p.z)<2.18 and slot in [2,5]: target=1.30
 		var cost:=absf(p.y-target)+.18*absf(offset.z+.40)+.08*absf(offset.x)+.12*when
@@ -2758,6 +2777,8 @@ func timing_reachable(sample:Array,index:=0,net_touch:=false)->bool:
 	var travel:=Vector3.ZERO
 	if index==1 or on_route():
 		travel=Athlete.Footwork.flat(destination-a.position)
+	elif a.adjustment!=null and a.adjustment.overhead_hand!=0 and eta>=a.adjustment.duration-a.adjustment.age:
+		travel=a.adjustment.origin+a.adjustment.offset-a.position
 	return a.inside_radius(a.contact_offset(p,landing,eta,travel))
 
 func refine_clear_contact():
@@ -2813,8 +2834,28 @@ func net_touch_contact()->Array:
 		error=gap
 	return best
 
-# Descending samples are ordered highest first. Keep each point's real
-# position, velocity and flight clock together, even on a diagonal drive.
+# Use the first reachable descending overhead once the step is loaded.
+# Keep the shot family and the player's explicit height choices intact.
+func use_early_overhead():
+	var a=players[0]
+	var w=a.footwork
+	var lateral:bool=on_route() and w.lateral_chasse()
+	var adjusted:bool=close_ball and a.adjustment!=null and a.adjustment.overhead_hand!=0
+	if not (lateral or adjusted) or intercept.y<=1.80: return
+	if slot not in [1,2,4,5,F.HIGH_CLEAR_SLOT]: return
+	var plant:float=time_to_plant() if lateral else a.adjustment.duration-a.adjustment.age
+	var base:Vector3=destination if lateral else a.adjustment.origin+a.adjustment.offset
+	var kind:=player_shot(intercept,expected_velocity)
+	for sample in candidates:
+		if sample[2]>=meet: break
+		var eta:float=sample[2]-ball.elapsed-delay
+		var gap:Vector3=sample[0]-base
+		if eta<plant or sample[1].y>=0. or gap.y<=1.80 or gap.z>.05: continue
+		if Athlete.Footwork.flat(gap).length()>1. or player_shot(sample[0],sample[1])!=kind: continue
+		if not timing_reachable(sample): continue
+		set_contact(sample)
+		break
+
 func plan_timing():
 	timing_points.clear()
 	timing_choice=-1
@@ -2822,6 +2863,7 @@ func plan_timing():
 	if players[0].dive!=null or standing_block: return
 	if slot<0 or jump_order or waiting_to_land or (split_only and not multi) or sound_sent: return
 	if on_route() and players[0].footwork.defense: return
+	use_early_overhead()
 	timing_default=[intercept,expected_velocity,meet]
 	refine_clear_contact()
 	var touch:=net_touch_contact()
@@ -3021,10 +3063,10 @@ func movement(dt:float):
 			moved=false
 		elif i==0 and receiver==0 and not guided and a.adjustment!=null:
 			var before:Vector3=a.position
-			if close_ball and not assist and not aiming() and a.adjustment.age>=a.adjustment.duration:
-				if close_direction.is_zero_approx(): close_direction=movement_keys().normalized()
+			# Only a fresh key-down queues another adjustment.
+			if close_ball and not assist and not aiming() and not close_direction.is_zero_approx() and a.adjustment.age>=a.adjustment.duration:
 				adjust_close(a,false)
-			a.adjustment.advance(a,dt,manual.normalized() if not assist else Vector3.ZERO)
+			a.adjustment.advance(a,dt)
 			moved=not before.is_equal_approx(a.position)
 		elif defending:
 			a.footwork.advance_defense(a,dt)
@@ -3046,9 +3088,10 @@ func movement(dt:float):
 			if i==0 and not guided and (slot<0 or unstarted_ball()):
 				a.step_balance(dt,false,intercept,landing,0.)
 				continue
-			if i==0 and not guided and not assist and moved and (a.adjustment==null or timing_choice<0):
-				manual_intercept()
-				selected=player_shot(intercept,expected_velocity)
+			if i==0 and not guided and not assist and moved and timing_choice<0:
+				if a.adjustment==null or a.adjustment.overhead_hand==0 or timing_default.is_empty():
+					manual_intercept()
+					selected=player_shot(intercept,expected_velocity)
 			var until:float=maxf(meet,earliest_hit)-ball.elapsed-delay-dt
 			if not defending: a.step_balance(dt,i==1 or locked_hand!=0,intercept,landing,until)
 			if i==0:

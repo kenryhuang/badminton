@@ -108,7 +108,7 @@ func chasse_balance(a,r):
 	var on_lead:=smoothstep(.25,.74,u)*(1.-smoothstep(.76,1.,u))
 	# Peak between toe-off and landing. Absorb the first contact before
 	# the trailing shoe gathers so the next push starts from a soft knee.
-	var lift:=-.016*cos(TAU*(u+.055))
+	var lift:=-.016*cos(TAU*(u+.035))
 	# Give the follow-through priority while it still drives the torso.
 	var released:=smoothstep(.14,.225,a.strike_age)
 	var push:=smoothstep(0.,.34,p)
@@ -130,9 +130,13 @@ func chasse_balance(a,r):
 	# Ease out of the striking stance across the first push, before
 	# switching fully to the running supports. Leave the racket pinned.
 	var carry:=1.-push
-	var inherited:=lerpf(r.entry_hip.y,r.base_height,smoothstep(0.,.18,p))
+	# Follow-through already lowered the pelvis. Transfer directly
+	# from that loaded height, without dipping a second time as the
+	# striking pose fades out of the underlying skeleton.
+	var inherited:=lerpf(r.entry_hip.y,height,smoothstep(.08,.61,p))
 	body+=W.flat(r.entry_hip-hip)*(.18*carry*released)
-	body.y+=(inherited-hip.y)*carry
+	if p<.61:
+		body.y=inherited-hip.y
 
 # In the approach the hips can already be side-on. Measure the pass in
 # the pelvis frame so a running stride toward the net stays a running stride.
