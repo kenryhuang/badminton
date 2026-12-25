@@ -141,9 +141,9 @@ func recover(auto_move:bool,slot:=F.HIGH_CLEAR_SLOT):
 		advance(1)
 	check(g.phase==g.PLAY and g.receiver==0,"no opponent return")
 	if auto_move:
-		# The earlier reply to a flat clear can catch the return stride.
+		# A reply can catch a walk or a quick chasse mid-stride.
 		# Allow only the planned brake before the next split.
-		if slot==1 and g.waiting_to_land:
+		if g.waiting_to_land:
 			for i in ceili(previous.coast_time/DT)+1:
 				if g.on_route(): break
 				advance(1)

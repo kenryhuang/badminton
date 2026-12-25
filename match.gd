@@ -436,7 +436,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 			var room:=movement_room(goal,along)
 			if room>.08:
 				if a.position.distance_squared_to(goal)<.000001:
-					var stride:float=(1.30 if r.crossing or r.quick_chasse else 1.04)*a.stride_scale()
+					var stride:float=(1.30 if r.quick_chasse else 1.04)*a.stride_scale()
 					goal+=along*minf(room,minf(stride,a.step_limit()))
 					r.begin(a,rate,goal,true,true)
 					carry=room>stride+.08
@@ -2632,6 +2632,7 @@ func request_jump(rear_only:=false):
 		jump_hint=window.reason
 		return
 	jump_order=true
+	players[0].footwork.contact_delay=0.
 	timing_points.clear()
 	timing_default=[]
 	timing_choice=-1
@@ -3201,6 +3202,8 @@ func movement(dt:float):
 				continue
 		else:
 			if guided:
+				if not jump_order and (i==1 or slot>0) and intercept.y>1.80:
+					a.footwork.sync_overhead(meet-ball.elapsed-delay)
 				move_approach(a,mark,rate,dt)
 			else:
 				a.move_to(mark,rate,dt)
@@ -3266,7 +3269,6 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 	if fast_return and (one_step_return(1) or meet-ball.elapsed-delay<Athlete.SWING_LEAD):
 		return [F.BLOCK,.42,0.,0.]
 	var roll:=random.randf()
-	# The opponent retains its original defensive clear.
 	var choice:=ai_slot(p,roll)
 	var kind:=F.choose(F.HIGH_CLEAR_SLOT if choice==1 else choice,p,v)
 	# The opponent chooses the same three controls as the player.
@@ -3285,7 +3287,32 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 		steer*=.78+.34*skill
 		if kind==F.SMASH: strength=.38+.5*skill
 		if kind==F.CLEAR: strength=clampf(strength+(84.-profiles[1].power)*.0035+random.randf_range(-.12,.12)*(1.-skill),.2,.84)
+	# Keep the high defensive arc when rushed or reaching back. On a
+	# balanced high ball use part of the clear selection for pressure.
+	if kind==F.CLEAR and roll<.275 and p.y>=2.12 and absf(p.z)>3.25 and not fast_return:
+		var offset:=contact_offset(1,p,true)
+		if offset.y<.08 and absf(offset.x)<.85:
+			var flat_depth:=clampf(.91+depth,.75,1.)
+			var flat_power:=attacking_clear_power(p,steer,flat_depth,5.92+depth*2.)
+			if flat_power>=0.: return [F.FLAT_CLEAR,flat_power,steer,flat_depth]
 	return [kind,minf(strength,charge_limit(1)),steer,depth]
+
+# Aim through the existing launch model so flatter clears still land
+# inside the baseline for different contact depths, hands and fatigue.
+func attacking_clear_power(p:Vector3,steer:float,depth:float,target_z:float)->float:
+	var low:=0.
+	var high:=charge_limit(1)
+	var power:=-1.
+	for i in 6:
+		var q:=(low+high)*.5
+		var probe=stroke_flight(1,p,F.FLAT_CLEAR,q,steer,depth,true)
+		while not probe.landed and not probe.hit_net and probe.elapsed<3.: probe.step()
+		if probe.landed and absf(probe.p.z-target_z)<.30 and absf(probe.p.x)<2.5:
+			power=q
+			if absf(probe.p.z-target_z)<.09: break
+		if probe.p.z>target_z: high=q
+		else: low=q
+	return power
 
 func finish(fault:bool,reason:String):
 	dive_requested=false

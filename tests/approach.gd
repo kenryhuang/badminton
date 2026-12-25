@@ -268,6 +268,40 @@ func smash_balance():
 	check(run.travel_at(.005)>.009 and absf(run.travel_at(run.lead_time-.0001)-run.length)<.001,"discontinuous run")
 	g.reset()
 
+func attacking_clear(side:int):
+	g.reset()
+	g.assist=false
+	g.receiver=0
+	g.phase=g.PLAY
+	a.serving=false
+	a.position=g.BASE_MARK
+	a.pose(0.)
+	g.ball=F.shot(Vector3(side*1.2,2.37,-5.25),F.FLAT_CLEAR,-1,.3*side,.91,.50)
+	g.plan(F.FLAT_CLEAR)
+	for i in 44: g.tick(DT,DT)
+	tap(KEY_S)
+	tap(KEY_J)
+	var w=a.footwork
+	var moving:=false
+	var plant:=-1.
+	var low:=INF
+	var knee_shift:=0.
+	for i in 320:
+		g.tick(DT,DT)
+		if g.phase!=g.PLAY or g.rally: break
+		if w.distance>.08 and w.distance<w.length-.25:
+			low=minf(low,displayed("Hip").y)
+			var knee:Vector3=a.rig.get_bone_global_pose(a.bones.CalfR).origin
+			knee_shift=maxf(knee_shift,knee.distance_to(displayed("CalfR")))
+		if a.stroke_time>-.18 and a.stroke_time<-.08 and w.distance<w.length-.08:
+			moving=true
+		if w.distance>=w.length-.003 and plant<0.: plant=g.meet-g.ball.elapsed
+	check(g.rally==1 and (w.left_cross or w.long_cross),"missing rear pass and hit")
+	check(moving and low>.78,"crouch or stopped before the swing")
+	check(knee_shift<.07,"rear pass twisted the support knee "+str(knee_shift))
+	check(plant>=0. and plant<.04,"early final step "+str(plant))
+	check(a.to_global(a.sweet_spot).distance_to(g.start)<.004,"moving contact missed the strings")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -345,5 +379,6 @@ func run():
 	check(g.playback_rate()==.25,"serve speed")
 	tap(KEY_V)
 	check(g.playback_rate()==.82,"restore T speed")
+	for side in [-1,1]: attacking_clear(side)
 	print("Approach tests failed: ",errors)
 	quit(int(errors>0))

@@ -38,37 +38,44 @@ func shoe(n:String)->Vector3:
 func visible_bone(n:String)->Vector3:
 	return a.to_global(a.shape.get_bone_global_pose(a.bones[n]).origin)
 
-func rear_pass(side:int):
-	send(g.BASE_MARK+Vector3(-side*2.42,0.,0.),F.CLEAR)
-	var snapshot
-	var feet:=[]
-	var hip:=Vector3.ZERO
-	var clearance:=INF
-	var spacing:=INF
-	for i in 420:
+func walk_return(side:int,manual:bool):
+	send(g.BASE_MARK+Vector3(-side*2.42,0.,0.),F.CLEAR,not manual)
+	if manual:
+		var code:=KEY_D if side>0 else KEY_A
+		key(code)
+		key(code,false)
+	var last:=0
+	var swings:=0
+	var both:=0
+	var min_gap:=INF
+	var slip:=0.
+	var prev_heel:=Vector2.ZERO
+	var peak_heel:=0.
+	var prev:=[shoe("ShoeL"),shoe("ShoeR")]
+	for i in 600:
 		g.movement(DT)
 		a.pose(DT)
-		if not a.recovery.active: continue
-		if a.recovery.settle==0. and a.recovery.progress>.35 and a.recovery.progress<.75:
-			var pose=a.shape.cross_pose
-			check(pose!=null and pose.flex>0. and pose.chasse_flex==0. and pose.body==Vector3.ZERO and pose.roll==0.,"chasse balance leaked into rear pass")
-		var left:=visible_bone("ShoeL")
-		var right:=visible_bone("ShoeR")
-		spacing=minf(spacing,left.distance_to(right))
-		if left.x-right.x<.04: continue
-		# Moving right, the left shoe crosses behind. Moving left, the
-		# right shoe crosses behind. The near player faces negative Z.
-		clearance=minf(clearance,(left.z-right.z)*side)
-		if snapshot==null:
-			snapshot=g.Replay.Pose.new(a)
-			feet=[left,right]
-			hip=visible_bone("Hip")
-	check(clearance>.15 and clearance<INF,"missing rear pass "+str(side))
-	check(spacing>.21,"ankles collided during pass")
-	if snapshot!=null:
-		snapshot.apply(a,snapshot,0.)
-		check(visible_bone("Hip").distance_to(hip)<.001,"lost weight transfer in replay")
-		check(visible_bone("ShoeL").distance_to(feet[0])<.001 and visible_bone("ShoeR").distance_to(feet[1])<.001,"lost crossover in replay")
+		var r=a.recovery
+		if not r.active: continue
+		check(r.walking and not r.quick_chasse,"slow clear needs walking steps")
+		check(prev_heel.distance_to(r.heel_lift)<.06,"abrupt heel release")
+		prev_heel=r.heel_lift
+		peak_heel=maxf(peak_heel,prev_heel.length())
+		var pair:=[shoe("ShoeL"),shoe("ShoeR")]
+		min_gap=minf(min_gap,pair[0].distance_to(pair[1]))
+		if r.progress>.25:
+			if minf(pair[0].y,pair[1].y)>.117: both+=1
+			for j in 2:
+				if maxf(pair[j].y,prev[j].y)<.111: slip=maxf(slip,pair[j].distance_to(prev[j]))
+		var moving:=-1 if pair[0].y>.134 else (1 if pair[1].y>.134 else 0)
+		if moving and moving!=last:
+			last=moving
+			swings+=1
+		prev=pair
+	check(swings>=4 and both==0,"missing alternating support "+str([swings,both]))
+	check(peak_heel>.04,"no push through forefoot on long walk")
+	check(slip<.004 and min_gap>.19,"walking slip or overlap "+str([slip,min_gap]))
+	check(a.position.distance_to(g.return_mark)<.005,"walk missed the original mark")
 
 func sample(x:int,z:int,kind:int)->float:
 	var start:Vector3=g.BASE_MARK+Vector3(2.*x,0.,2.*z)
@@ -97,7 +104,7 @@ func sample(x:int,z:int,kind:int)->float:
 	check(a.position.distance_to(mark)<.005,"failed to settle")
 	if x: check(absf(shoe("ShoeR" if x<0 else "ShoeL").x)<.035,"inside shoe missed line")
 	if z==0:
-		check(crossed==(x>0 and kind==F.CLEAR),"wrong foot order "+F.NAMES[kind])
+		if kind!=F.CLEAR: check(not crossed,"crossed feet in chasse "+F.NAMES[kind])
 		print(F.NAMES[kind]," first ",first," peak ",peak," right swings ",plants)
 	return peak
 
@@ -120,32 +127,25 @@ func compare_return(from:Vector3,kind:int,code:int):
 			var index:=0 if auto_move else 1
 			if arrived[index]<0 and a.position.distance_to(goal)<.005: arrived[index]=i
 			check(Geometry3D.get_closest_point_to_segment(a.position,from,goal).distance_to(a.position)<.001,"changed return route")
-			if not auto_move and a.recovery.active: check(not a.recovery.crossing,"expected manual chasse")
+			if a.recovery.active and kind!=F.CLEAR: check(a.recovery.quick_chasse,"expected quick chasse")
 		check(a.position.distance_to(g.return_mark)<.005,"missed ideal return "+str(from))
-	check(arrived[1]>=0 and arrived[1]<arrived[0],"no faster return "+F.NAMES[kind])
+	check(arrived[1]>=0 and absi(arrived[1]-arrived[0])<=1,"different return tempo "+F.NAMES[kind])
 
-func clear_matches_drop():
-	var frames:Array[Vector3]=[]
-	var error:=0.
-	for kind in [F.DROP,F.CLEAR]:
+func check_tempo():
+	var pace:=[]
+	for kind in [F.CLEAR,F.DROP,F.SMASH,F.DRIVE]:
 		send(Vector3(2.3,0.,5.9),kind,false)
-		# Equalize time and stamina. The initial feet still reflect each
-		# stroke's follow-through, so compare the shoes after the first pair.
-		a.recovery.available=2.
-		g.energy[0]=1.
-		a.conditioning(0.)
 		key(KEY_A)
 		key(KEY_A,false)
-		for i in 440:
+		for i in 120:
 			g.movement(DT)
 			a.pose(DT)
-			var frame:=[a.position,Vector3(a.recovery.speed,a.recovery.progress,a.recovery.span),shoe("ShoeL"),shoe("ShoeR")]
-			if kind==F.DROP: frames.append_array(frame)
-			else:
-				for j in (4 if a.recovery.progress>=1. else 2):
-					error=maxf(error,frames[4*i+j].distance_to(frame[j]))
-		check(a.position.distance_to(g.return_mark)<.005,"medium chasse did not finish")
-	check(error<.0001,"clear and drop differed by "+str(error)+" m")
+			if a.recovery.active: break
+		var r=a.recovery
+		check(r.active and r.walking==(kind==F.CLEAR),"wrong tempo "+F.NAMES[kind])
+		check(r.quick_chasse==(kind in [F.SMASH,F.DRIVE]),"wrong fast return "+F.NAMES[kind])
+		pace.append(r.speed)
+	check(pace[0]<pace[1] and pace[1]<minf(pace[2],pace[3]),"return speed "+str(pace))
 
 func held_return(kind:int,code:int,reply:bool,practice:bool):
 	if practice: g.start_multi(g.MultiBall.ATTACK)
@@ -164,7 +164,7 @@ func held_return(kind:int,code:int,reply:bool,practice:bool):
 		if a.position.distance_to(target)<.002: passed=true
 		if not r.continuing: continue
 		check(passed and r.target==target and g.return_mark==target,"skipped or changed recommended mark")
-		check(r.crossing==(kind==F.LIFT),"held return changed gait")
+		check(r.walking==(kind in [F.CLEAR,F.LIFT]),"held return changed gait")
 		var delta:Vector3=a.position-target
 		check(delta.slide(direction).length()<.003 and delta.dot(direction)>0.,"held heading")
 		if r.progress<last: swings+=1
@@ -198,7 +198,7 @@ func held_return(kind:int,code:int,reply:bool,practice:bool):
 
 func rightward_chasse():
 	for z in [0.,1.9]:
-		for kind in [F.CLEAR,F.LIFT]:
+		for kind in [F.SMASH,F.DRIVE]:
 			for manual in [false,true]:
 				send(g.BASE_MARK+Vector3(-2.32,0.,z),kind,not manual)
 				if manual:
@@ -211,7 +211,7 @@ func rightward_chasse():
 					g.movement(DT)
 					a.pose(DT)
 					if not r.active: continue
-					check(not r.crossing and r.lead==1,"left court return must open right")
+					check(not r.walking and r.lead==1,"left court return must open right")
 					var left:=visible_bone("ShoeL")
 					var right:=visible_bone("ShoeR")
 					check(right.x>left.x+.10,"left ankle passed right during chasse")
@@ -249,7 +249,7 @@ func chasse_balance(side:int,z:int,kind:int):
 		if not r.active: continue
 		for n in ["Grip","HandR"]:
 			error=maxf(error,visible_bone(n).distance_to(shoe(n)))
-		check(not r.crossing,"expected chasse return")
+		check(not r.walking,"expected chasse return")
 		for n in ["ShoeL","ShoeR"]:
 			error=maxf(error,visible_bone(n).distance_to(shoe(n)))
 		var hip:=visible_bone("Hip")
@@ -341,7 +341,30 @@ func left_rear_clear():
 	key(KEY_RIGHT)
 	key(KEY_RIGHT,false)
 	for i in 42: g.tick(DT,DT)
-	check(a.recovery.active and not a.recovery.crossing and shoe("ShoeR").y<.115,"scissor froze during return")
+	check(a.recovery.active and shoe("ShoeR").y<.115,"scissor froze during return")
+
+func opponent_clears():
+	# Same balanced rear contact, both clear trajectories. Let the
+	# opponent choose, approach and actually hit the shuttle.
+	var high:=0
+	var flat:=0
+	for seed_value in [48,54,58,60]:
+		send(Vector3(-.44,0.,5.7),F.CLEAR,false)
+		g.random.seed=seed_value
+		g.rally=4
+		key(KEY_W)
+		key(KEY_W,false)
+		for i in 700:
+			g.tick(DT,DT)
+			if g.receiver==0 or g.phase!=g.PLAY: break
+		check(g.rally==5,"opponent failed to return clear")
+		if g.players[1].struck_kind==F.CLEAR:
+			high+=1
+			check(g.meet>1.7,"defensive clear lost its arc")
+		if g.players[1].struck_kind==F.FLAT_CLEAR:
+			flat+=1
+			check(g.meet<1.45 and g.landing.z>5.1 and g.landing.z<6.7 and absf(g.landing.x)<2.59,"flat clear too slow, short or out")
+	check(high>0 and flat>0,"opponent should vary rear clears")
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -350,15 +373,17 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	opponent_clears()
 	rightward_chasse()
-	rear_pass(-1)
+	for manual in [true,false]:
+		for side in [-1,1]: walk_return(side,manual)
 	for side in [-1,1]:
 		diagonal_pass(side)
 		for z in [0,2,-2]:
 			for kind in [F.DROP,F.SMASH]:
 				chasse_balance(side,z,kind)
 	left_rear_clear()
-	clear_matches_drop()
+	check_tempo()
 	for kind in [F.SMASH,F.CLEAR,F.LIFT]:
 		for code in [KEY_A,KEY_UP]:
 			held_return(kind,code,false,false)

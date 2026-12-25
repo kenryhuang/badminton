@@ -762,6 +762,7 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		var i:=1 if s>0 else 0
 		foot=recovery.shoes[i]
 		shoe_yaw=recovery.headings[i]
+		planted_heel=maxf(planted_heel,recovery.heel_lift[i]*(1.-recovery.settle))
 		bend=Vector3(.24*s,0.,-1.).rotated(Vector3.UP,shoe_yaw)
 	if adjustment_weight>0.:
 		foot=foot.lerp(adjustment.ankle(s,position),adjustment_weight)
@@ -1164,6 +1165,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if footwork.active and (footwork.diagonal_front or footwork.malay_pad):
 		# The split still needs a loaded knee for a forward reach or pivot.
 		upright*=1.-footwork.load
+	if footwork.contact_delay>0. and not follow and not raising:
+		# The final stride already loads the legs. Keep the running
+		# height through preparation and release it as the foot plants.
+		var carry:=smoothstep(.22,.58,footwork.distance)*(1.-smoothstep(-.16,-.04,t))
+		upright=maxf(upright,carry)
 	var breathing:=lerpf(.013,.006,upright)*sin(3.9*clock)
 	var hip:=Vector3(.064*h*weight,lerpf(.808,.893,upright)+breathing,0)
 	lean=lerpf(lean,-.105,upright*.75)
@@ -1581,6 +1587,24 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		yaw=lerpf(yaw,-1.22+1.33*turn+.44*wrap,serve_mix)
 		lean=lerpf(lean,-.07+.10*turn,serve_mix)
 		roll=lerpf(roll,-.035+.054*turn,serve_mix)
+	var walk_transfer:=Vector3.ZERO
+	if recovery.active and recovery.walking:
+		var phase:=TAU*recovery.progress
+		var walking:=smoothstep(0.,.40,recovery.progress)*(1.-smoothstep(recovery.pairs-.47,recovery.pairs,recovery.progress))*(1.-recovery.settle)
+		var turn:=recovery.walk_yaw*smoothstep(.68,.98,recovery.span)
+		pelvis_yaw=lerp_angle(pelvis_yaw,.84*turn-.09*recovery.lead*sin(phase),walking)
+		waist=Basis(Vector3.UP,pelvis_yaw)
+		yaw=lerp_angle(yaw,.44*turn+.06*recovery.lead*sin(phase),walking)
+		var support:Vector3=-recovery.lane*(.035*recovery.lead*cos(phase))
+		hip=hip.lerp(support+Vector3.UP*hip.y,walking)
+		hip.y=lerpf(hip.y,.895+recovery.spring_height(),walking)
+		# Transfer out of a wide hitting stance before straightening
+		# the support leg. Keep the planted shoe fixed on the court.
+		var anchor:Vector3=recovery.shoes[0 if recovery.lead>0 else 1]
+		var offset:=Footwork.flat(anchor-hip)+waist.x*(.109*recovery.lead)
+		var opening:=smoothstep(0.,.20,recovery.progress)*(1.-smoothstep(.30,.54,recovery.progress))
+		walk_transfer=(offset-offset.limit_length(.40)).limit_length(.18)*opening*(1.-recovery.settle)
+		hip+=walk_transfer
 	# Rest offsets match art/rig.py. Solve shoulder origins from the
 	# same four segments that deform the shirt and carry the neck.
 	# Successive spine segments release a few milliseconds apart.
@@ -1632,6 +1656,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if standing_smash>0.:
 			shift.y=lerpf(shift.y,maxf(shift.y,-.011),standing_smash)
 			shift.z=lerpf(shift.z,maxf(shift.z,-.048),standing_smash)
+		if footwork.contact_delay>0.:
+			# Keep the moving overhead contact tall. The last stride
+			# has already lowered the centre of mass for the swing.
+			shift.y=maxf(shift.y,-.025*transfer_weight)
+			shift.z=maxf(shift.z,-.055*transfer_weight)
 		# The shoulder transfer must not pull either planted foot up.
 		if foot_mix>0.:
 			for i in 2:
@@ -1735,6 +1764,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	# the free elbow as the legs extend.
 	var hand_rise:=clampf(hip.y-.808,0.,.085)*upright
 	var balance:=Vector3(-.39,.99+hand_rise,-.43+sway-.028*upright)
+	balance+=walk_transfer
 	balance+=Vector3(-.105*step_drive.length(),.055*step_swing,-.105*step_swing)
 	var support:=0.
 	var guide_weight:=0.

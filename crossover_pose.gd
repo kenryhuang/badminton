@@ -27,75 +27,7 @@ func blend(other,t:float):
 	result.twist=lerpf(twist,other.twist,t)
 	return result
 
-# Each intermediate landing is a fixed point in court space. Offset that
-# point throughout support and interpolate only while the shoe is airborne.
-func return_step(r):
-	var amount:=smoothstep(.38,.72,r.axis.x*r.lead)
-	var pair:=mini(floori(r.progress),r.pairs-1)
-	var phase:float=r.progress-pair
-	var lead:=1 if r.lead>0 else 0
-	var trail:=1-lead
-	var last:bool=pair==r.pairs-1
-	var lane:Vector3=Vector3(-r.axis.z,0.,r.axis.x)*r.lead
-	var stride:=minf(.09,r.span*.075)
-	var front:Vector3=r.axis*stride-lane*.14-r.lane*(r.lead*.105)
-	var rear:Vector3=-r.axis*stride+lane*.17+r.lane*(r.lead*.105)
-	# When the struck-side shoe started behind the hip on a diagonal
-	# return, its heel occupies the usual passing lane. Delay the lead
-	# shoe's lateral sweep until it has gone around the new support.
-	var late:=smoothstep(.02,.30,r.start[lead].z)*smoothstep(.12,.55,-r.axis.z)
-	var diagonal:=smoothstep(.34,.71,-r.axis.z)
-	var first:=rear+Vector3(r.lead*.11,0.,.18*late)*diagonal
-	rear.z+=.09*diagonal
-	var back_start:=minf(.22,r.start[lead].z)
-	first.z+=maxf(0.,back_start+.035)*smoothstep(-.6,0.,r.axis.z)
-	# On a short return the first footprint can otherwise sit directly
-	# on the supporting heel. Give that crossing a little more width.
-	var room:float=r.lead*(r.axis.x*r.span*.56-r.lane.x*r.lead*.105+first.x-r.start[lead].x)
-	first.x+=r.lead*clampf(.235-room,0.,.16)*smoothstep(.70,.95,absf(r.axis.x))
-	var lead_step:=smoothstep(.37,.93,phase)
-	var pass_step:=smoothstep(-.15 if pair>0 else 0.,.42,phase)
-	var gather:=smoothstep(.79,1.,phase) if last else 0.
-	var stance:=lerpf(0. if pair==0 else 1.,0. if last else 1.,lead_step)
-	shift[lead]=front*stance*amount
-	var from:=Vector3.ZERO if pair==0 else (first if pair==1 else rear)
-	var to:=first if pair==0 else rear
-	var passing:=from.lerp(to,pass_step)
-	if last: passing*=1.-gather
-	else: passing=passing.lerp(rear,smoothstep(.85,1.42,phase))
-	shift[trail]=passing*amount
-	# The heel rises before the ankle passes the other shoe. The toes
-	# turn out of the way, then settle flat before transferring weight.
-	var u:=inverse_lerp(.37,.93,phase)
-	var v:=inverse_lerp(0. if pair==0 else -.15,.42,phase)
-	if not last and phase>.85: v=inverse_lerp(.85,1.42,phase)
-	var arc:=smoothstep(.02,.53,v)*(1.-smoothstep(.53,1.,v))
-	var clear:=smoothstep(.02,.46,u)*(1.-smoothstep(.46,.97,u))
-	shift[trail]+=(Vector3.UP*.071+lane*.08)*arc*amount
-	if pair==0 and phase<.42:
-		var sweep:=smoothstep(0.,.52,v)*(1.-smoothstep(.69,1.,v))
-		shift[trail]+=Vector3.BACK*sweep*amount*clampf(back_start+.02,.05,.23)
-	shift[lead]+=(Vector3.UP*.015-lane*.062)*clear*amount
-	if pair==0:
-		shift[lead]+=Vector3(-r.lead*.13,.055,-.25)*late*clear*amount
-		if phase<.42:
-			shift[trail]+=Vector3(.12*r.lead*diagonal,.11*late,.30*late)*arc*amount
-	tuck[trail]=arc*amount
-	tuck[lead]=clear*amount*.35
-	yaw[lead]=-.28*r.lead*amount*maxf(stance,clear)
-	var placed:=pass_step*(1.-gather)
-	if pair>0: placed=1.-gather
-	yaw[trail]=r.lead*amount*(.34*placed+.18*arc)
-	var load:=smoothstep(.04,.34,phase)*(1.-smoothstep(.44,.82,phase))
-	open=amount*load
-	flex=amount*smoothstep(.02,.30,r.progress)*(1.-smoothstep(r.pairs-.19,r.pairs,r.progress))
-	twist=r.lead*(.40-.56*r.axis.z)*open
-	if pair==0: twist+=r.lead*.42*late*open
-	knee=r.lead*(.44-.38*r.axis.z)
-	if pair==0: knee+=.77*r.lead*late
-
-# Chasse only. Move with the planted shoe, then carry momentum toward
-# the next landing. Crossovers keep their independent pelvis motion.
+# The walk already alternates support on the physical skeleton.
 func chasse_balance(a,r):
 	var p:float=r.progress
 	var u:=fposmod(p,1.)
@@ -108,7 +40,7 @@ func chasse_balance(a,r):
 	var on_lead:=smoothstep(.25,.74,u)*(1.-smoothstep(.76,1.,u))
 	# Peak between toe-off and landing. Absorb the first contact before
 	# the trailing shoe gathers so the next push starts from a soft knee.
-	var lift:=-.016*cos(TAU*(u+.035))
+	var lift:=-.018*cos(TAU*(u+.055))
 	# Give the follow-through priority while it still drives the torso.
 	var released:=smoothstep(.14,.225,a.strike_age)
 	var push:=smoothstep(0.,.34,p)
@@ -124,7 +56,12 @@ func chasse_balance(a,r):
 	body+=W.flat((front+back)*.5-hip).limit_length(.22)*(.34*reach)
 	# The follow-through already supplies the bend on the first push.
 	var depth:=.013+.012*stride+.022*reach*smoothstep(.30,.42,a.strike_age)
-	var height:float=r.base_height-depth+lift*stride
+	# Interpolate the stance, not the oscillation. The first push
+	# still needs its apex while both shoes are gathering in flight.
+	var running:float=r.base_height-depth
+	var entry:float=clampf(r.entry_hip.y,.82,.878)
+	var base:=lerpf(entry,running,smoothstep(.45,.96,p))
+	var height:=lerpf(r.entry_hip.y,base+lift*stride,smoothstep(.0,.23,p))
 	body.y+=height-hip.y
 	body*=chasse_flex
 	# Ease out of the striking stance across the first push, before
@@ -133,10 +70,9 @@ func chasse_balance(a,r):
 	# Follow-through already lowered the pelvis. Transfer directly
 	# from that loaded height, without dipping a second time as the
 	# striking pose fades out of the underlying skeleton.
-	var inherited:=lerpf(r.entry_hip.y,height,smoothstep(.08,.61,p))
 	body+=W.flat(r.entry_hip-hip)*(.18*carry*released)
-	if p<.61:
-		body.y=inherited-hip.y
+	if p<.34:
+		body.y=height-hip.y
 
 # In the approach the hips can already be side-on. Measure the pass in
 # the pelvis frame so a running stride toward the net stays a running stride.
@@ -169,6 +105,15 @@ func approach(a,axis:Vector3,weight:float,rear_pass:=false):
 	tuck[trail]=arc
 	yaw[trail]=.18*signf(lateral)*arc
 	yaw[lead]=-.13*signf(lateral)*open*smoothstep(.04 if rear_pass else .01,.12,other.y-W.FLOOR)
+	if rear_pass:
+		# The rig already carries the knee around with the instep.
+		# Correct only a close shin pass, not every overlap in projection.
+		var knee_l:Vector3=a.rig.get_bone_global_pose(a.bones.CalfL).origin
+		var knee_r:Vector3=a.rig.get_bone_global_pose(a.bones.CalfR).origin
+		var near:=Geometry3D.get_closest_points_between_segments(left,knee_l,right,knee_r)
+		var gap_3d:=near[0].distance_to(near[1])
+		open*=.42*(1.-smoothstep(.085,.18,gap_3d))
+		twist*=.25
 
 static func sample(a):
 	if a.dive!=null or a.position.y>.001: return null
@@ -185,9 +130,9 @@ static func sample(a):
 					pose.yaw[i]=r.cross_pose.yaw[i]
 			return pose
 		if r.settle>0.: return null
+		if r.walking: return null
 		var pose=new()
-		if r.crossing: pose.return_step(r)
-		else: pose.chasse_balance(a,r)
+		pose.chasse_balance(a,r)
 		return pose
 	var adj=a.adjustment
 	if adj!=null and a.adjustment_weight>0. and adj.pattern==W.CROSSOVER and not adj.path.left_pivot:
