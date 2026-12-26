@@ -87,6 +87,7 @@ func malay(dt:float,radius:float):
 			break
 	print("Malay r=%.2f v=%s pad=%.3f overlap=%s load=%.3f left=%.3f right=%.3f width=%.3f hip=%.3f"%[radius,w.malay_velocity,w.pad_end,overlap,load,support,catch,width,shift])
 	check(g.rally>=1 and w.exchange and support<catch,"missing scissor contact")
+	check(support>=.17 and support<=.235,"late first landing after overhead")
 	if radius>1.5:
 		check(overlap,"pad waited for a separate right swing")
 		check(load>.115 and load<.23,"right plant outside takeoff window")
@@ -181,6 +182,114 @@ func exchange(dt:float,kind:int):
 	check(slide<.012,"closing shoe slid "+str(slide))
 	if started: check(split<.075,"full extra split "+F.NAMES[kind])
 
+# Start from the actual base. Do not move the player to the estimated
+# landing circle after reading the feed.
+func rear_route(dt:float,goal:Vector3,code:int,delay:float,flat_clear:=false):
+	setup(false)
+	a.position=g.BASE_MARK
+	a.pose(0.)
+	var source:=Vector3(.15,2.48,-4.95)
+	if flat_clear:
+		g.ball=F.shot(Vector3(-1.2,2.37,-5.25),F.FLAT_CLEAR,-1,-.3,.91,.50)
+		g.plan(F.FLAT_CLEAR)
+	else:
+		g.ball=F.new(source,g.MultiBall.arc(source,goal,.14,true))
+		g.plan(F.CLEAR)
+	var land:Vector3=g.landing
+	for i in roundi(.17/dt): g.tick(dt,dt)
+	tap(code)
+	var w=a.footwork
+	for i in 10: g.tick(delay/10.,delay/10.)
+	var t:float=w.age
+	tap(KEY_I)
+	var label:=str([land,code,delay])
+	print("Route ",label," chord=",g.rear_chord," jump=",g.jump_order," malay=",w.malay_jump," time=",g.meet," mark=",g.destination," height=",g.jump_height," step=",w.length)
+	if delay>g.REAR_CHORD:
+		check(not w.malay_jump,"late chord triggered Malay "+label)
+		return
+	check(w==a.footwork and w.age==t,"restarted first step "+label)
+	check(g.jump_order and w.malay_jump,"lost rear jump from base "+label)
+	if not w.malay_jump: return
+	var right_plants:=0
+	var push_on_right:=false
+	var plant_time:=-1.
+	var stride_time:=0.
+	var raised:=false
+	var lift:=0.
+	var left:=INF
+	var right:=INF
+	var drawn:=false
+	var drop:=false
+	var extend:=false
+	var peak:=0.
+	var last:=Vector3.ZERO
+	var stance:=Vector3.ZERO
+	var stride:=0.
+	for i in ceili(3./dt):
+		g.tick(dt,dt)
+		if g.rally==0:
+			var eta:float=g.meet-g.ball.elapsed-g.delay
+			var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+			if eta<.42 and eta>.24 and shaft.y>.65: drawn=true
+			if eta<.20 and eta>.09 and shaft.y<-.50: drop=true
+			if eta<.05 and eta>.015 and drop and shaft.y>.15: extend=true
+			if eta<.33 and last!=Vector3.ZERO: peak=maxf(peak,shaft.angle_to(last)/dt)
+			last=shaft
+			if a.position.y>.001: lift=maxf(lift,eta)
+			elif w.age>w.split_time:
+				var shoe:=shown("ShoeR")
+				if a.launch_time>-.065 and shoe.y<.12 and shown("ShoeL").y>.17: push_on_right=true
+				if shoe.y>.148: raised=true
+				if raised and shoe.y<.119:
+					if right_plants:
+						stride=W.flat(shoe-stance).length()
+						stride_time=plant_time-eta
+					plant_time=eta
+					stance=shoe
+					right_plants+=1
+					raised=false
+		elif g.rally==1:
+			if a.strike_age<=dt+.0001:
+				check(g.last_jump and a.struck_hand==1 and a.around_head,"lost round head hit")
+				check(a.to_global(a.sweet_spot).distance_to(g.start)<.005,"missed strings")
+			if shown("ShoeL").y<.118: left=minf(left,a.strike_age)
+			if shown("ShoeR").y<.118:
+				right=a.strike_age
+				break
+		if g.phase!=g.PLAY: break
+	print("Rear sequence ",right_plants," plants stride %.3f air %.3f + %.3f right %.3f rotation %.2f guard/drop/release "%[stride,lift,left,right,peak],[drawn,drop,extend])
+	check(drawn and drop and extend and peak<48.,"broken smash preparation "+label)
+	check(push_on_right and plant_time-lift>.105 and plant_time-lift<.235,"missing right support "+label)
+	check(lift>=.16 and lift<=.23 and left>=.17 and left<=.235 and right>left and right<.41,"air clock "+label)
+	if w.length>2.2:
+		print("Stride interval %.3f right support %.3f"%[stride_time,plant_time-lift])
+		check(w.left_cross and right_plants==2 and stride>(1. if flat_clear else 1.25),"fragmented retreat "+label)
+		check(stride_time>.21 and stride_time<.44,"crossing tempo "+label)
+	else:
+		check(not w.left_cross and right_plants==1,"extra closing step "+label)
+
+func practice_malay(dt:float,automatic:bool,delay:float):
+	g.assist=automatic
+	g.split_feed(6)
+	tap(KEY_S if automatic else KEY_A)
+	var w=a.footwork
+	check(not w.malay_jump and g.on_route(),"practice changed the direction start")
+	for i in 16: g.tick(delay/16.,delay/16.)
+	var elapsed:float=w.age
+	tap(KEY_I)
+	var attack:bool=delay<=g.REAR_CHORD
+	check(w==a.footwork and elapsed==w.age and w.malay_jump==attack,"practice chord "+str([automatic,delay]))
+	var left:=INF
+	for i in ceili(2.5/dt):
+		g.tick(dt,dt)
+		if g.rally==1 and shown("ShoeL").y<.118: left=minf(left,a.strike_age)
+		if g.drill_done(): break
+	check(g.drill_done() and g.last_jump==attack,"unfinished practice shot")
+	if attack:
+		check(a.struck_kind==F.SMASH and left>=.17 and left<=.235,"practice smash landing")
+	else: check(a.struck_kind==F.CLEAR,"lost original practice clear")
+	g.split_only=false
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -189,6 +298,14 @@ func run():
 	g.set_physics_process(false)
 	a=g.players[0]
 	for dt in [1./120.,1./240.]:
+		practice_malay(dt,true,.067)
+		practice_malay(dt,false,.14)
+		practice_malay(dt,false,.141)
+		for key in [KEY_A,KEY_S]:
+			rear_route(dt,Vector3(-2.08,0.,5.96),key,.067)
+		rear_route(dt,Vector3(-1.62,0.,5.10),KEY_A,.14)
+		rear_route(dt,Vector3.ZERO,KEY_A,.067,true)
+		rear_route(dt,Vector3(-2.08,0.,5.96),KEY_A,.141)
 		for radius in [.461,1.62]: malay(dt,radius)
 		for kind in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.DROP,F.SLICE,F.SMASH,F.DRIVE,F.NET,F.BLOCK,F.CROSS]:
 			exchange(dt,kind)

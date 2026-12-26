@@ -636,10 +636,22 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		var long_leg:=top+Vector3(s*.045,-.837,.053+s*.084)
 		var split:=Vector3(s*.208,.11+(.12 if s>0 else .078),-s*.265)
 		var flight:=rear.lerp(long_leg,extend).lerp(split,smoothstep(-.021,.173,t))
+		if footwork.malay_jump:
+			# Unweight the free leg over the right forefoot. Pass through
+			# a bent knee and open the scissor by contact.
+			var knee:=smoothstep(-.105,.045,launch_time)
+			var free:=planted_start+Vector3(-.09,.157,-.082)*knee
+			var open:=smoothstep(-.186 if s<0 else -.161,-.013,t)
+			# Lengthen from the actual hip joint, so the flexed trunk
+			# cannot pull both knees up at the top of the jump.
+			var wide:=smoothstep(.25,1.45,-footwork.malay_velocity.x)
+			var span:=lerpf(.18,.365,wide)
+			var leg:=Vector3(s*span,-.76,-s*.155).normalized()*.854
+			flight=(free if s<0 else planted_start).lerp(top+leg,open)
 		if landing_span>0. and strike_age<.515:
 			var land:=strike_age-landing_span
 			var plant_time:=.082 if s>0 else 0.
-			var settle:=smoothstep(-.105,plant_time,land)
+			var settle:=0. if footwork.malay_jump else smoothstep(-.105,plant_time,land)
 			var planted:=Vector3(s*.225,.11,-s*.195)
 			flight=flight.lerp(planted,settle)
 		foot=foot.lerp(flight,jump_legs)
@@ -704,11 +716,12 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		foot=foot.lerp(planted,receive)
 		shoe_yaw=lerp_angle(shoe_yaw,direction,receive)
 		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,direction),receive)
-	# The torso can start unwinding while the Malay support is still
-	# loaded. Blend the planted shoes into the scissor only after toe-off.
+	# Free the left knee during the push. Keep the right support on
+	# its actual footprint until the body leaves the floor.
 	var support_mix:=foot_mix
 	if footwork.malay_jump and footwork.active and not footwork.struck:
-		support_mix=footwork.amount*(1.-smoothstep(0.,.105,launch_time))
+		var release:=smoothstep(-.105,-.015,launch_time) if s<0 else smoothstep(0.,.095,launch_time)
+		support_mix=footwork.amount*(1.-release)
 	if support_mix>0.:
 		var i:=1 if s>0 else 0
 		foot=foot.lerp(footwork.shoes[i],support_mix)
@@ -1060,6 +1073,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			var hold:=1.-smoothstep(PUSH_START,.070,launch_time)
 			chest_set=lerp_angle(chest_set,-deg_to_rad(80. if footwork.left_cross else 72.),hold)
 		var uncoil:=lerpf(smoothstep(-.199,-.051,t),smoothstep(-.211,-.042,t),smash_air)
+		if footwork.malay_jump:
+			pelvis_yaw=lerpf(hip_set,final_yaw*.64*weight,smoothstep(-.208,-.068,t))
+			uncoil=smoothstep(-.162,-.025,t)
 		var turn:=smoothstep(-.02,.168,shoulder_time)
 		yaw=lerpf(chest_set,.266*weight,uncoil)+.50*turn*weight
 		var hip_turn:=.13*smoothstep(-.245,-.135,t)*(1.-smoothstep(-.126,-.048,t))
@@ -1124,6 +1140,10 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		roll=lerpf(roll,.12*drive,pivot)
 	if around_head:
 		var across:=smoothstep(.0,.72,-point.x)*drive
+		if footwork.malay_jump:
+			var lateral:=smoothstep(.35,1.45,-footwork.malay_velocity.x)
+			var moment:=stroke_time if follow else t
+			across=maxf(across,.78*lateral*smoothstep(-.164,-.072,moment)*(1.-smoothstep(.068,.25,moment)))
 		yaw=lerp_angle(yaw,.20,across)
 		roll=lerpf(roll,.81,across)
 		lean=lerpf(lean,clampf(contact_depth*.38,-.47,.42),across)
@@ -1252,7 +1272,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	# jump passes through the low range twice. China jumps already push
 	# off one foot and keep their own lateral support anchors.
 	var single_push:=0.
-	if smash and not lateral_jump and (set_smash or (follow and landing_span>0.)):
+	if smash and not lateral_jump and not footwork.malay_jump and (set_smash or (follow and landing_span>0.)):
 		var rise:=landing_span if follow else launch_time-stroke_time
 		var height:=.5*JUMP_G*rise*rise
 		single_push=jump_legs*(1.-smoothstep(.34,.45,height))*(1.-smoothstep(.056,.15,stroke_time))
@@ -1520,6 +1540,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 				hip.y=lerpf(hip.y,.883-knee_bend+.026*push,plant_load)
 			hip.x=lerpf(hip.x,weight_offset.x+.014+.011*flex,plant_load)
 			hip.z=lerpf(hip.z,weight_offset.z+.014+.045*flex,plant_load)
+			if footwork.malay_jump:
+				var support:=smoothstep(-.18,-.08,launch_time)*(1.-smoothstep(-.08,.05,launch_time))
+				hip+=Vector3(.074,0.,.061)*support
 			lean=lerpf(lean,-.245*flex,plant_load)
 			var ascent:=launch_time/maxf(.20,launch_time-t)
 			var open:=smoothstep(.0,.44,ascent)*(1.-smoothstep(-.174,-.105,t))
@@ -1530,6 +1553,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		hip.y+=.059*bow
 		if (jump_step or standing_load) and footwork.jump_plant_height>0.:
 			hip.y=planted_jump_height()
+		if footwork.malay_jump and (raising or follow):
+			var lengthen:=smoothstep(.014,.128,launch_time)*(1.-smoothstep(.032,.18,stroke_time))
+			hip.y=lerpf(hip.y,.902,lengthen)
 		pelvis_yaw+=.18*bow
 		waist=Basis.from_euler(Vector3(-.085*bow,pelvis_yaw,.072*bow-.08*recoil))
 	if single_push>0.:
@@ -1669,6 +1695,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if standing_smash>0.:
 			shift.y=lerpf(shift.y,maxf(shift.y,-.011),standing_smash)
 			shift.z=lerpf(shift.z,maxf(shift.z,-.048),standing_smash)
+		if footwork.malay_jump:
+			# Keep the hips extended at contact and let the outside
+			# leg take the weight progressively during the follow-through.
+			shift.y=maxf(shift.y,-.022*transfer_weight)
+			shift.z=maxf(shift.z,-.12*transfer_weight)
 		if footwork.contact_delay>0.:
 			# Keep the moving overhead contact tall. The last stride
 			# has already lowered the centre of mass for the swing.
@@ -1681,7 +1712,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 				var ankle:=footwork.shoes[i]
 				var span2:=Footwork.flat(socket-ankle).length_squared()
 				var limit:=ankle.y+sqrt(maxf(.21,.834*.834-span2))
-				shift.y-=maxf(0.,socket.y-limit)*foot_mix
+				var support:=smoothstep(0.,.5,transfer_weight) if footwork.malay_jump else 1.
+				shift.y-=maxf(0.,socket.y-limit)*foot_mix*support
 		hip+=shift
 		shoulders+=shift
 		right+=shift
@@ -1855,6 +1887,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if air_smash:
 		arm_lead=Stroke.smash_draw(launch_time-t)
 		if rear_smash: arm_lead=-Stroke.rear_smash_time(-arm_lead)
+		if footwork.malay_jump: arm_lead=Stroke.GUARD_LEAD
 	if setting and not air_smash and t<-.10:
 		var fold:=smoothstep(-.19,-.10,t)
 		arm_time+=.016*windup_load*fold*(1.-fold)

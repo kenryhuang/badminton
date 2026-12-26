@@ -127,7 +127,7 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	var age:float=w.age
 	var before:Vector3=a.position
 	tap(stroke)
-	var label:=" %d %s+%s practice %s %.3f m %.3f s"%[side,char(direction),char(stroke),practice,radius,seconds]
+	var label:=" %d %s+%s practice %s %.3f m %.3f s"%[side,OS.get_keycode_string(direction),char(stroke),practice,radius,seconds]
 	check(a.position==before,"teleported on selection"+label)
 	if not close: check(w==a.footwork and w.age==age,"replayed split"+label)
 	w=a.footwork
@@ -147,7 +147,9 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	var tapped:=stroke in [KEY_I,KEY_K]
 	if not tapped: g.power=.55
 	play(practice)
-	check(g.last_jump and a.position.y>(.18 if close else .27) and a.struck_hand==1,"not an airborne forehand"+label)
+	var height_ok:bool=a.position.y>(.18 if close else .27)
+	if side<0: height_ok=a.position.y>=.18 and a.position.y<=.25
+	check(g.last_jump and height_ok and a.struck_hand==1,"not an airborne forehand"+label)
 	if tapped:
 		var flight=F.new(g.start,g.ball.v)
 		while not flight.landed and not flight.hit_net: flight.step()
@@ -199,10 +201,11 @@ func check_rear_smash(side:int,late:bool,practice:bool)->Array:
 	for i in 570:
 		g.tick(F.DT,F.DT)
 		if g.receiver!=0 or g.phase!=g.PLAY: break
-		if a.position.y<=.001: continue
 		var left:float=g.meet-g.ball.elapsed
-		air=maxf(air,left)
 		var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+		if side<0 and left>.27 and left<.39 and a.position.y<=.001 and shaft.y>.85: guard=true
+		if a.position.y<=.001: continue
+		air=maxf(air,left)
 		check(absf(a.stroke_time+left)<.00001,"arm lost contact deadline"+tag)
 		if not previous.is_zero_approx():
 			check(rad_to_deg(shaft.angle_to(previous))<11.,"racket skipped frames"+tag)
@@ -213,7 +216,8 @@ func check_rear_smash(side:int,late:bool,practice:bool)->Array:
 	check(g.last_jump!=late and g.rally==1 and a.struck_kind==F.SMASH,"lost smash"+tag)
 	if late: check(air==0.,"late hop"+tag)
 	else:
-		check(air>.32 and guard and dropped and rising,"incomplete swing"+tag)
+		var height_ok:=air>=.18 and air<=.23 if side<0 else air>.32
+		check(height_ok and guard and dropped and rising,"incomplete swing"+tag)
 		check(a.hit.z<-.19 and a.to_global(a.sweet_spot).distance_to(g.start)<.003,"rear contact"+tag)
 	g.split_only=false
 	g.multi=null

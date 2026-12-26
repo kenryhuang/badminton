@@ -597,11 +597,15 @@ func draw_split():
 		var china:bool=w.china_jump
 		var title:="8  右后场" if g.china_drill() else "7  马来步"
 		if g.drill_done():
-			action="右脚落地" if china else ("正手击球" if g.china_drill() else "头顶正手")
+			action="右脚落地" if china else ("正手击球" if g.china_drill() else ("左脚先落" if w.malay_jump else "头顶正手"))
 			prompt=title+"    空格重试  ·  数字键换球"
 		else:
 			if g.rally>0:
-				action="击球" if a.strike_age<.07 else ("落地缓冲" if china else "随挥")
+				action="击球" if a.strike_age<.07 else ("落地缓冲" if china or w.malay_jump else "随挥")
+			elif w.malay_jump:
+				if a.position.y>.002: action="换腿突击"
+				elif w.distance>w.length-.04: action="右脚蹬地"
+				else: action="交叉后退" if w.left_cross else "垫步转髋"
 			elif g.china_drill():
 				if china: action="中国跳 · 腾空" if a.position.y>.002 else "中国跳 · 蹬地"
 				elif g.jump_order: action="普通起跳"
@@ -616,6 +620,7 @@ func draw_split():
 	elif waiting and g.drill_number>=5:
 		var original_move:String=["左侧跨步","右侧跨步","马来步","中国跳"][g.drill_number-5]
 		prompt=keys+"  "+original_move
+		if g.malay_drill(): prompt=keys+" 启动  ·  140 毫秒内按 I 突击"
 		if g.china_drill(): prompt=keys+" 启动 → I 选杀球 → 空格起跳"
 	elif waiting and g.live_net_drill():
 		prompt=keys+" 启动，可同时按 J / K / L"

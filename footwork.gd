@@ -1035,6 +1035,9 @@ func plan_passes(stride_factor:float):
 		pass_length=span/passes
 		gather_finish=left_cross and passes==1 and length<3.20*stride_scale
 		var mid:=pass_length*(.56 if gather_finish else .50)
+		if malay_jump:
+			# Leave room for a long final right stride into takeoff.
+			mid=pass_length*.48
 		if long_cross:
 			# Shift some distance onto the first passing step to give
 			# the leg time to come through after the gather.
@@ -1045,7 +1048,10 @@ func plan_passes(stride_factor:float):
 		# the transition out of the pad. The closing stance is not a run.
 		beat_span=minf(mid,pass_length-mid)
 		if left_cross:
-			beat_span=minf(beat_span,cross_mark-rear_lead()-pivot_end)
+			# The Malay pad takes weight as soon as the toe arrives.
+			# The heel keeps turning while the other leg passes through.
+			var support_at_pad:=pad_end if malay_jump else pivot_end
+			beat_span=minf(beat_span,cross_mark-rear_lead()-support_at_pad)
 		else:
 			beat_span=minf(beat_span,cross_mark-rear_lead()-gather_end())
 	elif net and length>=2.73*stride_scale:
@@ -1279,13 +1285,13 @@ func rear_swing(s:int,from:Vector3,to:Vector3,start:float,stop:float,lift:float)
 
 # Store the ball of the left foot in court space relative to the split.
 # A nearby shuttle only needs the right shoe to change footprints.
-func plan_left_pivot():
+func plan_left_pivot(left:=split_foot(-1)):
 	# Use the diagonal of the incoming shuttle as well as the stance
 	# mark, which can be almost straight back on a round-the-head shot.
 	var diagonal:=direction.lerp(route,.55)
 	pivot_angle=clampf(atan2(-diagonal.x,maxf(.01,diagonal.z)),0.,.84)
 	var bearing:=clampf(yaw(direction),-1.24,1.24)*.80+.22
-	pivot_toe=split_foot(-1)+BALL_OF_FOOT.rotated(Vector3.UP,bearing)
+	pivot_toe=left+BALL_OF_FOOT.rotated(Vector3.UP,bearing)
 	var span:=flat(route*length-pivot_ankle())
 	fixed_left=length<=(.44 if malay_jump else .84)*stride_scale and span.length()<.48
 	if not fixed_left:
@@ -1375,7 +1381,7 @@ func pivot_right(first:Vector3,plant:Vector3,stop:float,lift:float,compact:=fals
 func passing_foot(first:Vector3,plant:Vector3,stop:float)->Vector3:
 	# Unload R as soon as the short left pad starts descending. Waiting
 	# for a flat left sole locks the trailing knee during the turn.
-	var u:=clampf(inverse_lerp(pad_end*.83,stop,distance),0.,1.)
+	var u:=clampf(inverse_lerp(pad_end*(.48 if malay_jump else .83),stop,distance),0.,1.)
 	var ease_in:=.045
 	var ease_out:=.28
 	var t:=u-.5*ease_in
@@ -1735,39 +1741,54 @@ const MALAY_LOAD:=.055
 static func malay_plant_time(travel:float,rate:float,a)->float:
 	return MALAY_LOAD+maxf(.266,travel/rate+.026/a.push_strength+.051/a.braking_strength)
 
-# Keep the live split, ankle anchors and elapsed time. Replace only the
-# upcoming ground strides with the existing left pivot and one right plant.
+# Preview and execution use the same pad, passing footprints and shortest
+# support interval. A late order must never accelerate an extra stride.
+func malay_strides(a,w,path:Vector3,velocity:Vector3,rate:float)->float:
+	direction=w.direction
+	stride_scale=w.stride_scale
+	step_cap=a.crossover_limit()
+	route=path.normalized()
+	length=w.distance+path.length()
+	malay_velocity=velocity
+	left_cross=length>a.step_limit()
+	long_cross=false
+	pad_end=0.
+	plan_left_pivot(w.split_foot(-1))
+	if left_cross:
+		plan_passes(a.crossover_length)
+		return minf(rate,beat_span*a.max_step_hz)
+	# On the longest single steps keep the left support under the
+	# turning pelvis until the racket leg has come through.
+	pivot_release=maxf(pivot_release,.56*length)
+	return rate
+
+# Keep the live split, ankle anchors and elapsed time.
 func plan_malay_jump(a,mark:Vector3,lift:float,velocity:Vector3,rate:float):
 	var path:=flat(a.to_local(mark))
-	malay_velocity=velocity
+	travel_limit=malay_strides(a,self,path,velocity,rate)
 	entry=MALAY
 	planted=false
 	malay_pad=true
 	rear=true
 	rear_forehand=true
 	left_pivot=true
-	left_cross=false
 	turn_step=false
-	pattern=DIRECT
+	pattern=CROSSOVER if left_cross else DIRECT
 	cadence=0.
-	travel_limit=INF
-	route=path.normalized()
-	length=distance+path.length()
-	pad_end=0.
-	plan_left_pivot()
 	pivot_delay=0.
 	# A chord can arrive a few frames after the split has touched down.
 	# Only time the travel that is still ahead of the planted feet.
 	drive_start=maxf(age,drive_start)
 	travel_start=distance
 	var available:=lift-(drive_start-age)
-	var minimum:=malay_plant_time(path.length(),rate,a)-MALAY_LOAD
+	var minimum:=malay_plant_time(path.length(),travel_limit,a)-MALAY_LOAD
 	# Keep the passing shoe's swing at a natural cadence. On a high
 	# clear absorb the spare time over both feet before turning, never
 	# by suspending a shoe or waiting on the final takeoff leg.
-	lead_time=maxf(minimum,available-.105)
+	lead_time=maxf(minimum,available-(.12 if left_cross else .105))
 	if distance<.03 or distance<pad_end:
-		pivot_load_time=maxf(0.,lead_time-maxf(minimum,.36+.22*path.length()))
+		var rhythm:=.24+.20*path.length() if left_cross else .28+.125*path.length()
+		pivot_load_time=maxf(0.,lead_time-maxf(minimum,rhythm))
 		drive_start+=pivot_load_time
 		lead_time-=pivot_load_time
 	ramp=.052/a.push_strength
@@ -2192,7 +2213,7 @@ func exchange_feet(a,t:float,clear:=0.):
 			# shoe airborne while the outside leg absorbs the landing.
 			u=smoothstep(.012,support_at+.35*delay*i,t)
 		shoes[i]=anchors[i].lerp(target-shift,u)
-		shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
+		if not malay_jump: shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
 		if malay_jump and i==1:
 			shoes[i].y+=lerpf(.052,.185,scissor_width)*smoothstep(-.18,-.025,land)*(1.-smoothstep(0.,delay,land))
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)
