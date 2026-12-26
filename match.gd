@@ -425,6 +425,22 @@ func move_return(i:int,manual:Vector3,dt:float):
 		a.move_to(a.position,0.,dt)
 		return
 	var goal:Vector3=r.target if a.footwork.struck else BASE_MARK*a.side
+	# Use the current interception instead of the shuttle's floor time.
+	var eta:=INF
+	if auto_move and a.footwork.struck and not r.continuing and (not multi or i==0) and a.struck_kind<F.SERVE:
+		if i!=receiver and meet<9. and ball.elapsed>0.:
+			eta=maxf(meet,earliest_hit)-ball.elapsed-delay
+		if r.closing:
+			if i==receiver:
+				r.finish(dt)
+				a.move_to(a.position,0.,dt)
+			else: r.close_return(a,eta,dt)
+			return
+		if eta<=.145 and eta>0. and not r.late_step and (r.active or not manual_return or a.position.distance_to(goal)<.04):
+			if r.caught_at>=0. and not r.active and a.strike_age-r.caught_at<.10:
+				a.move_to(a.position,0.,dt)
+			else: r.close_return(a,eta,dt)
+			return
 	var carry:=false
 	if manual_return:
 		# The first leg always ends at the recommended position. After
@@ -457,7 +473,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 		a.move_to(goal,.54*rate*gain,dt)
 		r.finish(dt)
 	else:
-		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,manual_return)
+		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,manual_return,false,eta)
 		var brake:=1. if carry else minf(1.,sqrt(gap.length()/(.11 if r.quick_chasse else .22)))
 		a.move_to(goal,r.speed*gain*brake,dt)
 		r.advance(a,dt)
@@ -910,7 +926,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		var path:=local-spacing
 		var span:=path.length()
 		var eta:float=sample[2]-ball.elapsed-delay
-		var split:float=Athlete.Footwork.split_duration(eta,span/speed)*a.reaction_scale()
+		var split:float=Athlete.Footwork.remaining_split(a,Athlete.Footwork.split_duration(eta,span/speed)*a.reaction_scale())
 		var remaining:=0.
 		if jumping:
 			# One push must reach the apex and still leave room to land.
@@ -1001,7 +1017,7 @@ func plan_running_contact(index:int)->bool:
 				mark=Athlete.Footwork.flat(p)-space.limit_length(maxf(.1,radius-.115))*side
 			var gap:=start_pos.distance_to(mark)
 			var run:=approach_time(a,gap,speed)
-			var setup:float=Athlete.Footwork.split_duration(eta,run)*a.reaction_scale()
+			var setup:float=Athlete.Footwork.remaining_split(a,Athlete.Footwork.split_duration(eta,run)*a.reaction_scale())
 			var ready:=Athlete.Footwork.preparation(p.y,velocity.length()) if mode!=2 else .018
 			var stop:=Athlete.Footwork.run_margin(a,run,false)
 			var need:=setup+run+stop+ready
@@ -1067,7 +1083,7 @@ func try_defense(index:int)->bool:
 		return false
 	var center:Vector3=a.reach_center()
 	var radius:float=a.reach_radius
-	var opening:=defense_opening(index)
+	var opening:=Athlete.Footwork.remaining_split(a,defense_opening(index))
 	var speed:float=Athlete.STEP_SPEED*run_speed(index)/Athlete.PRACTICE_SPEED*a.push_strength
 	# While reading a live attack the AI keeps a low, wide block stance.
 	# Reserve the full explosive lunge for a committed direction.
@@ -2774,7 +2790,7 @@ func plan_stance(hand:int):
 		if receiver==1 or foot_phase==FootPhase.SPLIT:
 			var front:=Athlete.Footwork.net_pickup(p,a.to_local(p))
 			var moving:bool=a.footwork.struck and a.approach_velocity.length()>.6 and a.approach_velocity.dot(a.to_local(mark))>0.
-			var split:float=0. if moving else Athlete.Footwork.split_duration(when-ball.elapsed-delay,run_time,front)*a.reaction_scale()
+			var split:float=0. if moving else Athlete.Footwork.remaining_split(a,Athlete.Footwork.split_duration(when-ball.elapsed-delay,run_time,front)*a.reaction_scale())
 			depart=ball.elapsed+delay+split
 		# Reserve the acceleration interval only for a real run. Prefer
 		# earlier, higher contacts unless a small wait saves a stride.

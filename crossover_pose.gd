@@ -119,6 +119,9 @@ static func sample(a):
 	if a.dive!=null or a.position.y>.001: return null
 	var r=a.recovery
 	if r.active:
+		if r.closing:
+			if r.cross_pose==null or r.close_age>=r.close_span: return null
+			return r.cross_pose.blend(new(),smoothstep(0.,.80,r.close_age/r.close_span))
 		if r.interrupted:
 			if r.cross_pose==null: return null
 			var pose=r.cross_pose.blend(new(),r.settle)

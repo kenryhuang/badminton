@@ -42,6 +42,14 @@ var finish_exchange:=false
 var clear_landing:=Vector3.ZERO
 var clear_start:=0.
 var first_lift:=0.
+var closing:=false
+var close_age:=0.
+var close_span:=0.
+var close_velocity:=Vector3.ZERO
+var short_push:=Vector3.ZERO
+var open_weight:=0.
+var caught_at:=-1.
+var late_step:=false
 
 static func near_base(point:Vector3,centre:Vector3)->Vector3:
 	var d:=point-centre
@@ -51,10 +59,12 @@ func plan(a,centre:Vector3,eta:float):
 	var plant:=W.flat(a.position+a.jump_velocity*a.landing_span)
 	target=near_base(plant,centre)
 	available=eta-a.footwork.push_at()
+	if a.footwork.malay_jump and a.footwork.exchange:
+		caught_at=a.footwork.push_at()
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL,F.DRIVE]
 	relaxed=a.struck_kind in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.SERVE]
 
-func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
+func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var carry:=extend and span>0.
 	var previous_speed:=speed
 	continuing=extend
@@ -71,18 +81,32 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	lane=Vector3(-axis.z,0.,axis.x)
 	if lane.x<0.: lane=-lane
 	var remaining:=available-maxf(0.,a.strike_age-a.footwork.push_at())
+	if eta<INF: remaining=eta
+	# A last-second tap already commits a single step. Finish its real
+	# landing on the interrupt clock rather than opening twice in midair.
+	late_step=manual and remaining<.28
 	# Wait for the previous support, then use the actual time left before
 	# the reply. A late return command can turn a clear into a chase.
 	var stride:float=a.stride_scale()
 	if not carry:
 		walking=relaxed and remaining>=maxf(.98,.10+distance/(.48*limit))
 		quick_chasse=fast or remaining<.35 or (relaxed and remaining<.7)
+		if eta<INF:
+			# Check the actual number of heel strikes. A nominal walking
+			# speed may require too many short steps before a flat clear.
+			var need:=distance/maxf(.08,remaining-.18)
+			var walk_span:=minf(1.36*stride,a.step_limit())
+			var contacts:=2*maxi(1,ceili(distance/walk_span))
+			var walk_time:=contacts/minf(a.max_step_hz,3.45)
+			walking=remaining>=maxf(.98,walk_time+.13) and need<=.45*limit
+			quick_chasse=not walking and (need>.60*limit or remaining<.39)
 	if axis.x>.28 and (delta.z<=.001 or W.is_lateral(delta.x,delta.z)): lead=1
 	if walking:
 		# Face along the lane, keeping sight of the net on a backward walk.
 		walk_yaw=clampf(W.yaw(axis if axis.z<=0. else -axis),-1.22,1.22)
 		lane=Vector3.RIGHT.rotated(Vector3.UP,walk_yaw)
 		pairs=maxi(1,ceili(distance/(1.24*stride)))
+		if eta<INF: pairs=maxi(1,ceili(distance/minf(1.36*stride,a.step_limit())))
 	elif extend:
 		pairs=1
 	elif quick_chasse:
@@ -197,6 +221,7 @@ func walk_foot(i:int,s:int)->Vector3:
 	return shoe
 
 func spring_height()->float:
+	if closing: return .013*sin(PI*open_weight)-.055*open_weight
 	if walking:
 		var wave:=sin(TAU*progress)
 		return -.021*wave*wave*(1.-settle)
@@ -245,10 +270,61 @@ func advance(a,dt:float):
 		shoe_velocity[i]=(foot-previous-shoes[i])/maxf(dt,.00001)
 		shoes[i]=foot-travel
 
+# The last returning stride becomes the direction-neutral part of the split.
+# Capture the live shoes, including a hanging trail foot. No incoming direction
+# is used here. The remaining split is still gated by the key / AI read.
+func close_return(a,eta:float,dt:float):
+	if not closing:
+		closing=true
+		cross_pose=a.shape.cross_pose
+		close_span=clampf(eta,.075,.145)
+		stop_origin=W.flat(a.position)
+		var gap:=target-stop_origin
+		var v:=minf(pace,2.*gap.length()/close_span) if active and settle==0. else 0.
+		close_velocity=gap.normalized()*v
+		# When a deep lunge releases during the split, the lead leg can
+		# still push the hips a few centimetres back under the torso.
+		if not active and a.footwork.lunge>.5:
+			short_push=gap.limit_length(minf(.055,4.*close_span**2*a.push_strength))
+		walking=false
+		heel_lift=Vector2.ZERO
+		settle=0.
+		for i in 2:
+			var bone:int=a.bones.ShoeL if i==0 else a.bones.ShoeR
+			var pose:Transform3D=a.rig.get_bone_global_pose(bone)
+			start[i]=pose.origin
+			yaw_from[i]=W.yaw(-(pose.basis*a.rest[bone].transposed()).z)
+			if v==0.: shoe_velocity[i]=Vector3.ZERO
+			touchdown[i]=close_velocity*a.side*(.5*close_span)+Vector3((2*i-1)*.326,W.FLOOR,(2*i-1)*.053)
+		active=true
+	close_age+=dt
+	var u:=minf(1.,close_age/close_span)
+	var travel:=close_velocity*(close_span*u*(1.-.5*u))
+	travel+=short_push*smoothstep(0.,1.,u)
+	var push:=short_push*(6.*u*(1.-u)/close_span)
+	a.move_to(stop_origin+travel,close_velocity.length()+1.5*short_push.length()/close_span,dt)
+	a.approach_velocity=(close_velocity*(1.-u)+push)*a.side
+	open_weight=smoothstep(.22,1.,u)
+	for i in 2:
+		var first:bool=start[i].y>start[1-i].y
+		var phase:=clampf((u-(.0 if first else .14))/(.91 if first else .86),0.,1.)
+		var step:=smoothstep(0.,1.,phase)
+		var foot:Vector3=start[i].lerp(touchdown[i]+short_push*a.side,step)
+		foot+=shoe_velocity[i].limit_length(6.)*close_span*phase*(1.-phase)**2
+		foot.y=maxf(W.FLOOR,foot.y+.025*sin(PI*phase))
+		shoes[i]=foot-travel*a.side
+		headings[i]=lerp_angle(yaw_from[i],(1-2*i)*.16,step)
+
+func readiness(age:float)->float:
+	if not active and caught_at>=0. and age>=caught_at:
+		return 1.-smoothstep(.10,.25,age-caught_at)
+	if not closing or not active: return 0.
+	return open_weight*(1.-smoothstep(.19,.34,close_age-close_span))
+
 # A manual return can end between footfalls. Use the braking clock so
 # a fresh key can wait for support without starting another stride.
 func end_current_step(a):
-	if not active or interrupted or settle>0. or progress>=pairs: return
+	if closing or not active or interrupted or settle>0. or progress>=pairs: return
 	var w=a.footwork
 	interrupted=true
 	cross_pose=a.shape.cross_pose
@@ -327,6 +403,10 @@ func land_step(a,dt:float):
 func finish(dt:float):
 	# Keep the planted stance until the next split takes over the feet.
 	if not active or interrupted: return
+	if closing:
+		close_age+=dt
+		if close_age<close_span+.20: return
+		open_weight=move_toward(open_weight,0.,dt/.16)
 	if settle==0.:
 		start=shoes.duplicate()
 		yaw_from=headings.duplicate()

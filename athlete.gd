@@ -1259,6 +1259,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	foot_mix=footwork.amount*(1. if lateral_jump or (approaching and follow) else 1.-jump_legs) if footwork.active else 0.
 	if footwork.exchange and footwork.active:
 		if landing_span>0.: foot_mix=footwork.amount*smoothstep(-.102,0.,land)
+		if footwork.malay_jump: foot_mix=footwork.amount*smoothstep(-.205,-.01,land)
 		hip.x=lerpf(hip.x,-.094,foot_mix*smoothstep(.0,footwork.support_at,strike_age))
 		if footwork.rear_load>0.:
 			# Stay over the rear (left) leg through the catch. Bring the
@@ -1266,6 +1267,13 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			var catch:=footwork.rear_load*foot_mix*(1.-smoothstep(.045,footwork.push_at()-landing_span,land))
 			hip+=Vector3(-.024,-.035,.085)*catch
 			lean+=.35*catch
+		if footwork.malay_jump:
+			var catch:=foot_mix*footwork.scissor_width
+			var transfer:=smoothstep(.0,footwork.scissor_delay+.06,land)
+			hip.x=lerpf(hip.x,lerpf(-.135,.063,transfer),catch)
+			hip.z=lerpf(hip.z,.08-.14*transfer,catch)
+			lean+=.17*catch*(1.-transfer)
+			roll+=.12*catch*(1.-transfer)
 	if back_landing:
 		foot_mix=0.
 	elif back_takeoff and footwork.turn_step:
@@ -1283,6 +1291,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		hip-=weight_offset*foot_mix*(1.-smoothstep(-.30,-.11,t))
 		# Shift toward the bent lead knee and keep the drive leg soft.
 		var shift:=footwork.split_foot(footwork.push)*.29
+		if footwork.shared_support>0.: shift=shift.limit_length(.085)
 		if footwork.diagonal_front:
 			# Sit back enough that the leading shin stays behind the toe.
 			var transfer:=.10 if footwork.push>0 else .09
@@ -1626,6 +1635,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			var diff:Vector3=hip+waist.x*(2*i-1)*.109-ankle
 			var sink:=maxf(0.,diff.y-sqrt(maxf(.21,.835*.835-Footwork.flat(diff).length_squared())))
 			hip.y-=sink*(adjustment_weight if adjustment_weight>0. else 1.)
+	if approaching and footwork.shared_support>0. and not footwork.struck:
+		var carry:=footwork.shared_support*(1.-smoothstep(0.,footwork.split_time+.058,footwork.age))
+		hip=hip.lerp(footwork.shared_hip-footwork.travelled,carry)
 	var shoulders:=hip+(spine.y+lumbar.y+chest.y)*.10+ribs.y*.124
 	var pull:=.16*load*retract_scale if overhead and not compact else .05*load
 	var collar:=ribs*Basis(Vector3.BACK,.20*shoulder_lift if overhead else .015)

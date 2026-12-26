@@ -260,6 +260,8 @@ var support_at:=0.
 var strike_origin:=Vector3.ZERO
 var malay_pad:=false
 var malay_velocity:=Vector3.ZERO
+var scissor_width:=0.
+var scissor_delay:=0.
 var pivot_load_time:=0.
 var malay_jump:bool:
 	get: return not malay_velocity.is_zero_approx()
@@ -312,6 +314,8 @@ var route:=Vector3.ZERO
 var distance:=0.
 var length:=0.
 var split_time:=.095
+var shared_support:=0.
+var shared_hip:=Vector3.ZERO
 var balance_rate:=1.
 var age:=0.
 var planted:=false
@@ -423,6 +427,11 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		# A retreating jump has to arrest the centre of mass even if the
 		# racket has caught up to the shuttle by the time of impact.
 		rear_load=smoothstep(0.,1.25,a.jump_velocity.z*a.side)
+		if malay_jump:
+			# Catch a lateral flight on the outside foot, then plant inside.
+			# The heel must take weight before a return can lift it again.
+			scissor_width=smoothstep(.23,.67,-malay_velocity.x)
+			scissor_delay=lerpf(.073,.137,scissor_width)
 		if a.struck_hand<0:
 			# The racket foot lands facing the baseline. Absorb the
 			# landing before stepping back around the support foot.
@@ -434,6 +443,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		if a.struck_kind!=a.F.SMASH:
 			balance_extra=.14*rear_load/a.braking_strength
 			landing_ready=a.landing_span+maxf(a.jump_brake,clampf((.055+.08*a.landing_span)/a.braking_strength,.06,.095))+balance_extra
+			if malay_jump: landing_ready=maxf(landing_ready,a.landing_span+scissor_delay+.012)
 			return
 		# The left support takes the landing and the right shoe finishes
 		# the scissor. Use the contact relative to the loaded centre, not
@@ -450,6 +460,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		balance_shift=load_axis*(.085*stress)
 		turn_time=.062*stress/a.braking_strength
 		landing_ready=a.landing_span+cushion+balance_extra
+		if malay_jump: landing_ready=maxf(landing_ready,a.landing_span+scissor_delay+.012)
 		smash_drive=1.-stress
 		return
 	if a.position.y>.01: return
@@ -582,6 +593,9 @@ static func split_duration(eta:float,run_time:float,front:=false)->float:
 	var quick:=.060 if front else .082
 	return lerpf(quick,.106,smoothstep(.14,.58,spare))
 
+static func remaining_split(a,full:float)->float:
+	return lerpf(full,minf(full,.064),a.recovery.readiness(a.strike_age))
+
 static func push_span(a,front:bool)->float:
 	return (.075 if front else .088)/a.push_strength
 
@@ -712,6 +726,10 @@ func begin_split(a,landing:Vector3):
 		# Undo the GLB rest orientation before reading the ground heading.
 		var basis:Basis=shoe.basis*a.rest[a.bones[bone]].transposed()
 		start_angle[i]=yaw(-basis.z)
+	shared_support=a.recovery.readiness(a.strike_age)
+	if shared_support>0.:
+		shared_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
+		replant_split()
 	active=true
 
 # A mistaken first read commits the split and a short push. Keep the
@@ -899,7 +917,7 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,_delay:float,eta:float,s
 	var path:=flat(a.to_local(mark))
 	route=path.normalized() if path.length()>.05 else direction
 	lane_sign=-1. if route.z>0. else 1.
-	split_time=split_duration(eta,path.length()/speed,net)*a.reaction_scale()
+	split_time=remaining_split(a,split_duration(eta,path.length()/speed,net)*a.reaction_scale())
 	drive_start=split_time
 	# A fresh running split can push immediately along the existing stride.
 	if entry_speed>0.: drive_start=0.
@@ -1054,6 +1072,12 @@ func gather_end()->float:
 	return minf(.42*stride_scale,.49)
 
 func split_foot(s:int)->Vector3:
+	if shared_support>0.:
+		# The preceding step already opened both feet. Keep the push foot
+		# planted and let the lead foot turn into the first running stride.
+		var from:=flat(initial[1 if s>0 else 0])
+		var shift:=Vector3.ZERO if s==push else direction*.088
+		return from+shift+Vector3.UP*FLOOR
 	if parallel: return Vector3(s*.35,FLOOR,0.)
 	var foot:=(-push*direction*.292+Vector3.RIGHT*.11)*s
 	if replant and (malay_jump or china_jump):
@@ -1263,11 +1287,14 @@ func plan_left_pivot():
 	var bearing:=clampf(yaw(direction),-1.24,1.24)*.80+.22
 	pivot_toe=split_foot(-1)+BALL_OF_FOOT.rotated(Vector3.UP,bearing)
 	var span:=flat(route*length-pivot_ankle())
-	fixed_left=length<=.84*stride_scale and span.length()<.48
+	fixed_left=length<=(.44 if malay_jump else .84)*stride_scale and span.length()<.48
 	if not fixed_left:
-		pad_end=minf(.216*stride_scale,length*.24)
+		pad_end=minf(.216*stride_scale,length*(.34 if malay_jump else .24))
 		var pad:=Vector3.BACK.rotated(Vector3.UP,-pivot_angle)
-		pivot_toe+=pad*minf(.136*stride_scale,length*.15)
+		if malay_jump:
+			pad=pad.lerp(route,.65).normalized()
+			pivot_toe+=pad*minf(.18*stride_scale,length*.23)
+		else: pivot_toe+=pad*minf(.136*stride_scale,length*.15)
 	pivot_end=minf(.63*stride_scale,length*(.84 if fixed_left else .59))
 	pivot_release=minf(.72*stride_scale,length*.64)
 
@@ -1322,7 +1349,7 @@ func pivot_start_foot(first:Vector3)->Vector3:
 # Ankle and pelvis sweep around the same point. Gather the heel under
 # the hip on release, then open the shin into the passing stride.
 func pivot_right(first:Vector3,plant:Vector3,stop:float,lift:float,compact:=false)->Vector3:
-	var start:=pad_end*.82
+	var start:=pad_end*(.48 if malay_jump else .82)
 	var u:=clampf(inverse_lerp(start,stop,distance),0.,1.)
 	var foot:=swing_foot(1,first,plant,u,lift,Vector3.ZERO)
 	if fixed_left or compact:
@@ -1566,6 +1593,8 @@ func pivot_motion():
 	if not fixed_left:
 		hip_turn=lerpf(hip_turn,smoothstep(0.,pad_end*.61,distance),.161)
 	shoulder_turn=smoothstep(.14,1.26,distance/pivot_end)
+	if malay_jump:
+		shoulder_turn=smoothstep(.05,1.06,distance/pivot_end)
 	var press:=smoothstep(.0,.40,u)
 	var extend:=smoothstep(.36,1.,u)
 	var radius:=Vector3(.31,0,-.146).rotated(Vector3.UP,-(1.69+.62*pivot_angle)*smoothstep(.24,1.14,u))
@@ -1582,7 +1611,7 @@ func retreat_heading(i:int,opening:float,until:float):
 	var split_yaw:=facing*.36-.22 if right else facing*.80+.22
 	var toe:=lerp_angle(start_angle[i],split_yaw,opening)
 	if right:
-		toe=lerp_angle(toe,-1.46-.40*pivot_angle,smoothstep(pad_end*.82,minf(pivot_end*1.23,length*.87),distance))
+		toe=lerp_angle(toe,-1.46-.40*pivot_angle,smoothstep(pad_end*(.48 if malay_jump else .82),minf(pivot_end*1.23,length*.87),distance))
 	else:
 		if not fixed_left: toe=lerp_angle(toe,.0,smoothstep(.0,pad_end,distance))
 		var swivel:=smoothstep(pad_end,pivot_end,distance)
@@ -1736,7 +1765,7 @@ func plan_malay_jump(a,mark:Vector3,lift:float,velocity:Vector3,rate:float):
 	# Keep the passing shoe's swing at a natural cadence. On a high
 	# clear absorb the spare time over both feet before turning, never
 	# by suspending a shoe or waiting on the final takeoff leg.
-	lead_time=maxf(minimum,available-.075)
+	lead_time=maxf(minimum,available-.105)
 	if distance<.03 or distance<pad_end:
 		pivot_load_time=maxf(0.,lead_time-maxf(minimum,.36+.22*path.length()))
 		drive_start+=pivot_load_time
@@ -1859,8 +1888,10 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	var rise:=smoothstep(.0,.40,p)*(1.-smoothstep(.40,.86,p))
 	# The shortened defensive split stays low through a late read.
 	var hop_scale:=minf(1.,split_time/.068)**2 if defense or split_only else 1.
+	hop_scale*=1.-.90*shared_support
 	var sink:=.019 if diagonal_front else .083
 	bounce=((.009 if replant else .034)*rise*hop_scale-sink*absorb)
+	bounce-=.055*shared_support*(1.-smoothstep(.0,.90,p))
 	if malay_jump and pivot_load_time>0.:
 		# Release the split over the right leg, then transfer the weight
 		# to the pivot foot. Both ankles remain on their split marks.
@@ -1904,7 +1935,9 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			var previous:=shoes[i]
 			var sample:=split_foot(s) if split_only or china_jump or defense else moving_foot(s,distance)
 			shoes[i]=initial[i].lerp(sample,opening)
-			shoes[i].y+=(.021 if replant else .056)*hop_scale*sin(PI*hop)*sin(PI*hop)
+			var lift:=(.021 if replant else .056)*hop_scale
+			if shared_support>0.: lift=.0 if s==push else .027
+			shoes[i].y+=lift*sin(PI*hop)*sin(PI*hop)
 			if i==1 and distance>.12:
 				entry_velocity=((shoes[i]-previous+delta)/maxf(.0001,dt)).limit_length(10.)
 			if left_pivot:
@@ -2147,11 +2180,21 @@ func exchange_feet(a,t:float,clear:=0.):
 	var shift:Vector3=flat(a.position-strike_origin)*a.side
 	var land:=t-support_at
 	for i in 2:
-		var u:=smoothstep(.016*i,support_at+(.048+.052*rear_load)*i,t)
+		var delay:=scissor_delay if malay_jump else .048+.052*rear_load
+		var u:=smoothstep(.016*i,support_at+delay*i,t)
 		var target:=Vector3(-.181,FLOOR,.187) if i==0 else Vector3(.182,FLOOR,-.198)
 		target+=Vector3(-.058,0.,.115)*rear_load if i==0 else Vector3(.058,0.,-.045)*rear_load
+		if malay_jump:
+			var half_span:=minf(.55*a.stride_scale(),a.step_limit()*.36)
+			var catch:=Vector3(-half_span,FLOOR,.14) if i==0 else Vector3(half_span,FLOOR,-.14)
+			target=target.lerp(catch,scissor_width)
+			# Open the legs before contact with the floor. Keep the inside
+			# shoe airborne while the outside leg absorbs the landing.
+			u=smoothstep(.012,support_at+.35*delay*i,t)
 		shoes[i]=anchors[i].lerp(target-shift,u)
 		shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
+		if malay_jump and i==1:
+			shoes[i].y+=lerpf(.052,.185,scissor_width)*smoothstep(-.18,-.025,land)*(1.-smoothstep(0.,delay,land))
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)
 		knee_yaw[i]=lerp_angle(entry_knee[i],.27 if i==0 else -.12,u)
 		if clear>0.:
@@ -2161,6 +2204,7 @@ func exchange_feet(a,t:float,clear:=0.):
 			angles[i]=lerp_angle(angles[i],lerp_angle(base_angle[i],-.19,step),clear)
 			knee_yaw[i]=lerp_angle(knee_yaw[i],lerp_angle(entry_knee[i],-.12,step),clear)
 	amount=1.-smoothstep(.064,.16,land-brake_extra-balance_extra)
+	if malay_jump: amount=1.-smoothstep(scissor_delay+.04,scissor_delay+.25,land-balance_extra)
 	if amount<=0.: active=false
 
 func release_at()->float:
