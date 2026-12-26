@@ -198,7 +198,7 @@ var drill_choice:=0
 var drill_charge_key:=0
 var drill_playing:=false
 var defense_drill:=false
-enum DrillFeed { TECHNIQUE, LIVE, DIAGONAL }
+enum DrillFeed { TECHNIQUE, LIVE, DIAGONAL, REAR_OR_FRONT }
 var drill_feed:=DrillFeed.TECHNIQUE
 var split_camera:=0
 var drill_number:=0
@@ -719,6 +719,8 @@ func charge_key()->int:
 	return key & ~KEY_MASK_SHIFT
 
 func begin_charge(which:int):
+	# A selected stroke takes over from the direction-key teaching clear.
+	if malay_drill(): drill_charge_key=0
 	if phase==PLAY and players[0].dive!=null:
 		if players[0].dive.age>=players[0].dive.impact or which not in [2,3]: return
 	# Re-selecting a control stroke before push-off restores the ground
@@ -794,7 +796,7 @@ func split_feed(index:int,feed:=DrillFeed.TECHNIQUE):
 	var source:=Vector3(side*1.42,1.13,-1.26) if front else Vector3(side*1.14,2.42,-4.85)
 	var power_ratio:float
 	var kind:=F.NET if front else F.CLEAR
-	defense_drill=drill_number>=5 and feed!=DrillFeed.TECHNIQUE
+	defense_drill=drill_number>=5 and feed in [DrillFeed.LIVE,DrillFeed.DIAGONAL]
 	if defense_drill:
 		# Shift with the feed number sends the shot to the front corner.
 		var wide:=drill_number>=MALAY_DRILL
@@ -1293,11 +1295,10 @@ func start_drill(hold:bool,key:=0):
 	if not hold and overhead_drill():
 		drill_playing=true
 		locked_hand=planned_hand
-		# Direction alone still plays the teaching clear. Give a manual
-		# attack the same real-time window as the rally opening.
+		# Direction alone plays the teaching clear. Keep the opening gap
+		# for a later Space request, even if the player is already moving.
 		rear_gap=Athlete.Footwork.flat(landing-a.reach_center())
 		rear_straight=false
-		rear_key_age=0.
 		slot=F.HIGH_CLEAR_SLOT
 		charge_drill(key)
 		selected=F.choose(slot,intercept,expected_velocity)
@@ -1340,10 +1341,17 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 	if key>=KEY_1 and key<=KEY_8:
 		var feed:=DrillFeed.TECHNIQUE if technique else DrillFeed.LIVE
 		if hold and key>=KEY_5: feed=DrillFeed.DIAGONAL
+		if hold and key==KEY_7 and not technique: feed=DrillFeed.REAR_OR_FRONT
 		split_feed(key-KEY_1,feed)
 		return true
 	if not showing_drill(): return false
+	if foot_phase==FootPhase.WAIT and malay_drill() and wrong_step==null:
+		# Keep the original Shift+7, W front defense shortcut. Select
+		# the feed before a direction commits the first split.
+		if drill_feed==DrillFeed.REAR_OR_FRONT and key in [KEY_W,KEY_UP]:
+			split_feed(MALAY_DRILL-1,DrillFeed.DIAGONAL)
 	var can_combine:=defense_drill or live_net_drill() or china_drill()
+	if malay_drill() and (key==KEY_I or start_key==KEY_I): can_combine=true
 	if foot_phase==FootPhase.WAIT and can_combine and key in SLOTS and key!=KEY_SPACE:
 		remember_start(key)
 		return true
@@ -1370,17 +1378,10 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 	if drill_done() and key==KEY_SPACE:
 		split_feed(drill_number-1,drill_feed)
 		return true
-	# The right rear feed uses the same shot and jump inputs as a rally.
-	if china_drill() and drill_playing and receiver==0 and key in SLOTS: return false
-	if malay_drill() and drill_playing and receiver==0 and key==KEY_I and not jump_order:
-		if rear_key_age<=REAR_CHORD+1.e-9 and on_route():
-			rear_key_age=INF
-			rear_chord=true
-			slot=SLOTS.find(key)
-			charge_drill(key)
-			selected=player_shot(intercept,expected_velocity)
-			request_jump(true)
-		return true
+	# Both rear drills use the same shot selection and charge. Space
+	# only requests takeoff and must not take over the held stroke key.
+	if overhead_drill() and drill_playing and receiver==0 and key in SLOTS:
+		if china_drill() or key in [KEY_I,KEY_SPACE]: return false
 	# The direction already chose the feet and started the flight.
 	# A stroke changes the arm and charge only, even on the same tick.
 	if key in SLOTS and receiver==0 and on_route() and not players[0].footwork.split_only:
@@ -1678,8 +1679,15 @@ func court_input(event):
 		elif receiver==0 and close_ball and wrong_step==null:
 			close_jump=true
 			resolve_jump()
-		elif china_drill() and receiver==0:
-			request_jump()
+		elif overhead_drill() and receiver==0 and not jump_order:
+			if china_drill():
+				request_jump()
+			elif slot==SLOTS.find(KEY_I):
+				rear_chord=true
+				request_jump(true)
+				if not jump_order:
+					rear_chord=false
+					jump_hint="起跳过晚"
 
 func adjust_angle(key:int,held_delta:float):
 	if ARROW_AIM.has(key):

@@ -610,6 +610,8 @@ func draw_split():
 				if china: action="中国跳 · 腾空" if a.position.y>.002 else "中国跳 · 蹬地"
 				elif g.jump_order: action="普通起跳"
 				else: action="后退 · 按 I 选杀球" if g.slot<0 else "地面击球 · 空格起跳"
+			elif g.slot==g.SLOTS.find(KEY_I):
+				action="地面杀球 · 空格起跳" if g.jump_hint.is_empty() else g.jump_hint
 			elif w.age>w.split_time:
 				action="左脚垫步" if w.distance<.20 else ("蹬转侧身" if w.distance<w.length-.04 else "头顶引拍")
 			prompt=title+"    "+action
@@ -620,8 +622,9 @@ func draw_split():
 	elif waiting and g.drill_number>=5:
 		var original_move:String=["左侧跨步","右侧跨步","马来步","中国跳"][g.drill_number-5]
 		prompt=keys+"  "+original_move
-		if g.malay_drill(): prompt=keys+" 启动  ·  140 毫秒内按 I 突击"
-		if g.china_drill(): prompt=keys+" 启动 → I 选杀球 → 空格起跳"
+		if g.overhead_drill():
+			prompt=("D 或 S" if g.china_drill() else "A 或 S")+" → I 选杀球 → 空格起跳"
+			if g.drill_feed==g.DrillFeed.REAR_OR_FRONT: prompt+="    ·    W 斜前接杀"
 	elif waiting and g.live_net_drill():
 		prompt=keys+" 启动，可同时按 J / K / L"
 	elif quick:
@@ -636,7 +639,7 @@ func draw_split():
 		action=w.wrong_stage()
 		if g.wrong_hold and w.age>=w.split_time: action="启动步定格"
 		prompt="已改向 · 等待重心回稳" if g.correction_key!=0 else "按 "+keys+" 调整方向"
-	if g.drill_charge_key!=0 and not returning:
+	if (g.drill_charge_key!=0 or (g.overhead_drill() and g.slot==g.SLOTS.find(KEY_I))) and not returning:
 		prompt+="    蓄力 %d%%"%roundi(g.power*100.)
 	if moving and w.cadence>0. and not w.china_jump: action+=" · "+cadence_text(w)
 	txt(172,330,action+"    %.2f 米"%w.distance,18,WHITE,false,true)
@@ -647,12 +650,12 @@ func draw_split():
 	panel(30,638,285,143)
 	for i in 8:
 		var name:String=["左前","右前","左后","右后","左侧","右侧","马来步","中国跳"][i]
-		if i>=4 and g.drill_feed!=g.DrillFeed.TECHNIQUE:
+		if i>=4 and g.drill_feed in [g.DrillFeed.LIVE,g.DrillFeed.DIAGONAL]:
 			name=["左接抽","右接抽","左接杀","右接杀"][i-4]
 		txt(48+(i/2)*63,668+(i%2)*30,"%d %s"%[i+1,name],15,LIME if g.drill_number==i+1 else WHITE)
 	txt(48,731,"Shift + 方向键  仅看启动",15,PALE)
-	txt(48,753,"Shift + 5–8  斜前接球",15,PALE)
-	txt(48,774,"Ctrl + 5–8  原步伐练习",15,PALE)
+	txt(48,753,"Shift + 5–8  斜前接球（7 按 W）",15,PALE)
+	txt(48,774,"Ctrl + 5–8  原步伐 · Shift+7 马来步",15,PALE)
 	panel(1141,665,269,116)
 	txt(1161,696,"U   隐藏调试面板",18,LIME)
 	txt(1161,728,"B   骨骼      Tab   轨迹",17,WHITE)

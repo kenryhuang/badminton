@@ -12,9 +12,11 @@ func check(ok:bool,label:String):
 	failures+=1
 	push_error(label)
 
-func tap(code:int):
+func tap(code:int,shift:=false,ctrl:=false):
 	var event:=InputEventKey.new()
 	event.keycode=code
+	event.shift_pressed=shift
+	event.ctrl_pressed=ctrl
 	event.pressed=true
 	g._input(event)
 	event.pressed=false
@@ -292,26 +294,56 @@ func rear_route(dt:float,goal:Vector3,code:int,delay:float,flat_clear:=false):
 	else:
 		check(not w.left_cross and right_plants==1,"extra closing step "+label)
 
-func practice_malay(dt:float,automatic:bool,delay:float):
+func practice_jump(dt:float,automatic:bool,feed:int,direction:int,space_first:=false):
 	g.assist=automatic
-	g.split_feed(6)
-	tap(KEY_S if automatic else KEY_A)
+	g.split_only=true
+	var china:=feed==KEY_8
+	var shift:=feed==KEY_7 and direction==KEY_S
+	tap(feed,shift,not shift)
+	check(g.china_drill() if china else g.malay_drill(),"wrong rear feed")
+	for i in ceili(.2/dt): g.tick(dt,dt)
+	tap(direction)
 	var w=a.footwork
-	check(not w.malay_jump and g.on_route(),"practice changed the direction start")
-	for i in 16: g.tick(delay/16.,delay/16.)
+	check(not g.jump_order and g.on_route(),"practice changed the direction start")
+	if space_first: tap(KEY_SPACE)
+	var stroke:=InputEventKey.new()
+	stroke.keycode=KEY_I
+	stroke.pressed=true
+	g._input(stroke)
+	check(not g.jump_order and g.selected==F.SMASH,"I must select a grounded smash")
+	# The flatter right feed needs an earlier push. The left feed
+	# should still jump outside the 140 ms rally chord.
+	for i in roundi((.12 if china else .24)/dt): g.tick(dt,dt)
 	var elapsed:float=w.age
-	tap(KEY_I)
-	var attack:bool=delay<=g.REAR_CHORD
-	check(w==a.footwork and elapsed==w.age and w.malay_jump==attack,"practice chord "+str([automatic,delay]))
+	var power:float=g.power
+	check(not g.jump_order and power>.1,"unexpected takeoff or missing charge")
+	if not space_first:
+		tap(KEY_SPACE)
+		check(g.jump_order and g.charging and g.power==power,"Space lost the smash charge")
+		check(w.china_jump if china else w.malay_jump,"wrong jump route")
+		if not china:
+			check(w.pattern==W.DIRECT and not w.left_cross and g.destination.x<0. and g.destination.z>g.BASE_MARK.z,"not a single left rear step")
+	stroke.pressed=false
+	g._input(stroke)
+	check(not g.charging and w==a.footwork and elapsed==w.age,"restarted approach or held charge")
 	var left:=INF
+	var right:=INF
+	var height:=0.
 	for i in ceili(2.5/dt):
 		g.tick(dt,dt)
-		if g.rally==1 and shown("ShoeL").y<.118: left=minf(left,a.strike_age)
+		if g.rally==1:
+			height=maxf(height,a.position.y)
+			if shown("ShoeL").y<.118: left=minf(left,a.strike_age)
+			if shown("ShoeR").y<.118: right=minf(right,a.strike_age)
 		if g.drill_done(): break
-	check(g.drill_done() and g.last_jump==attack,"unfinished practice shot")
-	if attack:
-		check(a.struck_kind==F.SMASH and left>=.17 and left<=.235,"practice smash landing")
-	else: check(a.struck_kind==F.CLEAR,"lost original practice clear")
+	check(g.drill_done() and g.last_jump!=space_first and a.struck_kind==F.SMASH,"wrong practice shot")
+	if space_first: check(height<.001,"early Space queued a jump")
+	elif china: check(height>.17 and right<left,"China jump landing")
+	else:
+		check(a.around_head and height>.17,"missing airborne overhead smash")
+		check(left>=.17 and left<=.235 and left<right and right<INF,"Malay jump landing")
+	tap(KEY_SPACE)
+	check(g.overhead_drill() and g.rally==0 and not g.jump_order,"practice retry lost rear feed")
 	g.split_only=false
 
 # Replay the manual scissor and the flat-clear recovery from the match
@@ -476,9 +508,11 @@ func run():
 		return_sequence(1./hz,true)
 	return_sequence(1./240.,false)
 	for dt in [1./120.,1./240.]:
-		practice_malay(dt,true,.067)
-		practice_malay(dt,false,.14)
-		practice_malay(dt,false,.141)
+		for feed in [KEY_7,KEY_8]:
+			var side:=KEY_A if feed==KEY_7 else KEY_D
+			practice_jump(dt,false,feed,side)
+			practice_jump(dt,true,feed,KEY_S)
+			practice_jump(dt,false,feed,side,true)
 		for key in [KEY_A,KEY_S]:
 			rear_route(dt,Vector3(-2.08,0.,5.96),key,.067)
 		rear_route(dt,Vector3(-1.62,0.,5.10),KEY_A,.14)
