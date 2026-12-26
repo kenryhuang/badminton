@@ -941,11 +941,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if shot==F.FLAT_CLEAR: shot=F.CLEAR
 	# A late block starts at the guard. Fit the chest turn and arm reach
 	# into the available time without cutting into the last wrist turn.
-	var short_block:=side<0 and approaching and not follow and shot==F.BLOCK and footwork.active
+	var short_block:=approaching and not follow and shot==F.BLOCK and footwork.active and (side<0 or footwork.defense)
 	if short_block and t<-.047:
 		var window:float=footwork.age-t
-		if window<.31:
-			t=lerpf(-.31,-.047,footwork.age/(window-.047))
+		if window<.33:
+			t=lerpf(-.33,-.047,footwork.age/(window-.047))
 	stroke_time=t
 	stroke_hand=h
 	var point:=hit if follow else target
@@ -1740,6 +1740,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var guard_line:=right-(shoulders-free_collar.x*.145-free_scapula.x*.086)
 	var guiding:=overhead and h==1 and not compact
 	var guide_lift:=smoothstep(-.365,-.218,t)
+	var stride_lift:=footwork.guard_progress() if approaching and not follow else 0.
+	if guiding and not follow:
+		guide_lift+=.34*stride_lift*(1.-guide_lift)
 	var guide_fold:=smoothstep(-.193,lerpf(-.042,-.074,smash_air),t)
 	if guiding:
 		var lead:=smoothstep(-.406,-.245,t)*(1.-smoothstep(-.195,-.085,t))
@@ -1863,11 +1866,35 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# Open with the shoulders on the side step. The China jump
 		# has its own low-arm preparation during the take-off.
 		if (adjusting or travelling or set_smash) and not footwork.china_jump:
-			draw=clampf(.86*atan2(guard_line.z,guard_line.x),0.,deg_to_rad(62.))
+			draw=maxf(0.,atan2(guard_line.z,guard_line.x))
+			if travelling and footwork.left_cross and footwork.left_pivot:
+				# The torso turns from the opposite side of the split.
+				# Let the low elbow follow the whole turn through centre.
+				draw=lerpf(1.5*footwork.shoulder_turn,draw,smoothstep(footwork.pivot_end,footwork.pivot_end*1.6,footwork.distance))
 		var guard_time:=arm_time+.064*windup_load*lift*(1.-lift)
 		if air_smash:
 			guard_time+=(Stroke.SMASH_GUARD-Stroke.GUARD_READY)*smoothstep(-Stroke.GUARD_LEAD,-Stroke.SMASH_GUARD,arm_time)
-		ready=Stroke.high_guard(ready,carry,guard_time,draw)
+		# On a fast or stationary feed the shuttle deadline completes
+		# the lift, even when the last shoe is still coming through.
+		var deadline:=smoothstep(-.62,-Stroke.GUARD_LEAD,guard_time)
+		if set_smash and not rear_step: deadline=maxf(deadline,smoothstep(-.57,-.29,launch_time))
+		var progress:=maxf(stride_lift,deadline)
+		ready=Stroke.high_guard(ready,carry,guard_time,draw,progress)
+	elif not service or not serving:
+		var relaxed:=Stroke.low_guard(wrist_roll,frame if high_back and not follow else Basis.IDENTITY)
+		var progress:=0.
+		if approaching and not follow:
+			if high_back:
+				progress=maxf(stride_lift,smoothstep(-.59,-.35,t))
+			elif footwork.defense or shot==F.BLOCK:
+				# The low block extends straight from the split. Rotate
+				# the face into the incoming line during the reach.
+				progress=.22*stride_lift*smoothstep(-.42,-.20,t)
+			elif shot==F.DRIVE or shot==F.KILL:
+				progress=maxf(.82*stride_lift,smoothstep(-.46,-.21,t))
+			else:
+				progress=maxf(.45*stride_lift,smoothstep(-.37,-.19,t))
+		ready=Stroke.blend(relaxed,ready,progress,true)
 	if step_guard>0. and t<-Stroke.GUARD_READY:
 		# Raise from the carrying pose only once, including when the
 		# shot is selected after the feet have already settled.
@@ -1879,7 +1906,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var guarding:=(h>0 and not service and not reaching_net) if approaching else not serving
 	if not follow and guarding and (adjusting or travelling):
 		var carry_turn:=smoothstep(.22,.27,-arm_time) if overhead else smoothstep(.31,.43,-t)
-		if not adjusting: carry_turn*=smoothstep(0.,.14,footwork.age)
+		if not adjusting: carry_turn*=stride_lift
 		Stroke.turn_guard(ready,guard_line,carry_turn)
 	var key:=ready
 	var reach_early:=footwork.active and (footwork.net or footwork.defense or short_block) and not overhead and not side_drive
@@ -1941,6 +1968,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var reaching:=approaching and reaching_net and not footwork.struck and not prepared_drive
 	net_reach_time=net_reach_time+dt if reaching else 0.
 	var extend:=smoothstep(0.,.145,net_reach_time)*smoothstep(.105,.31,time_to)
+	if reaching:
+		extend*=maxf(maxf(stride_lift,smoothstep(.0,.15,footwork.age-footwork.drive_start)),smoothstep(-.33,-.15,t))
 	if extend>0.:
 		var guide:=Stroke.impact((target-right).limit_length(1.10),hand,Stroke.TOUCH)
 		Stroke.align_contact(guide,-planned_direction*hand)

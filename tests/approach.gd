@@ -268,7 +268,7 @@ func smash_balance():
 	check(run.travel_at(.005)>.009 and absf(run.travel_at(run.lead_time-.0001)-run.length)<.001,"discontinuous run")
 	g.reset()
 
-func attacking_clear(side:int):
+func attacking_clear(side:int,kind:=F.FLAT_CLEAR):
 	g.reset()
 	g.assist=false
 	g.receiver=0
@@ -276,17 +276,19 @@ func attacking_clear(side:int):
 	a.serving=false
 	a.position=g.BASE_MARK
 	a.pose(0.)
-	g.ball=F.shot(Vector3(side*1.2,2.37,-5.25),F.FLAT_CLEAR,-1,.3*side,.91,.50)
-	g.plan(F.FLAT_CLEAR)
+	g.ball=F.shot(Vector3(side*1.2,2.37,-5.25),kind,-1,.3*side,.91 if kind==F.FLAT_CLEAR else .40,.50)
+	g.plan(kind)
 	for i in 44: g.tick(DT,DT)
 	tap(KEY_S)
+	if kind==F.CLEAR:
+		for i in 38: g.tick(DT,DT)
 	tap(KEY_J)
 	var w=a.footwork
 	var moving:=false
 	var plant:=-1.
 	var low:=INF
 	var knee_shift:=0.
-	for i in 320:
+	for i in 480:
 		g.tick(DT,DT)
 		if g.phase!=g.PLAY or g.rally: break
 		if w.distance>.08 and w.distance<w.length-.25:
@@ -379,6 +381,8 @@ func run():
 	check(g.playback_rate()==.25,"serve speed")
 	tap(KEY_V)
 	check(g.playback_rate()==.82,"restore T speed")
-	for side in [-1,1]: attacking_clear(side)
+	for side in [-1,1]:
+		attacking_clear(side)
+		attacking_clear(side,F.CLEAR)
 	print("Approach tests failed: ",errors)
 	quit(int(errors>0))

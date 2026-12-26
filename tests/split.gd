@@ -203,14 +203,17 @@ func check_high_guard(b,label:String):
 			return
 		if b.time_to<=.30:
 			check(absf(rad_to_deg(atan2(-grip.basis.y.z,grip.basis.y.y))-15.)<.5,"rear guard pitch"+label)
-	check(rim.x>skull.x+.125,"racket crossed head during approach"+label)
+	var nearest:=Geometry3D.get_closest_point_to_segment(skull,grip.origin,rim)
+	check(nearest.distance_to(skull)>.25,"racket near head during approach"+label)
 	if b.time_to>=.44:
-		check(absf(rad_to_deg(asin(grip.basis.y.y))-60.)<1.,"moving guard elevation"+label)
+		var elevation:=rad_to_deg(asin(grip.basis.y.y))
+		check(elevation>24. and elevation<68.,"moving guard elevation"+label)
 		var line:Vector3=b.shoulder_position-b.rig.get_bone_global_pose(b.bones.ArmL).origin
 		if b.footwork.age>.16 and atan2(line.z,line.x)>deg_to_rad(65.) and b.stroke_hand>0:
 			var id:int=b.bones.HandR
 			var hand:Basis=b.rig.get_bone_global_pose(id).basis*b.rest[id].transposed()
-			check(grip.basis.z.z>.68,"sideways guard did not turn to net"+label)
+			if b.footwork.guard_progress()>.92:
+				check(grip.basis.z.z>.68,"sideways guard did not turn to net"+label)
 			check(hand.x.dot(grip.basis.z)>.999,"palm separated from strings"+label)
 			check(hand.y.slide(grip.basis.y).normalized().dot(-grip.basis.x)>.999,"thumb web slipped"+label)
 	else:

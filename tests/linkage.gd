@@ -197,9 +197,16 @@ func rear_route(dt:float,goal:Vector3,code:int,delay:float,flat_clear:=false):
 		g.plan(F.CLEAR)
 	var land:Vector3=g.landing
 	for i in roundi(.17/dt): g.tick(dt,dt)
+	var initial_hip:=shown("Hip").y
 	tap(code)
 	var w=a.footwork
-	for i in 10: g.tick(delay/10.,delay/10.)
+	var low_hand:=-1.
+	var low_hip:=INF
+	for i in 16:
+		g.tick(delay/16.,delay/16.)
+		if shown("Hip").y<low_hip:
+			low_hip=shown("Hip").y
+			low_hand=shown("Grip").y-low_hip
 	var t:float=w.age
 	tap(KEY_I)
 	var label:=str([land,code,delay])
@@ -225,11 +232,23 @@ func rear_route(dt:float,goal:Vector3,code:int,delay:float,flat_clear:=false):
 	var last:=Vector3.ZERO
 	var stance:=Vector3.ZERO
 	var stride:=0.
+	var carry:=-1.
+	var load_hand:=-1.
+	var lift_angle:=-1.
+	var ready_height:float=shown("Grip").y-shown("Hip").y
 	for i in ceili(3./dt):
 		g.tick(dt,dt)
 		if g.rally==0:
 			var eta:float=g.meet-g.ball.elapsed-g.delay
 			var shaft:Vector3=a.shape.get_bone_global_pose(a.bones.Grip).basis.y
+			var hand_height:=shown("Grip").y-shown("Hip").y
+			if w.distance<.035 and shown("Hip").y<low_hip:
+				low_hip=shown("Hip").y
+				low_hand=hand_height
+			if w.distance>=.50*w.length and carry<0.:
+				carry=hand_height
+				lift_angle=rad_to_deg(asin(shaft.y))
+			if eta>=.315: load_hand=hand_height
 			if eta<.42 and eta>.24 and shaft.y>.65: drawn=true
 			if eta<.20 and eta>.09 and shaft.y<-.50: drop=true
 			if eta<.05 and eta>.015 and drop and shaft.y>.15: extend=true
@@ -258,6 +277,11 @@ func rear_route(dt:float,goal:Vector3,code:int,delay:float,flat_clear:=false):
 				break
 		if g.phase!=g.PLAY: break
 	print("Rear sequence ",right_plants," plants stride %.3f air %.3f + %.3f right %.3f rotation %.2f guard/drop/release "%[stride,lift,left,right,peak],[drawn,drop,extend])
+	print("Guard order %.3f / %.3f / %.3f / %.3f, mid angle %.1f"%[ready_height,low_hand,carry,load_hand,lift_angle])
+	check(ready_height<.18 and low_hand<.16,"raised hand during split "+label)
+	check(initial_hip-low_hip>.065,"missing compression on the split "+label)
+	check(carry>low_hand+.08 and carry<.46 and lift_angle>30. and lift_angle<62.,"missing progressive draw "+label)
+	check(load_hand>carry+.10 and load_hand>.48,"last support did not set racket "+label)
 	check(drawn and drop and extend and peak<48.,"broken smash preparation "+label)
 	check(push_on_right and plant_time-lift>.105 and plant_time-lift<.235,"missing right support "+label)
 	check(lift>=.16 and lift<=.23 and left>=.17 and left<=.235 and right>left and right<.41,"air clock "+label)

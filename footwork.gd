@@ -646,7 +646,12 @@ func sync_overhead(eta:float):
 	var left:=lead_time-maxf(0.,age-drive_start)
 	# Keep an early balanced stance on a towering clear. Do not stretch
 	# the running steps into slow motion or force a late runner to wait.
-	if spare<=0. or spare>minf(.48,left*.92): return
+	var allowance:=.48
+	if (left_cross or long_cross) and passes==1 and length>=2.8*stride_scale:
+		# One full crossover can absorb extra time. Keep the running
+		# cadence when chasing a deep ball with multiple passes.
+		allowance=.76
+	if spare<=0. or spare>minf(allowance,left*.92): return
 	sync_start=maxf(0.,age-drive_start)
 	contact_delay=spare
 
@@ -1582,7 +1587,7 @@ func crossing_drive():
 	# approach. Let the hips follow the pad on that same clock.
 	var beat:=distance/pivot_end
 	hip_turn=smoothstep(-.09,1.12,beat)
-	shoulder_turn=smoothstep(.10,1.29,beat)
+	shoulder_turn=smoothstep(.0,1.50,beat)
 	var transfer:=smoothstep(.12,.83,beat)
 	var release:=smoothstep(.78,1.42,beat)
 	pivot_weight=smoothstep(-.12,0.,(age-drive_start)/split_time)*(1.-release)
@@ -1879,6 +1884,19 @@ func china_feet():
 		angles[i]=lerp_angle(angles[i],-.91 if right else -.12,settle)
 		knee_yaw[i]=angles[i]+(.22 if right else .12)
 
+# Hand preparation follows the real push, including delayed pivots and
+# shortened recovery splits. Never change the clock that owns the feet.
+func guard_progress()->float:
+	if not active or struck or split_only: return 0.
+	var drive:=maxf(0.,age-drive_start)
+	var travel:=clampf(distance/maxf(.01,length),0.,1.)
+	if defense: travel=reach_phase
+	if china_jump: travel=smoothstep(drive_start,lift_at,age)
+	var progress:=smoothstep(.0,.94,travel)
+	# Short pivots and stationary interceptions have little root travel.
+	var compact:=1.-smoothstep(.20,.90,length)
+	return maxf(progress,compact*smoothstep(0.,.24,drive))
+
 func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	if not active: return
 	rear_transfer=0.
@@ -1902,11 +1920,13 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 	opening_mix=opening
 	orientation=opening*(1.-smoothstep(.10,.69,distance))*(1.-smoothstep(.24,.48,age))*smoothstep(.08,.23,eta)
 	var traveling:=maxf(smoothstep(0.,.34,distance),smoothstep(drive_start,drive_start+.15,age))
-	var absorb:=smoothstep(.51,.99,p)*(1.-traveling)
+	# Unload, then catch the weight as the shoes arrive. The low point
+	# coincides with the existing split, with no added reaction delay.
+	var absorb:=smoothstep(.38,1.,p)*(1.-traveling)
 	# Start the lateral transfer in the air, before sinking onto the leading leg.
 	load=smoothstep(.27,.99,p)*(1.-traveling) if diagonal_front else absorb
 	# Ankles touch before the hips finish absorbing the split.
-	var rise:=smoothstep(.0,.40,p)*(1.-smoothstep(.40,.86,p))
+	var rise:=smoothstep(.0,.32,p)*(1.-smoothstep(.32,.80,p))
 	# The shortened defensive split stays low through a late read.
 	var hop_scale:=minf(1.,split_time/.068)**2 if defense or split_only else 1.
 	hop_scale*=1.-.90*shared_support

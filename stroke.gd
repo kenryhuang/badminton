@@ -57,6 +57,12 @@ class Chain:
 		if edge.length_squared()<1e-10: edge=fore.cross(Vector3.UP)
 		return edge.normalized()
 
+# Let the upper arm hang with flexion at the elbow. The shaft is
+# carried forward, above the knuckles, without lifting the shoulder.
+static func low_guard(roll:float,frame:=Basis.IDENTITY)->Chain:
+	return Chain.new(frame*Vector3(.34,-.85,-.41),frame*Vector3(-.132,-.101,-.986),
+		frame*Vector3(-.230,.545,-.806),roll)
+
 static func guard(frame:Basis,service:bool,roll:float,carry_weight:float)->Chain:
 	# Pitch the whole neutral chain down from 66 to 60 degrees, keeping
 	# the elbow and wrist angles unchanged. Service has its own stance.
@@ -125,20 +131,30 @@ static func carry_pitch(inward:float)->float:
 	# Correct for inward cant so elevation is measured from the floor.
 	return -acos(sin(CARRY_ELEVATION)/cos(inward))
 
-static func high_guard(ready:Chain,amount:float,t:float,draw:=0.)->Chain:
+static func high_guard(ready:Chain,amount:float,t:float,shoulder_turn:=0.,progress:=1.)->Chain:
 	var inward:=deg_to_rad(8.)
 	var low:=Basis(Vector3.RIGHT,carry_pitch(inward))
 	var carry:=Chain.new(Vector3(.93,-.29,.225),Vector3(-.125,.36,-.925),
 		low*Vector3.UP.rotated(Vector3.BACK,inward),ready.twist)
-	# The split sets the carrying side. Only time to contact lifts the arm.
 	var moving:=blend(ready,carry,smoothstep(0.,.60,amount))
 	# Draw the bent arm as one piece while the racket is still low.
 	# Keep the shaft pitch and let turn_guard square the strings.
 	# Lifting from this pose ends at the original raised guard.
-	if draw>0.:
+	if shoulder_turn>0.:
+		var draw:=minf(.86*shoulder_turn,deg_to_rad(62.))
 		var turn:=Basis(Vector3.UP,-draw)
 		moving.upper=turn*moving.upper
 		moving.fore=turn*moving.fore
+	if progress<1.:
+		# While low, carry the elbow around the rib cage with the
+		# shoulder. Otherwise the hand cuts across a side-on chest.
+		var bearing:=minf(1.24*shoulder_turn,1.86)
+		var relaxed:=low_guard(ready.twist,Basis(Vector3.UP,-bearing))
+		# The passing elbow opens before the forearm comes up.
+		var open:=progress*(1.+.42*(1.-progress))
+		var upper:=relaxed.upper.slerp(moving.upper,open)
+		moving=blend(relaxed,moving,progress,true)
+		moving.upper=upper
 	if t<=-GUARD_LEAD: return moving
 	return lift_guard(moving,raised_guard(),smoothstep(-GUARD_LEAD,-GUARD_READY,t))
 
@@ -362,7 +378,7 @@ static func jump_smash_finish(t:float,drop:Chain,ready:Chain)->Chain:
 		return blend(drop,low,u*(2.-u),true)
 	# Lead the return with the upper arm and let the wrist open so the
 	# racket head comes up without a second sweep across the body.
-	var rise:=smoothstep(coast,.28,elapsed)
+	var rise:=smoothstep(coast,.265,elapsed)
 	var guard:=blend(low,ready,rise,true)
 	if rise>0. and rise<1.:
 		guard.upper=low.upper.slerp(ready.upper,rise*(1.+.65*(1.-rise)))

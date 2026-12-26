@@ -30,14 +30,18 @@ func measure(a,label:String,verbose:=false):
 		elbow=undo*elbow
 		grip=undo*grip
 		head=undo*head
-	var ok:=bend>=60 and bend<=70 and wrist>=130 and wrist<=150
+	var ok:=bend>=60 and bend<=125 and wrist>=130 and wrist<=150
 	var drawing:bool=label=="set" and a.current_style==Stroke.OVERHEAD and a.stroke_hand>0 and a.time_to<.43
+	if drawing: ok=ok and bend<=70.
 	ok=ok and (drawing or elbow.x>grip.x) and grip.x>head.x and head.y>grip.y
 	if drawing and a.time_to<=.22:
 		ok=ok and grip.z>shoulder.z+.14 and grip.x>elbow.x and socket.basis.z.z>.96
 	if label!="set": ok=ok and grip.z<elbow.z
-	if label in ["serve","ready","startup"]:
-		# Lock the accepted v0.8 guard, including the actual racket on the first frame.
+	if label in ["ready","footwork","recovered"]:
+		ok=ok and bend>=110. and bend<=125. and absf(wrist-140.)<1.
+		ok=ok and grip.y<shoulder.y-.28
+	if label in ["serve","startup"]:
+		# The service guard and the mounted racket keep their original geometry.
 		ok=ok and absf(bend-65.)<.05 and absf(wrist-140.)<.05
 		if label=="startup":
 			var actual_head:Vector3=a.racket.to_global(Vector3(0,Stroke.LENGTH,0))

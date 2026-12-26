@@ -27,8 +27,10 @@ func check_guard(player,label:String):
 	var head:=grip*Vector3(0,.535,0)
 	check(grip.origin.x>0.0 and head.x<grip.origin.x-.12 and head.x>0.0,label+" inward")
 	check(head.y>grip.origin.y and head.z<grip.origin.z,label+" up and forward")
-	if label=="ready":
-		check(absf(rad_to_deg(asin(grip.basis.y.y))-60.)<.5,"neutral guard elevation")
+	if label!="service":
+		var height:float=grip.origin.y-rig.get_bone_global_pose(player.bones.Hip).origin.y
+		check(height>.04 and height<.16,"relaxed grip height")
+		check(absf(rad_to_deg(asin(grip.basis.y.y))-32.6)<1.,"neutral guard elevation")
 	check(grip.basis.z.x>.9 and absf(grip.basis.z.z)<.15,"guard palm should face inward")
 	check_grip(player,grip.basis)
 
@@ -74,7 +76,9 @@ func check_overhead_turn(player,j:int):
 	# Measure the actual racket in player space, including the jump lift.
 	if j in [-60,-55,-52]:
 		var grip:=rig.get_bone_global_pose(player.bones["Grip"]).basis
-		check(absf(rad_to_deg(asin(grip.y.y))-60.)<1.,"early overhead guard elevation")
+		var phase:=smoothstep(-.62,-player.Stroke.GUARD_LEAD,j*STEP)
+		if player.kind==F.SMASH and player.launch_time>-.29: phase=1.
+		check(absf(rad_to_deg(asin(grip.y.y))-lerpf(32.6,60.,phase))<3.,"progressive overhead guard elevation")
 		check_grip(player,grip)
 	# A jump completes the raised guard 30 ms sooner so the racket
 	# can start dropping while the player is still rising.
@@ -273,7 +277,7 @@ func check_jump(player):
 		if j==48:
 			check(player.position.y==0. and player.knee_bend>.08,"missing landing cushion")
 			check(pose.call("Hip").origin.x>first_hip+.09,"no weight shift")
-		if j==57: check(grip.basis.y.y>.8,"racket did not return to guard")
+		if j==57: check(absf(grip.basis.y.y-.539)<.02,"racket did not return to low guard")
 		if j==66:
 			check(absf(right.origin.y-.11)<.001 and absf(left.origin.y-.11)<.001,"feet did not settle")
 			check(absf(pose.call("ToeR").origin.y-.041)<.001,"toe did not settle")

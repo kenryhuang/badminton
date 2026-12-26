@@ -406,8 +406,16 @@ func net_chord(side:int,code:int,order:int):
 	check(g.on_route() and w.net and g.depth_aim==0.,"missing net start or direction leaked into aim")
 	if order==2: check(w.entry_speed>2. and w.drive_start==0.,"matching recovery stopped")
 	advance(24)
+	# A running recovery is already pushing. From rest, check the low
+	# hand first and measure the same 100 ms of reach after the split.
+	var split_ticks:=roundi(w.drive_start/DT)
+	if split_ticks>0:
+		var hip:Vector3=player.rig.get_bone_global_pose(player.bones.Hip).origin
+		check(absf(player.grip_position.y-hip.y)<.14,"raised racket before the net push")
+		check((player.grip_position-player.shoulder_position).dot(line)>.40,"hand trailed the net push")
+		advance(split_ticks)
 	check((player.grip_position-player.shoulder_position).dot(line)>.46 and player.sweet_spot.dot(line)>.98,"racket did not lead net approach")
-	advance(48)
+	advance(48-split_ticks)
 	var gap:=start.distance_to(player.position)
 	var expected:float=(.30-w.drive_start-.5*w.ramp)*g.run_speed(0)+.5*w.ramp*w.entry_speed
 	check(gap>1.10 and absf(gap-expected)<.015 and gap<=.30*g.run_speed(0)+.001,"slow or over-speed approach")
