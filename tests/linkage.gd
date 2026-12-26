@@ -392,6 +392,71 @@ func return_sequence(dt:float,manual:bool):
 	check(pause<.06,"stopped before closing split")
 	check(caught and shared,"last landing did not supply the next split")
 
+func front_return(dt:float,lane:int,code:int,z:float,move_back:=true):
+	setup(false)
+	a.position=Vector3(0.,0.,z)
+	g.players[1].position=Vector3(0,0,-3.35)
+	a.pose(0.)
+	g.ball=F.shot(Vector3(lane*1.42,1.13,-1.26),F.NET,-1,lane*.18,0.,.34)
+	g.plan(F.NET)
+	tap(KEY_W)
+	tap(code)
+	var tag:="front %d Hz %d %d %.2f"%[roundi(1./dt),lane,code,z]
+	var left:=Vector3.ZERO
+	var right:=Vector3.ZERO
+	var follow:=0.
+	var slide:=0.
+	var unweighted:=0.
+	var air:=0.
+	var rise:=0.
+	var speed:=0.
+	var prior:=0.
+	var release:=INF
+	var low:=INF
+	var bounce:=0.
+	var reach:=0.
+	var previous:=[]
+	var ankle_speed:=0.
+	for i in ceili(3./dt):
+		g.tick(dt,dt)
+		if g.phase!=g.PLAY or g.rally>=2: break
+		if not g.rally:
+			if a.footwork.closing and a.time_to<.075:
+				low=minf(low,shown("Hip").y)
+				reach=maxf(reach,W.flat(shown("Grip")-shown("ArmR")).length())
+			continue
+		var age:float=a.strike_age
+		var l:=shown("ShoeL")
+		var r:=shown("ShoeR")
+		var hip:=shown("Hip")
+		if left==Vector3.ZERO:
+			left=l
+			if move_back: tap(KEY_S)
+			check(a.to_global(a.sweet_spot).distance_to(g.start)<.005,"contact "+tag)
+		if age>.40 and not previous.is_empty():
+			ankle_speed=maxf(ankle_speed,maxf(l.distance_to(previous[0]),r.distance_to(previous[1]))/dt)
+		previous=[l,r]
+		if age<.10: right=r
+		if age<.05: bounce=maxf(bounce,hip.y-low)
+		if age>.10:
+			if age<.24: slide=maxf(slide,r.distance_to(right))
+			if age<.30: follow=maxf(follow,(l-left).dot(a.footwork.reach))
+			if W.flat(r-right).length()>.06: release=minf(release,age)
+			rise=maxf(rise,(hip.y-prior)/dt)
+			if age<.62: speed=maxf(speed,absf(hip.y-prior)/dt)
+			var support:=minf(minf(l.y,r.y)-W.FLOOR,minf(shown("ToeL").y,shown("ToeR").y)-.041)
+			air=air+dt if support>.012 else 0.
+			unweighted=maxf(unweighted,air)
+		prior=hip.y
+	print(tag," gather %.3f slide %.3f release %.3f air %.3f rise %.2f speed %.2f bounce %.3f"%[follow,slide,release,unweighted,rise,speed,bounce])
+	check(reach>.45 and bounce<.06,"late reach or double dip "+tag)
+	check(g.rally>=2,"missed reply "+tag)
+	check(follow>.14 and slide<.02,"trailing foot must follow over planted heel "+tag)
+	check(release>.23 and release<.49,"late or premature right push "+tag)
+	check(unweighted<.105,"lost both supports "+tag)
+	check(rise<2.35 and speed<2.8,"hip pop "+tag)
+	check(ankle_speed<12.,"shoe snapped on handoff "+tag)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -400,6 +465,14 @@ func run():
 	g.set_physics_process(false)
 	a=g.players[0]
 	for hz in [60,120,240]:
+		for lane in [-1,1]:
+			front_return(1./hz,lane,KEY_K,3.19)
+			front_return(1./hz,lane,KEY_J,4.6)
+			if hz==240:
+				front_return(1./hz,lane,KEY_J,3.19,false)
+				front_return(1./hz,lane,KEY_L,3.19)
+				front_return(1./hz,lane,KEY_O,3.19)
+				front_return(1./hz,lane,KEY_K,5.9)
 		return_sequence(1./hz,true)
 	return_sequence(1./240.,false)
 	for dt in [1./120.,1./240.]:

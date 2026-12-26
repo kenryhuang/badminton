@@ -719,15 +719,25 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	# Free the left knee during the push. Keep the right support on
 	# its actual footprint until the body leaves the floor.
 	var support_mix:=foot_mix
+	var gathering:=footwork.struck and footwork.close_at_hit>=0. and not recovery.active
+	if gathering:
+		# A manual player may stay at the net. Settle one foot at a
+		# time instead of snapping both ankles back to the idle stance.
+		var after:=strike_age-footwork.push_at()
+		var settle:=smoothstep(.0,.14,after) if s>0 else smoothstep(.12,.27,after)
+		support_mix=1.-settle
+		planted_heel=footwork.heel_lift[1 if s>0 else 0]*support_mix
 	if footwork.malay_jump and footwork.active and not footwork.struck:
 		var release:=smoothstep(-.105,-.015,launch_time) if s<0 else smoothstep(0.,.095,launch_time)
 		support_mix=footwork.amount*(1.-release)
 	if support_mix>0.:
 		var i:=1 if s>0 else 0
 		foot=foot.lerp(footwork.shoes[i],support_mix)
-		# Recoil from the front foot before bringing the rear foot in.
-		var retreat:=smoothstep(.36 if s>0 else .04,.95 if s>0 else .83,footwork.recovery)
-		foot.y+=sin(PI*retreat)*footwork.lunge*(.116 if s>0 else .059)
+		if gathering:
+			foot.y+=.035*sin(PI*support_mix)
+		else:
+			var retreat:=smoothstep(.36 if s>0 else .04,.95 if s>0 else .83,footwork.recovery)
+			foot.y+=sin(PI*retreat)*footwork.lunge*(.116 if s>0 else .059)
 		shoe_yaw=lerp_angle(shoe_yaw,footwork.angles[i],support_mix)
 		var pole:=Vector3.FORWARD.rotated(Vector3.UP,footwork.knee_yaw[i])
 		bend=bend.normalized().slerp(pole,support_mix)
@@ -1246,6 +1256,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		footwork.defense_feet(maxf(footwork.impact_at,footwork.age)+strike_age)
 	elif footwork.active and footwork.struck and footwork.close_at_hit>=0.:
 		footwork.close_net(footwork.close_at_hit+strike_age,Vector3.ZERO)
+		footwork.gather_net(strike_age,struck_kind)
 	var clear:=0.
 	var standing_smash:=0.
 	if (high_clear or smash) and overhead and h>0 and not around_head and not footwork.china_jump and not jump_planned and not jump_active and jump_legs==0.:
@@ -1416,15 +1427,24 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			var center:=weight_offset*.39+footwork.reach*(.066+footwork.net_extension-footwork.net_trim)
 			# Let the shin reach forward before loading the front knee.
 			center-=footwork.reach*(.098*footwork.heel_roll)
+			if footwork.closing:
+				# Let the knee and racket lead the pelvis through the last
+				# stride. Do not rush over the heel and then sit back.
+				center-=footwork.reach*(.115*(1.-smoothstep(.43,.69,footwork.elapsed_close/footwork.duration)))
 			center.y=.633-.11*low+.048*footwork.heel_roll-.033*footwork.cushion
 			# Let the pelvis travel over the braced knee while the shoe stays fixed.
 			if footwork.struck and footwork.brake_extra>0.:
 				var decel:=footwork.braking_offset(strike_age)-footwork.contact_offset
 				var loaded:=1.-smoothstep(.0,.6,footwork.recovery)
 				center+=decel*.37*loaded
+				if footwork.close_at_hit>=footwork.duration:
+					# An early plant still carries the incoming body weight.
+					center+=footwork.balance_shift*(.22*loaded*smoothstep(.0,.085,strike_age))
 				center.y-=.22*decel.length()*loaded
 			var push_back:=smoothstep(.0,.53,footwork.recovery)
-			center-=footwork.reach*(.112*push_back)
+			if footwork.close_at_hit>=0.: push_back=footwork.recovery
+			var recoil:=.195 if footwork.close_at_hit>=0. else .112
+			center-=footwork.reach*(recoil*push_back)
 			center.y+=.088*push_back
 			hip=hip.lerp(center,forward)
 			# Carry the hips with the last stride even without a selected
@@ -1432,12 +1452,22 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			var socket:=hip+Vector3.RIGHT.rotated(Vector3.UP,pelvis_yaw)*.109
 			var gap:=Footwork.flat(footwork.shoes[1]-socket)
 			var stride_limit:=.61 if footwork.defense else .575+.035*smoothstep(0.,.24,footwork.recovery)
+			if footwork.close_at_hit>=0.: stride_limit=.575+.081*footwork.recovery
 			hip+=(gap-gap.limit_length(stride_limit))*smoothstep(.45,.80,footwork.lunge)*foot_mix
 		# Flex at the hip to avoid pulling a planted ankle off the court.
 		for i in 2:
 			var socket:=hip+Vector3.RIGHT.rotated(Vector3.UP,pelvis_yaw)*(.109 if i==1 else -.109)
 			var ankle:Vector3=recovery.shoes[i] if recovery.active else footwork.shoes[i]
 			var span:=Footwork.flat(socket-ankle)
+			if i==0 and footwork.closing and not footwork.struck:
+				# Keep the pelvis on the take-off side until the trailing
+				# leg can reach. Folding the hips vertically here makes
+				# them spring up a second time just before contact.
+				var cross:=smoothstep(.0,.26,-footwork.reach.x)
+				var hold:=1.-smoothstep(.48,.66,footwork.elapsed_close/footwork.duration)
+				var ease:=(span.limit_length(.59)-span)*cross*hold*smoothstep(.05,.48,footwork.lunge)
+				hip+=ease
+				span+=ease
 			# Brake the pelvis against the planted rear leg at the bottom
 			# of a long net lunge, before the hip reaches its height floor.
 			if i==0 and footwork.close_at_hit>=0. and footwork.struck:
@@ -1668,6 +1698,17 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var retract_scale:=.45 if half_side else 1.
 	var chest:=Basis.from_euler(Vector3(lean+.34*bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
 	var ribs:=Basis.from_euler(Vector3(lean+.42*bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*bow))
+	# The rear foot comes under the body before the right shin folds.
+	# Keep the knees flexed as the distance constraint on the hip clears.
+	if footwork.struck and footwork.close_at_hit>=0. and not approaching:
+		var rise:=smoothstep(.10,footwork.push_at()+.045,strike_age)
+		var standing:=smoothstep(footwork.push_at()+.045,footwork.push_at()+.35,strike_age)
+		var height:=lerpf(.568,.804,rise)+.09*standing
+		if recovery.closing:
+			var catch:=smoothstep(0.,recovery.close_span,recovery.close_age)
+			height=lerpf(recovery.close_hip,.804,catch)+.012*sin(PI*catch)
+			height=lerpf(height,.90,recovery.settle)
+		hip.y=lerpf(hip.y,minf(hip.y,height),smoothstep(.055,.125,strike_age))
 	if recovery.active:
 		recovery.base_height=hip.y-recovery.spring_height()
 	if recovery.active or adjustment_weight>0.:
@@ -2004,6 +2045,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		key=Stroke.blend(key,guide,.90*extend,true)
 	if reach_early and not short_block and approaching and not follow and not footwork.planted and t<-.047:
 		var send:=maxf(smoothstep(.18,.74,footwork.reach_phase),smoothstep(-.15,-.047,t))
+		if footwork.closing:
+			var early:=shot in [F.KILL,F.DRIVE,F.BLOCK]
+			var lead_time:=-.22 if early else (-.16 if shot==F.LIFT else -.19)
+			var leg:=smoothstep(.14,.71,footwork.reach_phase)
+			send=maxf(leg,smoothstep(lead_time,-.065,t))
 		# Carry the racket farther ahead on a running crossover.
 		var carry:=lerpf(.28,.92,smoothstep(1.6,2.5,footwork.length))
 		key=Stroke.blend(ready,key,lerpf(carry,1.,send),true)

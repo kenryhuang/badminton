@@ -1,4 +1,5 @@
 extends RefCounted
+const F=preload("res://flight.gd")
 ## Ankle targets in player space (-Z toward the net). The match still owns
 ## horizontal travel, timing and reach.
 enum { DIRECT, CHASSE, CROSSOVER, CHASSE_CROSS }
@@ -400,7 +401,7 @@ func track_plant(ankle:Vector3,dt:float):
 # planned stop. A settled stroke has no remaining horizontal impulse.
 func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	balance_rate=a.braking_strength
-	if closing and elapsed_close<duration: close_at_hit=elapsed_close
+	if closing and not defense and not exchange: close_at_hit=elapsed_close
 	plant_delay=DEFENSE_PLANT if defense else 0.
 	if close_at_hit>=0.: plant_delay=maxf(0.,duration*.77-close_at_hit)
 	brake_extra=0.
@@ -476,7 +477,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		var low:=smoothstep(.94,1.37,-arm.z)*(1.-smoothstep(.35,1.22,arm.y))
 		var forward:=maxf(smoothstep(.96,1.55,-arm.z),smoothstep(.12,.38,-contact_offset.z*scale))
 		# The planted front stride is measured separately below.
-		if close_at_hit>=0. or defense: forward=0.
+		if (close_at_hit>=0. and close_at_hit<duration) or defense: forward=0.
 		var load:=Vector3(.15*wide*signf(arm.x),0.,.31*rear+.10*back_load-maxf(.14*low,.13*forward))
 		# A planted reach still needs a weight transfer even if the root
 		# has stopped. Measure the final stride, not total running distance.
@@ -2143,7 +2144,7 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 	elapsed_close=elapsed
 	end_offset=(end_offset-delta).limit_length(1.12)
 	var t:=clampf(elapsed_close/duration,0.,1.)
-	heel_roll=smoothstep(.50,.735,t)*(1.-smoothstep(.77,.94,t))
+	heel_roll=smoothstep(.33,.64,t)*(1.-smoothstep(.77,.94,t))
 	cushion=smoothstep(.74,.91,t)*(1.-smoothstep(.91,1.13,elapsed_close/duration))
 	finish=smoothstep(0.,1.,t)
 	lunge=smoothstep(.18,.96,t)
@@ -2178,7 +2179,7 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 			roll_right_heel(reach)
 		else:
 			# The left leg is already swinging after the final crossover.
-			shoes[i]=swing_foot(-1,anchors[i],goal,u,.0 if front_passes else .065,reach)
+			shoes[i]=swing_foot(-1,anchors[i],goal,u,.0 if front_passes else .032,reach)
 		var heading:=yaw(reach)+(.0 if right else 1.08)
 		var turn:=reach_phase if right else u
 		knee_yaw[i]=lerp_angle(entry_knee[i],heading,smoothstep(.0,.78,turn))
@@ -2189,6 +2190,39 @@ func roll_right_heel(forward:Vector3):
 	var pitch:=HEEL_PITCH*heel_roll
 	shoes[1].y+=FLOOR*(cos(pitch)-1.)+HEEL_BACK*sin(pitch)
 	shoes[1]-=forward*(HEEL_BACK*(1.-cos(pitch))+FLOOR*sin(pitch))
+
+# Sample from the original heel plant every frame. The rear toe brushes
+# forward under a loaded right knee before the right shoe is free to move.
+# This transfer uses the existing braking time, never an earlier restart.
+func gather_net(t:float,shot:int):
+	var sole:=maxf(0.,duration-close_at_hit)
+	var span:=maxf(.12,push_at()-sole)
+	var phase:=clampf((t-sole)/span,0.,1.)
+	var fast:=shot in [F.KILL,F.DRIVE,F.BLOCK]
+	var deep:=shot==F.LIFT
+	var turn:=smoothstep(.10,.67,-reach.x)
+	var take:=.53 if fast else (.72 if deep else .63)
+	var follow:=smoothstep(0.,take,phase)
+	recovery=smoothstep(.10 if fast else .18,1.,phase)
+	amount=1.-smoothstep(.15,1.,recovery)
+	var retract:=smoothstep(take-.04,1.,phase)
+	var draw:=lerpf(.26,.40,turn)+(.035 if fast else 0.)
+	var trail:=shoes[0]+reach*draw-across(reach)*(.055+.045*turn)
+	# Rotate the trailing shoe on the ball of the foot, then flatten it
+	# before the racket heel lifts. Do not raise both soles together.
+	angles[0]=lerp_angle(angles[0],.30,follow)
+	angles[1]=lerp_angle(angles[1],-.18,retract)
+	knee_yaw.assign(angles)
+	heel_lift[0]=.38*sin(PI*follow)
+	heel_lift[1]=.32*smoothstep(take-.16,take,phase)*(1.-smoothstep(take,.97,phase))
+	shoes[0]=shoes[0].lerp(trail,follow)
+	var ready:=Vector3(.205,FLOOR,-.085)
+	shoes[1]=shoes[1].lerp(ready,retract)
+	var swing:=sin(PI*retract)
+	shoes[1]+=Vector3(.055,.068,.0)*swing
+	for i in 2:
+		var toe:=BALL_OF_FOOT
+		shoes[i]+=(toe-toe.rotated(Vector3.RIGHT,-heel_lift[i])).rotated(Vector3.UP,angles[i])
 
 func begin_exchange(a):
 	exchange=not china_jump and ((active and rear_forehand) or a.jump_active)
@@ -2249,14 +2283,18 @@ func exchange_feet(a,t:float,clear:=0.):
 	if amount<=0.: active=false
 
 func release_at()->float:
+	if close_at_hit>=0.:
+		return lerpf(maxf(0.,duration-close_at_hit),push_at(),.36)
 	var hold:=DEFENSE_PLANT+.072 if defense else .055
-	if close_at_hit>=0.: hold=maxf(hold,duration-close_at_hit)
 	return hold+brake_extra+balance_extra*(1. if defense or lunge>.9 else .66)
 
 func release(dt:float):
 	if not active: return
 	if finishing_step or hold_brake(): return
 	if china_jump and age<land_at+air_brake: return
+	if close_at_hit>=0.:
+		if recovery>=1.: active=false
+		return
 	recovery=minf(1.,recovery+dt*5.4)
 	# Keep the racket foot loaded until the player has pushed away.
 	amount=minf(amount,1.-smoothstep(.34*lunge,1.,recovery))

@@ -49,10 +49,12 @@ var close_age:=0.
 var close_span:=0.
 var close_velocity:=Vector3.ZERO
 var close_height:=0.
+var close_hip:=0.
 var short_push:=Vector3.ZERO
 var open_weight:=0.
 var caught_at:=-1.
 var late_step:=false
+var from_net:=false
 
 static func near_base(point:Vector3,centre:Vector3)->Vector3:
 	var d:=point-centre
@@ -79,6 +81,7 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	heel_lift=Vector2.ZERO
 	var delta:Vector3=(goal-origin)*a.side
 	var distance:=delta.length()
+	from_net=not extend and a.footwork.close_at_hit>=0.
 	axis=delta.normalized()
 	lead=1 if axis.dot(Vector3(HALF_STANCE,0.,.13))>=0. else -1
 	lane=Vector3(-axis.z,0.,axis.x)
@@ -101,7 +104,8 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 			var walk_span:=minf(1.36*stride,a.step_limit())
 			var contacts:=2*maxi(1,ceili(distance/walk_span))
 			var walk_time:=contacts/minf(a.max_step_hz,3.45)
-			walking=remaining>=maxf(.98,walk_time+.13) and need<=.45*limit
+			var walk_min:=.74 if from_net and relaxed and distance>.72 else .98
+			walking=remaining>=maxf(walk_min,walk_time+.13) and need<=.45*limit
 			quick_chasse=not walking and (need>.60*limit or remaining<.39)
 	if axis.x>.28 and (delta.z<=.001 or W.is_lateral(delta.x,delta.z)): lead=1
 	if walking:
@@ -309,8 +313,16 @@ func advance(a,dt:float):
 			if not first: lift*=1.+.54*slow
 			var land:=1. if not first else (.80 if pair==pairs-1 else .68)-.09*slow
 			var height:=(.074 if first else .068)*(1.-.27*slow)
-			foot=swing(plant(pair-1,s),plant(pair,s),clampf((phase-lift)/(land-lift),0.,1.),height)
-			headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,.56,progress))
+			if from_net:
+				# Keep the push shoe down until the receiving foot is
+				# coming down. A rushed reply can interrupt either swing.
+				lift=0. if first else .34+.16*slow
+				land=.69-.19*slow if first else 1.
+				height*=.64
+			var u:=clampf((phase-lift)/(land-lift),0.,1.)
+			foot=swing(plant(pair-1,s),plant(pair,s),u,height)
+			var turn:=smoothstep(0.,1.,u) if from_net and pair==0 else smoothstep(0.,.56,progress)
+			headings[i]=lerp_angle(yaw_from[i],0.,turn)
 		shoe_velocity[i]=(foot-previous-shoes[i])/maxf(dt,.00001)
 		shoes[i]=foot-travel
 
@@ -328,7 +340,9 @@ func close_return(a,eta:float,dt:float):
 			a.move_to(a.position,0.,dt)
 			return
 		close_height=spring_height() if active else 0.
+		close_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin.y
 		closing=true
+		from_net=a.footwork.close_at_hit>=0. and not continuing
 		cross_pose=a.shape.cross_pose
 		close_span=clampf(eta,.075,CLOSE_TIME)
 		stop_origin=W.flat(a.position)
@@ -361,10 +375,12 @@ func close_return(a,eta:float,dt:float):
 	for i in 2:
 		var first:bool=start[i].y>start[1-i].y
 		var phase:=clampf((u-(.0 if first else .14))/(.91 if first else .86),0.,1.)
+		if from_net:
+			phase=clampf(u/.80 if first else (u-.10)/.90,0.,1.)
 		var step:=smoothstep(0.,1.,phase)
 		var foot:Vector3=start[i].lerp(touchdown[i]+short_push*a.side,step)
 		foot+=shoe_velocity[i].limit_length(6.)*close_span*phase*(1.-phase)**2
-		foot.y=maxf(W.FLOOR,foot.y+.025*sin(PI*phase))
+		foot.y=maxf(W.FLOOR,foot.y+(.019 if from_net else .025)*sin(PI*phase))
 		shoes[i]=foot-travel*a.side
 		headings[i]=lerp_angle(yaw_from[i],(1-2*i)*.16,step)
 
