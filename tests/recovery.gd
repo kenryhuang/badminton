@@ -343,6 +343,46 @@ func left_rear_clear():
 	for i in 42: g.tick(DT,DT)
 	check(a.recovery.active and shoe("ShoeR").y<.115,"scissor froze during return")
 
+func clear_walk_and_wait(kind:int,manual:bool,dt:float):
+	# The same short return should finish comfortably on either arc.
+	send(Vector3(0.,0.,4.55),kind,not manual)
+	if manual:
+		key(KEY_W)
+		key(KEY_W,false)
+	var r=a.recovery
+	var arrived:=-1.
+	var ready:=-1.
+	var planted:=[]
+	var slip:=0.
+	var slowest:=INF
+	for frame in ceili(3./dt):
+		var before:Vector3=a.position
+		g.tick(dt,dt)
+		if g.rally!=1 or g.phase!=g.PLAY: break
+		if r.closing:
+			if ready<0.: ready=g.ball.elapsed
+			continue
+		if r.progress>.2 and r.progress<.8:
+			slowest=minf(slowest,before.distance_to(a.position)/dt)
+		if arrived<0. and a.position.distance_to(r.target)<.002:
+			arrived=g.ball.elapsed
+		if arrived>0. and g.ball.elapsed>arrived+.08:
+			if planted.is_empty(): planted=[visible_bone("ShoeL"),visible_bone("ShoeR")]
+			for i in 2:
+				slip=maxf(slip,planted[i].distance_to(visible_bone("ShoeL" if i==0 else "ShoeR")))
+	var tag:=" %s manual=%s dt=%.4f"%[F.NAMES[kind],manual,dt]
+	check(slowest>1.15 and slowest<2.,"uneven walk or rushed clear"+tag)
+	check(arrived>.65 and arrived<1. and ready-arrived>.35,"stretched return to fill flight"+tag)
+	check(not planted.is_empty() and slip<.01,"shuffled while waiting at base"+tag)
+	check(g.rally==2 and ready>0. and a.position.distance_to(r.target)<.005,"lost the next split"+tag)
+
+func walk_past_base():
+	send(Vector3(0.,0.,3.58),F.CLEAR,false)
+	key(KEY_W)
+	for i in 240: g.tick(DT,DT)
+	key(KEY_W,false)
+	check(a.recovery.continuing and a.position.z<g.return_mark.z-.40,"held return carried a tiny adjustment into a full stride")
+
 func opponent_clears():
 	# Same balanced rear contact, both clear trajectories. Let the
 	# opponent choose, approach and actually hit the shuttle.
@@ -373,6 +413,10 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	for kind in [F.CLEAR,F.FLAT_CLEAR]:
+		for manual in [true,false]:
+			for dt in [DT,2.*DT]: clear_walk_and_wait(kind,manual,dt)
+	walk_past_base()
 	opponent_clears()
 	rightward_chasse()
 	for manual in [true,false]:

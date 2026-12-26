@@ -99,6 +99,8 @@ var high:=false
 var swing:=0.0
 var approaching:=false
 var time_to:=1.0
+var pickup_age:=0.
+var pickup_follow:=false
 var smash_lead:=SWING_LEAD
 var target:=Vector3.ZERO
 var kind:=F.CLEAR
@@ -272,6 +274,8 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	pickup_age=0.
+	pickup_follow=false
 	serve_draw=0.
 	short_step=0.
 	if dive!=null: rig.set_bone_pose_position(bones.HandR,rig.get_bone_rest(bones.HandR).origin)
@@ -484,6 +488,7 @@ static func jump_stroke(shot:int)->int:
 	return F.SMASH if shot==F.KILL else shot
 
 func strike(point:Vector3,h:int,shot:int,strength:float,outgoing:=Vector3.ZERO):
+	pickup_follow=dive==null and approaching and point.y<1.95 and not jump_active and (pickup_age>0. or (footwork.net and not footwork.defense))
 	adjustment=null
 	# A stationary manual reply may follow the previous recovery without
 	# a new split. Do not reuse the old stride, landing or sprint effort.
@@ -935,11 +940,19 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# while the final step settles, even after scoring has stopped.
 		t=-time_to
 		time_to+=dt*1.6
-		if time_to>=.4: missed_reach=false
 	# The first frame of a second split still belongs to the balanced
 	# plant. Blend into a late pickup instead of snapping the hips forward.
 	if approaching and not follow and not timed_smash and footwork.replant and footwork.age<footwork.split_time:
 		t=lerpf(minf(t,-.34),t,smoothstep(0.,footwork.split_time,footwork.age))
+	# Start a late pickup from the actual guard. A short contact clock
+	# alone must not put the hips and chest at full extension on key-down.
+	var step_load:=1.
+	var pickup:=approaching and not follow and not footwork.active and target.y<1.95 and dive==null and not jump_active and not jump_planned
+	pickup_age=pickup_age+dt if pickup else 0.
+	if pickup:
+		var load_time:=clampf(pickup_age+time_to,.001,.15)
+		step_load=smoothstep(.0,load_time,pickup_age)
+		t=minf(t,lerpf(-.36,0.,step_load))
 	var h:=struck_hand if follow else hand
 	var shot:=struck_kind if follow else (F.SERVE if serving and not approaching else kind)
 	if (landing_span>0. if follow else jump_planned):
@@ -1177,6 +1190,19 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			F.KILL: lean-=.20*drive
 			F.NET,F.CROSS,F.BLOCK: lean-=.09*action
 	var low:=clampf(1.1-point.y,0,.91)*drive if under else 0.0
+	# The legs own the descent on a running pickup. Reserve the full
+	# compression for the receiving knee, after the racket foot advances.
+	var chasing:=(dive==null and not follow and not footwork.struck and (approaching or missed_reach)
+			and footwork.net and not footwork.defense and not footwork.china_jump and not jump_active and not jump_planned)
+	var loaded:=smoothstep(.08,.79,footwork.reach_phase) if chasing and not footwork.planted else 1.
+	if chasing:
+		# Reaching the end of the stride is not enough when the shuttle
+		# is still metres away. Keep running over the feet on a miss.
+		var gap:=Footwork.flat(target-weight_offset).length()
+		loaded*=1.-smoothstep(reach_radius,reach_radius+.62,gap)
+		low*=loaded
+		lean=lerpf(-.13,lean,.24+.76*loaded)
+		roll*=.35+.65*loaded
 	lean-=low*.43*(1.-rear)
 	# As the arm follows through, let the rib cage straighten with the
 	# hips. Keep the exact contact frame and the next preparation intact.
@@ -1435,12 +1461,12 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			# Let the pelvis travel over the braced knee while the shoe stays fixed.
 			if footwork.struck and footwork.brake_extra>0.:
 				var decel:=footwork.braking_offset(strike_age)-footwork.contact_offset
-				var loaded:=1.-smoothstep(.0,.6,footwork.recovery)
-				center+=decel*.37*loaded
+				var braking:=1.-smoothstep(.0,.6,footwork.recovery)
+				center+=decel*.37*braking
 				if footwork.close_at_hit>=footwork.duration:
 					# An early plant still carries the incoming body weight.
-					center+=footwork.balance_shift*(.22*loaded*smoothstep(.0,.085,strike_age))
-				center.y-=.22*decel.length()*loaded
+					center+=footwork.balance_shift*(.22*braking*smoothstep(.0,.085,strike_age))
+				center.y-=.22*decel.length()*braking
 			var push_back:=smoothstep(.0,.53,footwork.recovery)
 			if footwork.close_at_hit>=0.: push_back=footwork.recovery
 			var recoil:=.195 if footwork.close_at_hit>=0. else .112
@@ -1711,6 +1737,27 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		hip.y=lerpf(hip.y,minf(hip.y,height),smoothstep(.055,.125,strike_age))
 	if recovery.active:
 		recovery.base_height=hip.y-recovery.spring_height()
+	if step_load<1. and adjustment!=null:
+		hip=adjustment.entry_hip.lerp(hip,step_load)
+	var heel_lock:=0.
+	if chasing and footwork.active and footwork.closing:
+		# Hand back to the two-leg IK limit before the front heel locks.
+		heel_lock=smoothstep(.40,.76,footwork.elapsed_close/footwork.duration)*loaded
+		var support_mix:=foot_mix*(1.-heel_lock)
+		# Keep the torso over the actual stride. Shift toward the long
+		# leg before its extension could pull the pelvis straight down.
+		var knee_height:=lerpf(.735,.552,loaded)
+		var ground:=Footwork.flat(footwork.shoes[0])
+		var other:=Footwork.flat(footwork.shoes[1])
+		var base:=Geometry3D.get_closest_point_to_segment(Footwork.flat(hip),ground,other)
+		var offset:=Footwork.flat(hip)-base
+		hip+=(offset.limit_length(.145+.09*loaded)-offset)*support_mix
+		hip.y=maxf(hip.y,knee_height)
+		for i in 2:
+			var ankle:=footwork.shoes[i]
+			var span:=Footwork.flat(hip+waist.x*(2*i-1)*.109-ankle)
+			var room:=sqrt(maxf(.09,.835*.835-pow(maxf(0.,knee_height-ankle.y),2)))
+			hip+=(span.limit_length(room)-span).limit_length(.13)*support_mix
 	if recovery.active or adjustment_weight>0.:
 		# Flex the supporting knee instead of pulling a planted ankle along.
 		for i in 2:
@@ -1787,6 +1834,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		var extension:=maxf(0.,extra.length()-(Stroke.ARM+Stroke.LENGTH-.012))
 		var limit:=maxf(.23+.65*reach_weight,minf(.26,extension))
 		var shift:=extra.normalized()*clampf(extension,0.,limit)*drive
+		shift*=loaded*step_load
 		if (approaching or missed_reach) and not follow and footwork.active and not footwork.china_jump:
 			# Keep the pelvis between the supports during a missed reach.
 			var support:=Footwork.flat(footwork.shoes[1]-footwork.shoes[0])
@@ -1796,6 +1844,39 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		hip+=shift
 		shoulders+=shift
 		right+=shift
+	var catching:=follow and pickup_follow and strike_age<.10 and not recovery.active
+	var defending:=footwork.active and footwork.defense and approaching and not follow and not footwork.struck
+	if dt>0. and (chasing or pickup or catching or defending or missed_reach) and not serving and dive==null:
+		# A changing interception cannot carry the torso faster than
+		# the athlete can transfer weight over the planted legs.
+		var prior:=rig.get_bone_pose_position(bones.Hip)
+		var reach_load:=loaded*step_load
+		if chasing: hip.y=maxf(hip.y,lerpf(.73,.542,loaded))
+		if defending:
+			reach_load=smoothstep(footwork.drive_start,footwork.impact_at,footwork.age)
+			hip.y=maxf(hip.y,lerpf(.735,.53,reach_load))
+		var change:=Footwork.flat(hip-prior).limit_length(dt*(1.85+1.30*reach_load))
+		change.y=clampf(hip.y-prior.y,-dt*3.0,dt*2.5)
+		var correction:=prior+change-hip
+		correction.x*=1.-heel_lock
+		correction.z*=1.-heel_lock
+		# Keep the original sideways transfer into the split plant.
+		if chasing and footwork.active and not missed_reach:
+			var after_split:=smoothstep(footwork.split_time,footwork.split_time+.045,footwork.age)
+			correction.x*=after_split
+			correction.z*=after_split
+		if defending:
+			correction*=1.-smoothstep(.22,.86,footwork.reach_phase)
+		if missed_reach and time_to>=.4 and correction.length()<.003 and not footwork.active:
+			missed_reach=false
+		if catching:
+			# Keep a supported contact precisely on the strings.
+			var gap:=point-right-correction
+			correction+=gap-gap.limit_length(Stroke.ARM+Stroke.LENGTH-.002)
+			correction*=1.-smoothstep(.035,.10,strike_age)
+		hip+=correction
+		shoulders+=correction
+		right+=correction
 	t=stroke_time
 	# The right guard tracks the turn of the chest, independently of
 	# the left clavicle rising and dropping during the overhead stroke.

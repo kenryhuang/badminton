@@ -1847,10 +1847,13 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	plan(kind)
 
 func stance_for(a)->int:
-	# An intentional right step can take a close ball on the backhand.
-	# Use the planned support for a direction + stroke chord too.
+	# Judge a right adjustment from the original plant. Crossing under a
+	# high shuttle by a few centimetres must not reverse the preparation.
 	if a.side>0 and not assist and close_ball and a.adjustment!=null:
 		var step=a.adjustment
+		if step.right_step and landing.x>step.origin.x:
+			if step.overhead_hand!=0: return step.overhead_hand
+			if meet<9. and intercept.y>1.80 and defense_samples.is_empty(): return FOREHAND
 		if step.right_step and landing.x<step.origin.x+step.offset.x-.08:
 			return BACKHAND
 	var dx:float=(landing.x-a.reach_center().x)*a.side
@@ -1879,6 +1882,10 @@ func stance_for(a)->int:
 	return BACKHAND
 
 func wants_round_head(a,h:int)->bool:
+	if h==FOREHAND and a.side>0 and not assist and close_ball and a.adjustment!=null:
+		var step=a.adjustment
+		if step.right_step and step.overhead_hand==FOREHAND:
+			return landing.x<step.origin.x+step.offset.x
 	return h==FOREHAND and (landing.x-a.reach_center().x)*a.side<0.
 
 # A diagonal feed accepts either correct component, just like a single press.
@@ -2118,7 +2125,13 @@ func close_stride(a,origin:Vector3,direction:Vector3)->Vector3:
 			if direction.z==0.: travel.z=minf(travel.z,stride*.65)
 			if direction.x==0.: travel.x=maxf(travel.x,-stride*.72)
 		elif direction.x>0. and direction.z==0.:
-			travel.x=maxf(0.,relative.x+STANCE_GAP)
+			if intercept.y>1.80 and landing.x>origin.x:
+				# Keep a half-step under a close overhead. Open the stride
+				# only if the shuttle is still wide of the racket shoulder.
+				var half_step:=stride*.52
+				travel.x=clampf(relative.x-.28,half_step,stride)
+			else:
+				travel.x=maxf(0.,relative.x+STANCE_GAP)
 		elif direction.x==0. and direction.z<0.:
 			travel.z=minf(0.,target.z)
 		travel=travel.limit_length(stride)
@@ -2864,6 +2877,15 @@ func in_reach(index:int,p:Vector3,rise:float)->bool:
 # a low ball behind the body even while it is geometrically in reach.
 func can_return(index:int,p:Vector3,rise:float)->bool:
 	if not in_reach(index,p,rise): return false
+	var player=players[index]
+	if player.dive==null and player.approaching and rise<.001 and p.y<1.95:
+		var w=player.footwork
+		if w.net and w.active and not w.struck and not w.defense and not w.planted:
+			if w.age<w.drive_start or (w.closing and w.reach_phase<.32): return false
+		# A late step must bring the shoulder within arm and racket
+		# range. Do not award contact by moving the torso to the ball.
+		if player.pickup_age>0. or (w.net and w.closing and not w.defense):
+			if player.to_local(p).distance_to(player.shoulder_position)>Athlete.Stroke.ARM+Athlete.Stroke.LENGTH+.065: return false
 	if index==0: return true
 	var a=players[1]
 	return return_in_front(p,a.reach_center()) and return_in_front(p,a.position)
@@ -3385,8 +3407,11 @@ func finish(fault:bool,reason:String):
 	dive_requested=false
 	# Scoring ends immediately. A late defensive push still needs to land.
 	var player=players[0]
-	if receiver==0 and player.approaching and player.dive==null and player.footwork.active and not player.footwork.china_jump:
-		player.missed_reach=player.time_to<.30 and player.target.y<1.95
+	if receiver==0 and player.approaching and player.dive==null and not player.footwork.china_jump:
+		var w=player.footwork
+		# A distant miss can still be mid-stride even when the arm
+		# never reached its release window.
+		player.missed_reach=player.target.y<1.95 and (player.pickup_age>0. or (w.active and (w.net or player.time_to<.30)))
 	if receiver==0 and not assist and (not split_only or multi!=null):
 		var w=players[0].footwork
 		var step=players[0].adjustment

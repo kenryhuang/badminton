@@ -34,7 +34,7 @@ func shoe(side:String)->Vector3:
 	return player.to_global(player.rig.get_bone_global_pose(player.bones["Shoe"+side]).origin)
 
 func close_adjustments():
-	for gap in [.3,.46,.47,1.2,1.5,1.51]:
+	for gap in [.08,.3,.46,.47,1.2,1.5,1.51]:
 		incoming(1.2,1.2)
 		player.position=Vector3(game.landing.x-gap,0.,game.landing.z)
 		player.pose(0.)
@@ -51,7 +51,10 @@ func close_adjustments():
 			continue
 		check(step!=null and game.close_ball and not game.on_route(),"inside reach forced split")
 		var travel:Vector3=player.position-origin
-		check(absf(travel.x-.65)<.002,"right stride exceeded the step limit "+str(gap))
+		if gap<.5:
+			check(travel.x>.27 and travel.x<.39,"missing right half step "+str(gap))
+		else: check(absf(travel.x-.65)<.002,"wide right stride "+str(gap))
+		if gap<.5: check(step.overhead_hand==game.FOREHAND and player.pivot<.01,"right step turned away from overhead")
 		for i in 2:
 			check(shoe("L" if i==0 else "R").distance_to(origin+step.plants[i])<.005,"missed final support")
 		key(KEY_J)
@@ -60,6 +63,8 @@ func close_adjustments():
 			if game.receiver==1 or game.phase!=game.PLAY: break
 			game.tick(DT,DT)
 		check(game.receiver==1 and player.to_global(player.sweet_spot).distance_to(game.start)<.005,"missed adjusted stroke "+str(gap))
+		check(player.struck_hand==game.FOREHAND and game.start.y>1.80,"lost right forehand "+str(gap))
+		if gap<.15: check(player.around_head,"missing round-the-head contact")
 
 func close_feed(gap:float,depth:=0.):
 	incoming(.2,.2)
@@ -67,6 +72,17 @@ func close_feed(gap:float,depth:=0.):
 	player.position=Vector3(game.landing.x-gap,0.,game.landing.z+depth)
 	player.pose(0.)
 	game.plan()
+
+func right_step_chord():
+	close_feed(.12)
+	key(KEY_D)
+	key(KEY_J)
+	key(KEY_J,false)
+	key(KEY_D,false)
+	for i in 320:
+		if game.receiver==1 or game.phase!=game.PLAY: break
+		game.tick(DT,DT)
+	check(game.receiver==1 and player.struck_hand==game.FOREHAND and player.around_head,"D+J reversed overhead hand")
 
 func shuffle_controls():
 	# A single diagonal input must be combined before lift-off, then
@@ -248,6 +264,7 @@ func exercise():
 	game.random.seed=12
 	player=game.players[0]
 	close_adjustments()
+	right_step_chord()
 	shuffle_controls()
 	one_step()
 	moving_contact()

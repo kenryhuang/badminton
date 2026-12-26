@@ -4,6 +4,7 @@ const W=preload("res://footwork.gd")
 const HALF_STANCE:=.222
 const DEPTH:=.30
 const CLOSE_TIME:=.145
+const CLEAR_WALK_PAIR:=.66 # seconds for two unhurried footfalls
 
 var target:=Vector3.ZERO
 var available:=0.
@@ -14,6 +15,7 @@ var held_time:=0.
 var relaxed:=false
 var active:=false
 var walking:=false
+var clear_walk_speed:=0.
 var walk_yaw:=0.
 var speed:=0.
 var goal:=Vector3.ZERO
@@ -128,6 +130,13 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var hz:float=minf(a.max_step_hz,3.45) if walking else a.max_step_hz*a.chasse_frequency
 	if not carry and not walking and not quick_chasse and span>.66: hz*=.82
 	speed=minf(speed,maxf(.52,span)*hz*.5)
+	# Keep a relaxed cadence over short distances. If the walk needs
+	# a quicker tempo, retain the required rate within the player's limits.
+	# A held direction carries the normal travel speed into the next
+	# stride, even if the walk to base was only a few centimetres.
+	clear_walk_speed=0.
+	if walking and not extend and eta<INF and a.struck_kind in [F.CLEAR,F.FLAT_CLEAR]:
+		clear_walk_speed=minf(speed,maxf(rate,span/CLEAR_WALK_PAIR))
 	timed_pace=0.
 	progress=0.
 	for i in 2:
@@ -161,6 +170,11 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 # Re-evaluate the deadline as the opponent commits to an interception.
 func return_speed(a,gap:float,eta:float,dt:float,carry:bool)->float:
 	if carry: return speed
+	# On a comfortable clear, walk at the pace chosen at push-off.
+	# Spare flight time belongs at base, not between footfalls.
+	if clear_walk_speed>0.:
+		var stop_distance:=minf(.20,.14*span)
+		return clear_walk_speed*minf(1.,sqrt(gap/stop_distance))
 	var brake:=minf(1.,sqrt(gap/(.11 if quick_chasse else .22)))
 	if eta==INF or continuing or late_step or eta<=0.: return speed*brake
 	var time_left:=maxf(eta-.5*CLOSE_TIME,.04)

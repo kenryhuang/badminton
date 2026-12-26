@@ -56,6 +56,7 @@ class Adjustment:
 	var from_hip:=0.
 	var from_chest:=0.
 	var overhead_hand:=0
+	var entry_hip:=Vector3.ZERO
 	var right_step:=false
 	var malay:=false
 	var forward
@@ -70,6 +71,7 @@ class Adjustment:
 
 	func _init(a,step:Vector3,request:Vector3,budget:float,rate:float,defending:=false,pivot:=false):
 		origin=a.position
+		entry_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
 		# Take the same support and heading sample as a full start, without
 		# inserting a second split-step before a nearby contact.
 		path=a.Footwork.new()
@@ -335,6 +337,7 @@ var jump_plant_height:=0.
 var jump_plant_age:=0.
 var lunge:=0.
 var reach_phase:=0.
+var trail_release:=0.
 var bounce:=0.
 # Display-only leg pose captured for the handoff to a fresh split.
 var start_cross
@@ -2086,6 +2089,9 @@ func update(a,dt:float,point:Vector3,mark:Vector3,eta:float,speed:float):
 			anchors.assign(shoes)
 			base_angle.assign(angles)
 			entry_knee.assign(knee_yaw)
+			# A long last stride can already be at toe-off when it takes
+			# over a crossover. Bring the trailing leg through earlier.
+			trail_release=smoothstep(.32,.62,flat(anchors[0]-Vector3.LEFT*.109).length())
 			# A crossing stride may already have lifted the racket foot.
 			# Carry that swing into the lunge instead of lifting it twice.
 			carry=smoothstep(.012,.095,anchors[1].y-FLOOR)
@@ -2164,7 +2170,7 @@ func close_net(elapsed:float,delta:Vector3,split_bounce:=0.):
 		var left_push:=push<0 and pattern==DIRECT
 		var start:=0. if front_passes else .025
 		var trail_start:=0. if front_passes else (.205 if left_push else .15*carry)
-		var u:=inverse_lerp(start*(1.-carry),.77,t) if right else inverse_lerp(trail_start,.60,t)
+		var u:=inverse_lerp(start*(1.-carry),.77,t) if right else inverse_lerp(trail_start*(1.-trail_release),.60-.23*trail_release,t)
 		u=clampf(u,0.,1.)
 		var step:=reach*(net_extension+(stride if right else -.51))+across(reach)*(.063 if right else -.079)
 		var goal:=end_offset+step+Vector3.UP*FLOOR

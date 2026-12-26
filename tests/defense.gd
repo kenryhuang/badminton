@@ -538,6 +538,33 @@ func low_feed(x:float,z:float,lag:float,kind:=F.SLICE):
 	g.plan(kind)
 	for i in roundi(lag/F.DT): g.tick(F.DT,F.DT)
 
+func grounded_chase():
+	# A short block and a distant miss both start from the current guard.
+	for close in [true,false]:
+		low_feed(.45 if close else 2.4,5.8,.29,F.SMASH if close else F.SLICE)
+		var previous:=bone("Hip")
+		var shoulder:=bone("Thorax")
+		tap(KEY_D if close else KEY_W)
+		tap(KEY_K)
+		var lowest:=previous.y
+		var peak:=0.
+		for i in 220:
+			g.tick(F.DT,F.DT)
+			var hip:=bone("Hip")
+			if i==0 and close:
+				check(hip.distance_to(previous)<.025,"hip moved ahead of the first step")
+				check(bone("Thorax").distance_to(shoulder)<.035,"chest threw forward on key-down")
+			lowest=minf(lowest,hip.y)
+			peak=maxf(peak,absf(hip.y-previous.y)/F.DT)
+			previous=hip
+			if g.rally>0 or (g.phase!=g.PLAY and not a.missed_reach): break
+		check(a.dive==null and peak<3.2,"abrupt hip drop or rebound")
+		if close:
+			check(g.rally==1 and lowest>.60,"lost a reachable block")
+		else:
+			check(g.rally==0 and lowest>.68,"collapsed into a distant miss")
+			check(g.phase!=g.PLAY and not a.missed_reach,"missed step did not settle")
+
 func check_dive_feet(t:float):
 	for side in ["L","R"]:
 		var index:int=a.bones["Shoe"+side]
@@ -883,6 +910,7 @@ func run():
 	root.add_child(g)
 	g.set_process(false)
 	g.set_physics_process(false)
+	grounded_chase()
 	standing_blocks()
 	for dt in [DT,F.DT]:
 		for auto in [false,true]:
