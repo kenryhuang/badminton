@@ -1260,7 +1260,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		else: clear=plant_mix*(1.-smoothstep(.72,1.06,gap))
 	if footwork.active and footwork.exchange:
 		footwork.exchange_feet(self,strike_age,clear+standing_smash)
-	elif footwork.active and not approaching and strike_age>footwork.release_at():
+	elif footwork.active and (not approaching or (footwork.struck and footwork.defense)) and strike_age>footwork.release_at():
+		# A close reply can start its arm preparation on the old
+		# support. Keep unloading that leg until the new stance takes over.
 		footwork.release(dt)
 		if footwork.china_jump and not footwork.active:
 			launch_time=-1.
@@ -1308,7 +1310,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		var pressure:=footwork.load*foot_mix
 		# The gameplay reach centre advances faster than the pelvis on
 		# push-off. Keep it independent of the planted animation.
-		hip-=weight_offset*foot_mix*(1.-smoothstep(-.30,-.11,t))
+		if not footwork.struck:
+			hip-=weight_offset*foot_mix*(1.-smoothstep(-.30,-.11,t))
 		# Shift toward the bent lead knee and keep the drive leg soft.
 		var shift:=footwork.split_foot(footwork.push)*.29
 		if footwork.shared_support>0.: shift=shift.limit_length(.085)
@@ -1342,7 +1345,10 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# and striking pose take over without shifting either ankle.
 		if footwork.net and not footwork.parallel:
 			lean-=deg_to_rad(7.)*orient*(1.-drive)
-		if footwork.rear_forehand and not follow:
+		# After contact the scissor still owns the ankles. Its old
+		# approach must never wind the trunk up again as follow ends.
+		var retreat:=not follow and not footwork.struck
+		if footwork.rear_forehand and retreat:
 			var align:=foot_mix*(1.-smoothstep(-.32,-.115,t))
 			var sway:=.086*(footwork.swing[0]-footwork.swing[1])*(1.-footwork.finish)
 			var chest_align:=align
@@ -1372,11 +1378,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			rear_support=footwork.rear_transfer*align*footwork.hip_turn*(1.-footwork.pivot_weight)
 			hip-=Footwork.across(footwork.route)*(.016*rear_support)
 			pelvis_yaw-=.048*rear_support
-		elif footwork.rear and not follow:
+		elif footwork.rear and retreat:
 			var turn:=footwork.turn*(1.-pivot)*foot_mix
 			pelvis_yaw=lerp_angle(pelvis_yaw,turn*.77,clampf(absf(turn),0.,1.))
 			yaw=lerp_angle(yaw,turn,clampf(absf(turn),0.,1.))
-		if footwork.rear_forehand and not footwork.planted and not follow:
+		if footwork.rear_forehand and not footwork.planted and retreat:
 			# Load the right leg, then let the stroke or take-off transfer weight.
 			var set_right:=footwork.finish*foot_mix*(1.-smoothstep(-.30,-.13,t))
 			hip.x=lerpf(hip.x,.094,set_right)
@@ -1430,7 +1436,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# Flex at the hip to avoid pulling a planted ankle off the court.
 		for i in 2:
 			var socket:=hip+Vector3.RIGHT.rotated(Vector3.UP,pelvis_yaw)*(.109 if i==1 else -.109)
-			var ankle:=footwork.shoes[i]
+			var ankle:Vector3=recovery.shoes[i] if recovery.active else footwork.shoes[i]
 			var span:=Footwork.flat(socket-ankle)
 			# Brake the pelvis against the planted rear leg at the bottom
 			# of a long net lunge, before the hip reaches its height floor.
@@ -1624,6 +1630,16 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		lean=lerpf(lean,-.07+.10*turn,serve_mix)
 		roll=lerpf(roll,-.035+.054*turn,serve_mix)
 	var walk_transfer:=Vector3.ZERO
+	var returning:=recovery.stride_weight()
+	if returning>0. and not recovery.walking:
+		var phase:=TAU*recovery.progress
+		var side_step:float=recovery.lead*returning
+		var heading:=clampf(-recovery.axis.x*.26,-.26,.26)
+		pelvis_yaw+=.44*heading*returning-.048*side_step*sin(phase)
+		yaw+=.68*heading*returning+.095*side_step*sin(phase-.50)
+		waist=Basis(Vector3.UP,pelvis_yaw)
+		lean-=.065*returning
+		roll+=.035*side_step*cos(phase)
 	if recovery.active and recovery.walking:
 		var phase:=TAU*recovery.progress
 		var walking:=smoothstep(0.,.40,recovery.progress)*(1.-smoothstep(recovery.pairs-.47,recovery.pairs,recovery.progress))*(1.-recovery.settle)
@@ -1664,6 +1680,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if approaching and footwork.shared_support>0. and not footwork.struck:
 		var carry:=footwork.shared_support*(1.-smoothstep(0.,footwork.split_time+.058,footwork.age))
 		hip=hip.lerp(footwork.shared_hip-footwork.travelled,carry)
+	elif adjustment_weight>0. and adjustment.path.shared_support>0.:
+		# A nearby reply uses a single adjustment instead of a new
+		# approach. Keep the compression captured on the last landing.
+		var carry:float=adjustment.path.shared_support*(1.-smoothstep(0.,.125,adjustment.age))
+		hip.y=lerpf(hip.y,adjustment.path.shared_hip.y,carry*adjustment_weight)
 	var shoulders:=hip+(spine.y+lumbar.y+chest.y)*.10+ribs.y*.124
 	var pull:=.16*load*retract_scale if overhead and not compact else .05*load
 	var collar:=ribs*Basis(Vector3.BACK,.20*shoulder_lift if overhead else .015)
@@ -1842,7 +1863,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if high_back:
 		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
-	var setting:=overhead and h>0 and t<0.
+	var setting:=overhead and h>0 and t<0. and (approaching or not footwork.struck)
 	# Use the same arm clock for the lift, drop and release. The legs,
 	# trunk and shuttle stay on the real contact deadline.
 	var air_smash:=setting and smash and (jump_planned or taking_off)
@@ -1882,6 +1903,13 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		ready=Stroke.high_guard(ready,carry,guard_time,draw,progress)
 	elif not service or not serving:
 		var relaxed:=Stroke.low_guard(wrist_roll,frame if high_back and not follow else Basis.IDENTITY)
+		if not approaching and footwork.struck:
+			var fall:=0.
+			if landing_span>0. and footwork.malay_jump:
+				fall=smoothstep(.18,.34,strike_age)*(1.-smoothstep(.41,.61,strike_age))
+			var phase:=TAU*recovery.progress-.85
+			var swing:float=returning*recovery.lead*sin(phase)
+			relaxed=Stroke.return_guard(wrist_roll,fall,returning,swing)
 		var progress:=0.
 		if approaching and not follow:
 			if high_back:

@@ -314,6 +314,84 @@ func practice_malay(dt:float,automatic:bool,delay:float):
 	else: check(a.struck_kind==F.CLEAR,"lost original practice clear")
 	g.split_only=false
 
+# Replay the manual scissor and the flat-clear recovery from the match
+# camera. Measure the skinned joints on both sides of the hand-off.
+func return_sequence(dt:float,manual:bool):
+	setup(not manual)
+	a.position=g.BASE_MARK
+	a.pose(0.)
+	g.players[1].position=Vector3(0,0,-3.35)
+	g.ball=F.shot(Vector3(-1.2,2.37,-5.25),F.FLAT_CLEAR,-1,-.3,.91,.50)
+	g.plan(F.FLAT_CLEAR)
+	var start:=roundi(.17/dt)
+	var last:=0
+	var previous:=Vector3.ZERO
+	var grip:=Vector3.ZERO
+	var turn:=0.
+	var hand_speed:=0.
+	var pause:=0.
+	var idle:=0.
+	var rebound:=0.
+	var min_hand:=INF
+	var shared:=false
+	var caught:=false
+	var target:=1 if manual else 7
+	var ankle_speed:=0.
+	var feet:=[shown("ShoeL"),shown("ShoeR")]
+	for i in ceili((3.1 if manual else 12.)/dt):
+		if manual:
+			if i==start: tap(KEY_A)
+			if i==start+roundi(.067/dt): tap(KEY_I)
+		elif g.receiver==0 and g.slot<0 and i>=start:
+			tap([KEY_J,KEY_J,KEY_K,KEY_J,KEY_I,KEY_J][g.rally/2])
+		var pos:Vector3=a.position
+		g.tick(dt,dt)
+		if g.phase!=g.PLAY: break
+		if not manual and g.rally>=9:
+			# A drive to the backhand can leave the right foot across
+			# the left when the opponent blocks straight back.
+			var now:=[shown("ShoeL"),shown("ShoeR")]
+			if last>=9:
+				for j in 2: ankle_speed=maxf(ankle_speed,now[j].distance_to(feet[j])/dt)
+			feet=now
+		if last!=g.rally:
+			last=g.rally
+			if last==target and manual: tap(KEY_W)
+			if last==target+1:
+				caught=maxf(shown("ShoeL").y,shown("ShoeR").y)<.13
+				if manual:
+					tap(KEY_W)
+					tap(KEY_J)
+			if last>=(3 if manual else 11): break
+		if last==target+1:
+			if not a.footwork.struck and a.footwork.shared_support>.8: shared=true
+			if a.adjustment!=null and a.adjustment.path.shared_support>.8: shared=true
+			continue
+		if last!=target: continue
+		var age:float=a.strike_age
+		var arm:=shown("Grip")-shown("Hip")
+		var axis:=W.flat(shown("ArmR")-shown("ArmL"))
+		if age>.42 and age<.63:
+			turn=maxf(turn,rad_to_deg(axis.angle_to(previous)))
+			hand_speed=maxf(hand_speed,arm.distance_to(grip)/dt)
+		if not manual and age>.19 and age<.40:
+			min_hand=minf(min_hand,arm.y)
+			rebound=maxf(rebound,arm.y-min_hand)
+		if age>.75 and not a.recovery.closing:
+			idle=idle+dt if pos.distance_to(a.position)<.04*dt else 0.
+			pause=maxf(pause,idle)
+		previous=axis
+		grip=arm
+	print("Return ",target," Hz ",roundi(1./dt)," turn %.2f grip %.2f rebound %.3f idle %.3f planted %s shared %s"%[turn,hand_speed,rebound,pause,caught,shared])
+	check(last>=(3 if manual else 11),"return did not link to next shot")
+	if not manual:
+		print("Drive to block ankle speed ",ankle_speed)
+		check(ankle_speed<15.,"defensive feet snapped through the return")
+	check(turn<12. and hand_speed<6.,"old draw resumed during recovery")
+	check(rebound<.095,"hand rebounded after overhead")
+	check(pause<.06,"stopped before closing split")
+	check(caught and shared,"last landing did not supply the next split")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -321,6 +399,9 @@ func run():
 	g.set_process(false)
 	g.set_physics_process(false)
 	a=g.players[0]
+	for hz in [60,120,240]:
+		return_sequence(1./hz,true)
+	return_sequence(1./240.,false)
 	for dt in [1./120.,1./240.]:
 		practice_malay(dt,true,.067)
 		practice_malay(dt,false,.14)

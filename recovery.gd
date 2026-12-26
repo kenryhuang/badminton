@@ -3,6 +3,7 @@ const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
 const HALF_STANCE:=.222
 const DEPTH:=.30
+const CLOSE_TIME:=.145
 
 var target:=Vector3.ZERO
 var available:=0.
@@ -34,6 +35,7 @@ var cross_pose
 var entry_hip:=Vector3.ZERO
 var base_height:=0. # Unconstrained pelvis height for the display rig.
 var pace:=0.
+var timed_pace:=0.
 var shoe_velocity:=[Vector3.ZERO,Vector3.ZERO]
 var flight:=[0.,0.]
 var touchdown:=[Vector3.ZERO,Vector3.ZERO]
@@ -46,6 +48,7 @@ var closing:=false
 var close_age:=0.
 var close_span:=0.
 var close_velocity:=Vector3.ZERO
+var close_height:=0.
 var short_push:=Vector3.ZERO
 var open_weight:=0.
 var caught_at:=-1.
@@ -82,9 +85,9 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	if lane.x<0.: lane=-lane
 	var remaining:=available-maxf(0.,a.strike_age-a.footwork.push_at())
 	if eta<INF: remaining=eta
-	# A last-second tap already commits a single step. Finish its real
-	# landing on the interrupt clock rather than opening twice in midair.
-	late_step=manual and remaining<.28
+	# A return queued in flight is on time even if landing uses most
+	# of the rally. A genuinely late manual tap still gets its full step.
+	late_step=manual and remaining<.28 and a.strike_age>a.footwork.push_at()+.04
 	# Wait for the previous support, then use the actual time left before
 	# the reply. A late return command can turn a clear into a chase.
 	var stride:float=a.stride_scale()
@@ -121,6 +124,7 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var hz:float=minf(a.max_step_hz,3.45) if walking else a.max_step_hz*a.chasse_frequency
 	if not carry and not walking and not quick_chasse and span>.66: hz*=.82
 	speed=minf(speed,maxf(.52,span)*hz*.5)
+	timed_pace=0.
 	progress=0.
 	for i in 2:
 		var bone:int=a.bones["ShoeL" if i==0 else "ShoeR"]
@@ -147,6 +151,27 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	settle=0.
 	interrupted=false
 	active=true
+
+# The leading foot sets the rhythm, the trailing foot opens directly
+# into the split. Leave half of the braking interval as travel time.
+# Re-evaluate the deadline as the opponent commits to an interception.
+func return_speed(a,gap:float,eta:float,dt:float,carry:bool)->float:
+	if carry: return speed
+	var brake:=minf(1.,sqrt(gap/(.11 if quick_chasse else .22)))
+	if eta==INF or continuing or late_step or eta<=0.: return speed*brake
+	var time_left:=maxf(eta-.5*CLOSE_TIME,.04)
+	var desired:=gap/time_left
+	# A loaded front knee pushes immediately. Spend surplus time
+	# gathering the trailing shoe instead of hovering on the lunge.
+	if a.footwork.lunge>.5:
+		desired=lerpf(speed,desired,smoothstep(.12,.42,a.strike_age-a.footwork.push_at()))
+	# A very short move on a towering lift can finish early. Don't
+	# stretch a single stride beyond a relaxed weight transfer.
+	var minimum:=minf(speed,span/(1.36 if walking else .84))
+	desired=clampf(desired,minimum,speed)
+	if timed_pace==0.: timed_pace=desired
+	timed_pace=move_toward(timed_pace,desired,dt*7.)
+	return minf(timed_pace,speed*brake)
 
 static func stance(s:int)->Vector3:
 	return Vector3(HALF_STANCE*s,W.FLOOR,.13*s)
@@ -178,12 +203,17 @@ func walk_mark(step:int,s:int)->Vector3:
 
 func walk_foot(i:int,s:int)->Vector3:
 	if pairs==1 and span<.72:
-		# A single step and close. Keep the body facing the court.
-		var lift:=first_lift if s==lead else .53
-		var land:=.50 if s==lead else 1.
+		# On a short, unhurried return spend the spare time transferring
+		# weight on the floor, not suspending the moving foot.
+		var slow:=smoothstep(.84,1.30,span/maxf(.01,timed_pace)) if timed_pace>0. else 0.
+		var lift:=first_lift if s==lead else .53+.09*slow
+		var land:=.50-.14*slow if s==lead else 1.
 		var u:=clampf(inverse_lerp(lift,land,progress),0.,1.)
 		headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,1.,u))
-		return swing(start[i],axis*span+stance(s),u,minf(.06,.12*span))
+		var origin_foot:Vector3=start[i]
+		if s!=lead:
+			origin_foot.y=lerpf(origin_foot.y,W.FLOOR,smoothstep(0.,.10,progress))
+		return swing(origin_foot,axis*span+stance(s),u,minf(.06,.12*span))
 	var beat:=progress*2.
 	# Bring the closing pair through a little earlier on a long walk.
 	# Move both contacts together so the supporting foot never slides.
@@ -221,12 +251,21 @@ func walk_foot(i:int,s:int)->Vector3:
 	return shoe
 
 func spring_height()->float:
-	if closing: return .013*sin(PI*open_weight)-.055*open_weight
+	if closing: return close_height*(1.-open_weight)+.013*sin(PI*open_weight)-.055*open_weight
 	if walking:
 		var wave:=sin(TAU*progress)
 		return -.021*wave*wave*(1.-settle)
 	var spring:=sin(PI*progress)
-	return (.043*spring*spring-.012*sin(TAU*progress))*(1.-settle)
+	return (.036*spring*spring-.010*sin(TAU*progress))*(1.-settle)
+
+# Drive the torso and the hanging arm from the same footfalls. Release
+# their swing into the last plant, even on an interrupted return.
+func stride_weight()->float:
+	if not active: return 0.
+	var enter:=smoothstep(0.,.32,progress)
+	var exit:=smoothstep(pairs-.46,pairs,progress)
+	var brake:=smoothstep(0.,close_span,close_age) if closing else settle
+	return enter*(1.-exit)*(1.-brake)
 
 func advance(a,dt:float):
 	var travel:Vector3=W.flat(a.position-origin)*a.side
@@ -249,6 +288,7 @@ func advance(a,dt:float):
 	progress=clampf(travel.dot(axis)/span,0.,pairs)
 	var pair:=mini(floori(progress),pairs-1)
 	var phase:=progress-pair
+	var slow:=smoothstep(.42,.65,span/maxf(.01,timed_pace)) if timed_pace>0. else 0.
 	for i in 2:
 		var s:=2*i-1
 		var foot:Vector3
@@ -264,8 +304,12 @@ func advance(a,dt:float):
 				# used its push. Bring it through before the knee locks.
 				if not first and self==a.recovery:
 					lift*=1.-smoothstep(.22,.38,-start[i].dot(axis))
-			var land:=1. if not first else (.80 if pair==pairs-1 else .68)
-			foot=swing(plant(pair-1,s),plant(pair,s),clampf((phase-lift)/(land-lift),0.,1.),.074 if first else .068)
+			# Shorten the flight phase as the return slows. Leave an
+			# extended trailing leg free to lift early after a deep lunge.
+			if not first: lift*=1.+.54*slow
+			var land:=1. if not first else (.80 if pair==pairs-1 else .68)-.09*slow
+			var height:=(.074 if first else .068)*(1.-.27*slow)
+			foot=swing(plant(pair-1,s),plant(pair,s),clampf((phase-lift)/(land-lift),0.,1.),height)
 			headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(0.,.56,progress))
 		shoe_velocity[i]=(foot-previous-shoes[i])/maxf(dt,.00001)
 		shoes[i]=foot-travel
@@ -275,9 +319,18 @@ func advance(a,dt:float):
 # is used here. The remaining split is still gated by the key / AI read.
 func close_return(a,eta:float,dt:float):
 	if not closing:
+		# A fast counter can arrive while the racket leg is still across
+		# the body. Use that support instead of swapping both shoes in
+		# the last few frames before the opponent hits.
+		var w=a.footwork
+		if not active and w.defense and w.active and w.shoes[1].x<w.shoes[0].x:
+			caught_at=a.strike_age
+			a.move_to(a.position,0.,dt)
+			return
+		close_height=spring_height() if active else 0.
 		closing=true
 		cross_pose=a.shape.cross_pose
-		close_span=clampf(eta,.075,.145)
+		close_span=clampf(eta,.075,CLOSE_TIME)
 		stop_origin=W.flat(a.position)
 		var gap:=target-stop_origin
 		var v:=minf(pace,2.*gap.length()/close_span) if active and settle==0. else 0.

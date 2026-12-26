@@ -436,7 +436,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 				a.move_to(a.position,0.,dt)
 			else: r.close_return(a,eta,dt)
 			return
-		if eta<=.145 and eta>0. and not r.late_step and (r.active or not manual_return or a.position.distance_to(goal)<.04):
+		if eta<=r.CLOSE_TIME and eta>0. and not r.late_step and (r.active or not manual_return or a.position.distance_to(goal)<.04):
 			if r.caught_at>=0. and not r.active and a.strike_age-r.caught_at<.10:
 				a.move_to(a.position,0.,dt)
 			else: r.close_return(a,eta,dt)
@@ -474,8 +474,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 		r.finish(dt)
 	else:
 		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,manual_return,false,eta)
-		var brake:=1. if carry else minf(1.,sqrt(gap.length()/(.11 if r.quick_chasse else .22)))
-		a.move_to(goal,r.speed*gain*brake,dt)
+		a.move_to(goal,r.return_speed(a,gap.length(),eta,dt,carry)*gain,dt)
 		r.advance(a,dt)
 
 func height_delta(i:int)->float:

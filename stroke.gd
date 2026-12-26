@@ -63,6 +63,15 @@ static func low_guard(roll:float,frame:=Basis.IDENTITY)->Chain:
 	return Chain.new(frame*Vector3(.34,-.85,-.41),frame*Vector3(-.132,-.101,-.986),
 		frame*Vector3(-.230,.545,-.806),roll)
 
+static func return_guard(roll:float,fall:float,weight:float,swing:float)->Chain:
+	# Let the elbow swing, with a quieter wrist. The head continues
+	# down as the hand comes to the hip on a scissor landing.
+	var hang:=maxf(fall,.42*weight)
+	var frame:=Basis.from_euler(Vector3(-.19*hang+.056*swing,.085*swing,0.))
+	var pose:=low_guard(roll,frame)
+	pose.shaft=pose.shaft.slerp(frame*Vector3(-.54,-.12,-.83).normalized(),hang)
+	return pose
+
 static func guard(frame:Basis,service:bool,roll:float,carry_weight:float)->Chain:
 	# Pitch the whole neutral chain down from 66 to 60 degrees, keeping
 	# the elbow and wrist angles unchanged. Service has its own stance.
@@ -347,10 +356,13 @@ static func forehand(t:float,ready:Chain,hit:Chain,kind:int,power:float,air:floa
 	var finish:=Chain.new(Vector3(-.45,-.23,-.84),
 		Vector3(-.76,-.46,-.47),Vector3(-.32,-.94,.14),2.4)
 	if time<.18: return blend(sweep,finish,smoothstep(.076,.17,time),true)
-	var gather:=Chain.new(Vector3(.11,-.62,-.78),Vector3(-.38,.35,-.86),
-		Vector3(-.84,.12,-.53),-.44)
-	var lift:=blend(finish,gather,smoothstep(.18,.271,time),true)
-	return blend(lift,ready,smoothstep(.27,.405,time),true)
+	# Let the elbow fall to the ribs without lifting the fist back to
+	# chest height. The shaft follows the forearm through the low arc.
+	var release_end:=.38 if kind in [F.DROP,F.SLICE] else .44
+	var u:=smoothstep(.17,release_end,time)
+	var result:=blend(finish,ready,u,true)
+	result.upper=finish.upper.slerp(ready.upper,u*(1.+.35*(1.-u)))
+	return result
 
 static func jump_smash_drop(t:float,entry:Chain)->Chain:
 	if t<=0.: return entry
@@ -708,8 +720,13 @@ static func sample(style:int,h:int,t:float,ready:Chain,hit:Chain,effort:float,ki
 	else:
 		finish=Chain.new(Vector3(-.84,-.39,-.42),Vector3(-.36,.48,-.81),
 			Vector3(-.56,.6,-.58),-.66)
-	var stop:=.19 if back else lerpf(.185,.225,effort)
+	var stop:=lerpf(.185,.225,effort)
 	if style==TOUCH or kind==F.SHORT: stop=.11
 	elif kind in [F.KILL,F.DRIVE]: stop=.145
 	if t<stop: return blend(through,finish,smoothstep(end,stop,t),true)
-	return blend(finish,ready,smoothstep(stop,.49,t),true)
+	# Blocks and drives need the hand back in front for the counter.
+	# Allow a longer release on the lift or a service follow-through.
+	var settle:=.49
+	if style==TOUCH: settle=.32 if kind==F.BLOCK else .36
+	elif kind in [F.DRIVE,F.KILL]: settle=.38
+	return blend(finish,ready,smoothstep(stop,settle,t),true)
