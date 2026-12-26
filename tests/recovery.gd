@@ -196,6 +196,113 @@ func held_return(kind:int,code:int,reply:bool,practice:bool):
 	g.multi=null
 	g.split_only=false
 
+func auto_rear_walk(side:int,kind:int,dt:float,live:=false):
+	if live:
+		# A real approach and scissor landing leave less time for
+		# recovery and lengthen the penultimate step on a flat clear.
+		g.reset()
+		g.random.seed=47
+		g.assist=true
+		g.phase=g.PLAY
+		g.receiver=0
+		a.serving=false
+		a.position=g.BASE_MARK
+		a.pose(0.)
+		g.players[1].position=Vector3(0.,0.,-3.35)
+		var x:=1.6 if side>0 else -1.3
+		g.ball=F.shot(Vector3(x,2.4,-4.8),F.CLEAR,-1,.20*x,0.,.5)
+		g.plan(F.CLEAR)
+		for frame in ceili(3./dt):
+			if frame==62:
+				key(KEY_J)
+				key(KEY_J,false)
+			g.tick(dt,dt)
+			if g.rally==1: break
+		check(g.rally==1 and a.struck_kind==kind,"missed rear approach")
+	else:
+		send(Vector3(2.*side,0.,5.6),kind)
+	var r=a.recovery
+	var front:=0
+	var passes:=0
+	var closest:=INF
+	var low:=INF
+	var peak:=0.
+	var heel:=Vector2.ZERO
+	var previous:=0.
+	for frame in ceili(2.5/dt):
+		g.tick(dt,dt)
+		if g.rally!=1 or r.closing: break
+		if not r.active or g.ball.elapsed<.18: continue
+		var left:=visible_bone("ShoeL")
+		var right:=visible_bone("ShoeR")
+		# Count actual passes in court space. Alternating lifts alone
+		# also pass for a shuffle with the same foot always out front.
+		var gap:float=(right-left).dot(r.axis)
+		if absf(gap)>.09 and front!=signf(gap):
+			if front!=0: passes+=1
+			front=1 if gap>0. else -1
+		closest=minf(closest,left.distance_to(right))
+		heel=heel.max(r.heel_lift)
+		var height:=visible_bone("Hip").y
+		if previous>0.: peak=maxf(peak,absf(previous-height)/dt)
+		previous=height
+		low=minf(low,height)
+	var tag:=" %d %s dt=%.4f live=%s"%[side,F.NAMES[kind],dt,live]
+	check(passes>=3,"same shoe stayed ahead"+tag)
+	check(heel.x>.18 and heel.y>.18,"missing toe-off"+tag)
+	check(closest>.17 and low>.77 and peak<1.8,"unbalanced walk"+tag+str([closest,low,peak]))
+	check(r.closing and a.position.distance_to(r.target)<.04,"late for split"+tag)
+
+func continuous_walk(side:int,depth:float,diagonal:bool,dt:float):
+	# Walk through the recommended mark and into the next stride. Count
+	# visible foot lifts, including the junction between two extensions.
+	var x:=2. if depth>5. else .60
+	send(Vector3(side*x,0.,depth),F.CLEAR,false)
+	var across:=KEY_LEFT if side>0 else KEY_RIGHT
+	key(across)
+	if diagonal: key(KEY_UP)
+	var last:=-1
+	var count:=0
+	var up:=[false,false]
+	var low:=INF
+	var high:=0.
+	var closest:=INF
+	var repeated:=false
+	var tag:=" side=%d depth=%.2f diagonal=%s dt=%.4f"%[side,depth,diagonal,dt]
+	for frame in roundi(2.03/dt):
+		g.tick(dt,dt)
+		if g.ball.elapsed<.17: continue # racket foot landing
+		var feet:=[visible_bone("ShoeL"),visible_bone("ShoeR")]
+		closest=minf(closest,feet[0].distance_to(feet[1]))
+		for j in 2:
+			var raised:bool=feet[j].y>.13
+			if raised and not up[j]:
+				repeated=repeated or j==last
+				last=j
+				count+=1
+			up[j]=raised
+		if g.ball.elapsed>.32:
+			var hip:=visible_bone("Hip")
+			low=minf(low,hip.y)
+			high=maxf(high,hip.y)
+	check(a.recovery.continuing and count>=6 and not repeated,"held walk restarted on the same foot"+tag)
+	check(closest>.17,"feet collided on the turn"+tag)
+	check(low>.735 and high<.865,"lost low walking stance"+tag)
+	key(across,false)
+	if diagonal: key(KEY_UP,false)
+
+func wide_walk_start(side:int,kind:int):
+	var rear:=kind==F.FLAT_CLEAR
+	send(Vector3(side*(1.5 if rear else 2.),0.,4.1 if rear else 1.7),kind,false)
+	var code:=KEY_A if side>0 else KEY_D
+	key(code)
+	var low:=INF
+	for frame in 165:
+		g.tick(DT,DT)
+		if g.ball.elapsed>.18: low=minf(low,visible_bone("Hip").y)
+	key(code,false)
+	check(a.recovery.walking and low>.72,"trailing leg pulled hips down on "+F.NAMES[kind])
+
 func rightward_chasse():
 	for z in [0.,1.9]:
 		for kind in [F.SMASH,F.DRIVE]:
@@ -344,7 +451,7 @@ func left_rear_clear():
 	check(a.recovery.active and shoe("ShoeR").y<.115,"scissor froze during return")
 
 func clear_walk_and_wait(kind:int,manual:bool,dt:float):
-	# The same short return should finish comfortably on either arc.
+	# A high clear permits one relaxed step and a deeper waiting position.
 	send(Vector3(0.,0.,4.55),kind,not manual)
 	if manual:
 		key(KEY_W)
@@ -355,6 +462,9 @@ func clear_walk_and_wait(kind:int,manual:bool,dt:float):
 	var planted:=[]
 	var slip:=0.
 	var slowest:=INF
+	var swings:=0
+	var up:=[false,false]
+	var support:=Vector3.ZERO
 	for frame in ceili(3./dt):
 		var before:Vector3=a.position
 		g.tick(dt,dt)
@@ -362,6 +472,14 @@ func clear_walk_and_wait(kind:int,manual:bool,dt:float):
 		if r.closing:
 			if ready<0.: ready=g.ball.elapsed
 			continue
+		if kind==F.CLEAR and g.ball.elapsed>.17:
+			var right:=visible_bone("ShoeR")
+			if support==Vector3.ZERO: support=right
+			check(right.distance_to(support)<.012,"lifted the support after landing")
+			for j in 2:
+				var airborne:=visible_bone("ShoeL" if j==0 else "ShoeR").y>.13
+				if airborne and not up[j]: swings+=1
+				up[j]=airborne
 		if r.progress>.2 and r.progress<.8:
 			slowest=minf(slowest,before.distance_to(a.position)/dt)
 		if arrived<0. and a.position.distance_to(r.target)<.002:
@@ -372,15 +490,46 @@ func clear_walk_and_wait(kind:int,manual:bool,dt:float):
 				slip=maxf(slip,planted[i].distance_to(visible_bone("ShoeL" if i==0 else "ShoeR")))
 	var tag:=" %s manual=%s dt=%.4f"%[F.NAMES[kind],manual,dt]
 	check(slowest>1.15 and slowest<2.,"uneven walk or rushed clear"+tag)
-	check(arrived>.65 and arrived<1. and ready-arrived>.35,"stretched return to fill flight"+tag)
+	if kind==F.CLEAR:
+		check(swings==1 and absf(r.target.z-4.07)<.05,"extra step or walked too deep into base"+tag)
+		check(arrived>.39 and arrived<.65 and ready-arrived>1.,"slow single step"+tag)
+	else:
+		check(arrived>.65 and arrived<1. and ready-arrived>.35,"stretched return to fill flight"+tag)
 	check(not planted.is_empty() and slip<.01,"shuffled while waiting at base"+tag)
 	check(g.rally==2 and ready>0. and a.position.distance_to(r.target)<.005,"lost the next split"+tag)
+
+func clear_footfalls():
+	# Count actual swings on the display skeleton after the right shoe
+	# has landed. A closing shuffle would add a lift even at zero speed.
+	for sample in [[3.60,0],[5.10,2],[5.75,3]]:
+		send(Vector3(0.,0.,sample[0]),F.CLEAR)
+		var up:=[false,false]
+		var swings:=0
+		var lowest:=INF
+		for frame in 275:
+			g.tick(2.*DT,2.*DT)
+			if a.recovery.closing or g.rally!=1: break
+			if g.ball.elapsed<.18: continue
+			lowest=minf(lowest,visible_bone("Hip").y)
+			for i in 2:
+				var raised:=visible_bone("ShoeL" if i==0 else "ShoeR").y>.13
+				if raised and not up[i]: swings+=1
+				up[i]=raised
+		check(swings==sample[1] and lowest>.80,"fragmented clear return "+str(sample))
+		check(a.position.distance_to(g.return_mark)<.005,"missed waiting position "+str(sample))
 
 func walk_past_base():
 	send(Vector3(0.,0.,3.58),F.CLEAR,false)
 	key(KEY_W)
-	for i in 240: g.tick(DT,DT)
+	var prev:=visible_bone("Hip")
+	var drop:=0.
+	for i in 240:
+		g.tick(DT,DT)
+		var hip:=visible_bone("Hip")
+		drop=maxf(drop,prev.y-hip.y)
+		prev=hip
 	key(KEY_W,false)
+	check(drop<.012,"hip dropped when holding from a stationary return")
 	check(a.recovery.continuing and a.position.z<g.return_mark.z-.40,"held return carried a tiny adjustment into a full stride")
 
 func opponent_clears():
@@ -416,7 +565,15 @@ func run():
 	for kind in [F.CLEAR,F.FLAT_CLEAR]:
 		for manual in [true,false]:
 			for dt in [DT,2.*DT]: clear_walk_and_wait(kind,manual,dt)
+	clear_footfalls()
 	walk_past_base()
+	for side in [-1,1]:
+		for dt in [DT,2.*DT,4.*DT]:
+			for shot in [F.CLEAR,F.FLAT_CLEAR]: auto_rear_walk(side,shot,dt)
+			continuous_walk(side,5.60,true,dt)
+			continuous_walk(side,4.55,false,dt)
+		auto_rear_walk(side,F.FLAT_CLEAR,DT,true)
+		for shot in [F.FLAT_CLEAR,F.LIFT]: wide_walk_start(side,shot)
 	opponent_clears()
 	rightward_chasse()
 	for manual in [true,false]:

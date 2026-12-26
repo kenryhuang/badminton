@@ -16,6 +16,14 @@ var relaxed:=false
 var active:=false
 var walking:=false
 var clear_walk_speed:=0.
+var short_clear_return:=false
+var rear_walk:=false
+var walk_limit:=0.
+var walk_steps:=0
+var through_walk:=false
+var early_transfer:=0.
+var walk_from_yaw:=0.
+var walk_entry:=0.
 var walk_yaw:=0.
 var speed:=0.
 var goal:=Vector3.ZERO
@@ -29,6 +37,7 @@ var progress:=0.
 var shoes:=[Vector3.ZERO,Vector3.ZERO]
 var headings:=[0.,0.]
 var heel_lift:=Vector2.ZERO
+var heel_roll:=Vector2.ZERO
 var start:=[Vector3.ZERO,Vector3.ZERO]
 var yaw_from:=[0.,0.]
 var settle:=0.
@@ -44,6 +53,7 @@ var touchdown:=[Vector3.ZERO,Vector3.ZERO]
 var stop_origin:=Vector3.ZERO
 var finish_exchange:=false
 var clear_landing:=Vector3.ZERO
+var clear_plant:=W.CLEAR_LAND
 var clear_start:=0.
 var first_lift:=0.
 var closing:=false
@@ -66,6 +76,17 @@ func plan(a,centre:Vector3,eta:float):
 	var plant:=W.flat(a.position+a.jump_velocity*a.landing_span)
 	target=near_base(plant,centre)
 	available=eta-a.footwork.push_at()
+	# A player coming forward after a high clear can defend from a
+	# slightly deeper base. Leave up to one ordinary step in reserve.
+	var back:=plant-target
+	short_clear_return=a.side>0 and a.struck_kind==F.CLEAR and available>=.98 and back.z>.5*back.length()
+	if short_clear_return:
+		var stride:float=a.stride_scale()
+		var gap:=back.length()
+		if gap<.25*stride:
+			target=plant
+		else:
+			target+=back.limit_length(clampf(gap-.48*stride,0.,.58*stride))
 	if a.footwork.malay_jump and a.footwork.exchange:
 		caught_at=a.footwork.push_at()
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL,F.DRIVE]
@@ -74,6 +95,16 @@ func plan(a,centre:Vector3,eta:float):
 func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var carry:=extend and span>0.
 	var previous_speed:=speed
+	# A held return crosses the recommended mark without changing
+	# support. The foot that just landed stays down on the next stride.
+	var next_lead:=0
+	if carry and walking:
+		next_lead=lead if walk_steps>0 and walk_steps%2==0 else -lead
+		if walk_steps==0 and pairs==1 and span<.72: next_lead=lead
+	walk_entry=walk_blend() if carry else 0.
+	walk_from_yaw=walk_yaw if through_walk else 0.
+	through_walk=false
+	early_transfer=0.
 	continuing=extend
 	goal=mark
 	entry_hip=a.rig.get_bone_global_pose(a.bones.Hip).origin
@@ -81,6 +112,7 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	finish_exchange=manual and not extend and a.footwork.exchange and origin.x<goal.x and origin.z>goal.z
 	first_lift=0.
 	heel_lift=Vector2.ZERO
+	heel_roll=Vector2.ZERO
 	var delta:Vector3=(goal-origin)*a.side
 	var distance:=delta.length()
 	from_net=not extend and a.footwork.close_at_hit>=0.
@@ -96,10 +128,23 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	# Wait for the previous support, then use the actual time left before
 	# the reply. A late return command can turn a clear into a chase.
 	var stride:float=a.stride_scale()
+	# Count single contacts on the way in from either rear corner.
+	# Rounding up to whole pairs can turn a five-step walk into a chasse.
+	rear_walk=not manual and not carry and a.side>0 and not from_net and eta<INF \
+			and a.struck_kind in [F.CLEAR,F.FLAT_CLEAR] and delta.z<-.30 and distance>.72
+	var contacts_needed:=ceili(distance/(.62*stride))
+	if rear_walk:
+		var window:=remaining-.23
+		var max_contacts:=floori(window*minf(4.75,a.max_step_hz))
+		contacts_needed=maxi(ceili(distance/(.69*stride)),mini(contacts_needed,max_contacts))
+		rear_walk=remaining>=.88 and distance<=.65*limit*(remaining-CLOSE_TIME)
 	if not carry:
 		walking=relaxed and remaining>=maxf(.98,.10+distance/(.48*limit))
 		quick_chasse=fast or remaining<.35 or (relaxed and remaining<.7)
-		if eta<INF:
+		if rear_walk:
+			walking=true
+			quick_chasse=false
+		elif eta<INF:
 			# Check the actual number of heel strikes. A nominal walking
 			# speed may require too many short steps before a flat clear.
 			var need:=distance/maxf(.08,remaining-.18)
@@ -156,14 +201,84 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	# A return can start while the racket foot is still in the air,
 	# even on a stationary clear with no approach or scissor exchange.
 	clear_landing=Vector3.ZERO
-	if not extend and a.struck_kind==F.CLEAR and a.struck_hand>0 and a.landing_span==0. and not a.around_head and start[1].y>W.FLOOR+.01:
+	clear_plant=W.CLEAR_LAND
+	if not carry and a.struck_kind==F.CLEAR and a.struck_hand>0 and a.landing_span==0. and not a.around_head and start[1].y>W.FLOOR+.01:
 		clear_start=W.clear_progress(a.strike_age)
 		if clear_start<1.:
 			clear_landing=start[1]
 			finish_exchange=false
+	# Keep the supporting shoe where it landed. If it is too far
+	# behind the new base, let both feet walk through instead.
+	walk_steps=0
+	if rear_walk or (short_clear_return and clear_walk_speed>0. and not finish_exchange and axis.z<-.5):
+		if clear_landing!=Vector3.ZERO:
+			# Continue the racket foot forward only while still in flight.
+			lead=-1
+			clear_plant+=axis*(.12+.08*maxf(0.,-axis.x))*(1.-clear_start)
+		elif rear_walk:
+			# Walk the trailing leg past its support. If both shoes are
+			# level, carry the airborne racket foot through the turn.
+			var separation:float=(start[1]-start[0]).dot(axis)
+			lead=-1 if separation>.12 else 1
+		var support:Vector3=start[0 if lead>0 else 1]
+		if lead<0 and clear_landing!=Vector3.ZERO: support=clear_plant
+		if rear_walk:
+			walk_steps=contacts_needed
+			var length:=distance/walk_steps
+			walk_limit=minf(.61*limit,minf(4.75,a.max_step_hz)*length)
+			clear_walk_speed=minf(walk_limit,maxf(rate,3.10*length))
+			speed=clear_walk_speed
+			set_transfer()
+		elif support.y<=W.FLOOR+.012:
+			walk_steps=maxi(1,ceili(distance/(.62*stride)))
+			var reach:=W.flat(support-delta)+Vector3.RIGHT*.109*lead
+			if reach.length()>.43: walk_steps=maxi(2,walk_steps)
+			var pace_limit:=minf(3.15,a.max_step_hz)*distance/walk_steps
+			clear_walk_speed=minf(.39*limit,pace_limit)
+	if next_lead!=0: lead=next_lead
 	settle=0.
 	interrupted=false
 	active=true
+
+# Use individual contacts on a sustained manual walk. A complete
+# left/right cycle fits the usual 1.04 m extension, with a shorter
+# final stride at the court boundary.
+func walk_on(a,limit:float):
+	if not walking or through_walk or interrupted or closing or settle>0.: return
+	if not continuing and progress>.23: return
+	var length:=span*pairs
+	if walk_steps==0:
+		walk_steps=maxi(1,ceili(length/(.61*a.stride_scale())))
+		# Take over a lift already in progress without moving the support.
+		if clear_landing!=Vector3.ZERO: lead=-1
+		if not continuing and clear_landing==Vector3.ZERO and not finish_exchange:
+			for i in 2:
+				start[i]=shoes[i]+axis*(progress*span)
+				yaw_from[i]=headings[i]
+			# Free the trailing leg first when the shot has left the
+			# feet wide apart. The forward shoe can support the turn.
+			var trail:Vector3=start[0 if lead>0 else 1]
+			if trail.dot(axis)<-.16: lead=-lead
+			first_lift=progress
+	through_walk=true
+	var step_length:=length/walk_steps
+	set_transfer()
+	speed=minf(.37*limit,minf(3.10,a.max_step_hz)*step_length)
+	clear_walk_speed=speed
+
+func set_transfer():
+	# When turning away from a wide plant, let the second foot
+	# follow earlier, before the support leg can straighten fully.
+	if walk_steps>1:
+		var anchor:Vector3=clear_plant if clear_landing!=Vector3.ZERO and lead<0 else start[0 if lead>0 else 1]
+		var reach:=W.flat(anchor)-axis*(span*pairs/walk_steps)+lane*(lead*.109)
+		early_transfer=(.23 if rear_walk else .17)*smoothstep(.43,.63,reach.length())
+
+func walk_blend()->float:
+	if not through_walk: return 0.
+	var enter:=lerpf(walk_entry,1.,smoothstep(.0,.65,progress*walk_steps/pairs))
+	var release:=smoothstep(0.,close_span,close_age) if closing else settle
+	return enter*(1.-release)
 
 # The leading foot sets the rhythm, the trailing foot opens directly
 # into the split. Leave half of the braking interval as travel time.
@@ -173,7 +288,14 @@ func return_speed(a,gap:float,eta:float,dt:float,carry:bool)->float:
 	# On a comfortable clear, walk at the pace chosen at push-off.
 	# Spare flight time belongs at base, not between footfalls.
 	if clear_walk_speed>0.:
-		var stop_distance:=minf(.20,.14*span)
+		var stop_distance:=.30*span if walk_steps==1 else minf(.20,.14*span)
+		# Once the opponent picks an interception, ease into that pace
+		# on the first stride, then keep it constant through the walk.
+		if rear_walk and progress*walk_steps<pairs and eta<INF:
+			var stride:=span*pairs/walk_steps
+			var wanted:=(gap+stop_distance)/maxf(.08,eta-CLOSE_TIME)
+			var pace_goal:=minf(walk_limit,maxf(3.10*stride,wanted))
+			clear_walk_speed=move_toward(clear_walk_speed,pace_goal,dt*1.65)
 		return clear_walk_speed*minf(1.,sqrt(gap/stop_distance))
 	var brake:=minf(1.,sqrt(gap/(.11 if quick_chasse else .22)))
 	if eta==INF or continuing or late_step or eta<=0.: return speed*brake
@@ -219,7 +341,84 @@ func walk_mark(step:int,s:int)->Vector3:
 			mark-=axis*(gap.dot(axis)+.24)
 	return mark
 
+# Count individual footfalls instead of forcing a closing pair. The
+# last heel lands a little ahead of the hips, with no extra gather.
+func step_mark(step:int,s:int)->Vector3:
+	if step<0:
+		var shoe:Vector3=start[(1+s)/2]
+		if s!=lead and clear_landing==Vector3.ZERO:
+			var land:=smoothstep(.0,.18,(progress-first_lift)*walk_steps/pairs)
+			shoe.y=lerpf(shoe.y,W.FLOOR,land)
+		return shoe
+	var length:=span*pairs
+	var along:=(step+1)*length/walk_steps+.14
+	if through_walk:
+		return axis*(along+.055)+lane*(s*.155)+Vector3.UP*W.FLOOR
+	# Unwind the last placement toward the net. Otherwise the
+	# diagonal lane can leave one foot directly behind the other.
+	if rear_walk and step==walk_steps-1 and s*axis.x<0.:
+		var open_lane:=Vector3.RIGHT.rotated(Vector3.UP,move_toward(walk_yaw,0.,.78))
+		return axis*along+open_lane*(s*.245)+Vector3.UP*W.FLOOR
+	if step==walk_steps-2:
+		# A longer stride also needs more space behind the stop.
+		# Reaching too far ahead on this plant straightens the knee.
+		along=length-(.55*length/walk_steps if rear_walk else minf(.28,length*.5/walk_steps))
+	return axis*along+lane*(s*(.20 if step>=walk_steps-2 else .14))+Vector3.UP*W.FLOOR
+
+func toe_off(i:int,shoe:Vector3,weight:float)->Vector3:
+	heel_lift[i]=.31*weight
+	var toe:=W.BALL_OF_FOOT
+	return shoe+(toe-toe.rotated(Vector3.RIGHT,-heel_lift[i])).rotated(Vector3.UP,headings[i])
+
 func walk_foot(i:int,s:int)->Vector3:
+	if walk_steps>0:
+		var beat:=progress*walk_steps/pairs
+		var release:=.05 if through_walk else .11
+		var step:=mini(floori(beat+release),walk_steps-1)
+		if step==0 and early_transfer>0. and beat>=1.-release-early_transfer: step=1
+		if (step%2==0)!=(s==lead): step-=1
+		# Start unloading the rear heel while the other foot comes
+		# down. The ball of the foot is fixed until the ankle passes it.
+		var next:=step+2
+		var push:=float(next)-release
+		if next==1: push-=early_transfer
+		var roll:=smoothstep(push-.21,push,beat) if next<walk_steps else 0.
+		if step<0: return toe_off(i,step_mark(step,s),roll)
+		var lift:=first_lift*walk_steps/pairs if step==0 else step-release
+		if step==1: lift-=early_transfer
+		var land:=step+(.89 if through_walk else .85)
+		if step==0: land-=early_transfer
+		var u:=clampf(inverse_lerp(lift,land,beat),0.,1.)
+		var turn:=(.82 if through_walk else .68)*walk_yaw
+		var facing:=.24*walk_yaw if not through_walk and step>=walk_steps-2 else turn
+		headings[i]=lerp_angle(yaw_from[i] if step<2 else turn,facing,smoothstep(0.,1.,u))
+		var from:=step_mark(step-2,s)
+		var to:=step_mark(step,s)
+		var shoe:=from.lerp(to,smoothstep(.0,1.,u))
+		# Flex the knee early, then let the heel lead the touchdown.
+		# The last part of the stride rolls the sole down on the heel.
+		var arc:=sin(PI*u)
+		shoe.y+=.057*arc*arc*(1.24-.52*u)
+		if step>=2: shoe-=lane*(s*.023*arc*arc)
+		var lift_off:=1.-smoothstep(.19,.57,u)
+		if step==0: lift_off*=smoothstep(0.,.20,u)
+		shoe=toe_off(i,shoe,maxf(roll,lift_off))
+		heel_roll[i]=.65*smoothstep(.49,.81,u)*(1.-smoothstep(land,land+.10,beat))
+		var heel:=Vector3(0.,-W.FLOOR,W.HEEL_BACK)
+		var pitch:=W.HEEL_PITCH*heel_roll[i]
+		shoe+=(heel-heel.rotated(Vector3.RIGHT,pitch)).rotated(Vector3.UP,headings[i])
+		if step<2 and u>0. and u<1.:
+			# As the new heading takes over, let the swinging shoe pass
+			# around the support, including on a diagonal-to-side turn.
+			var support:=W.flat(step_mark(step-1,-s))
+			var path:=W.flat(to-from)
+			var mid:=clampf((support-from).dot(path)/maxf(.001,path.length_squared()),0.,1.)
+			var out:=Vector3(-path.z,0.,path.x).normalized()
+			if out.dot(lane)*s<0.: out=-out
+			var space:=(from-support).dot(out)
+			if mid>.05 and mid<.95 and absf(space)<.23:
+				shoe+=out*(.23-space)*pow(sin(PI*u),2)
+		return shoe
 	if pairs==1 and span<.72:
 		# On a short, unhurried return spend the spare time transferring
 		# weight on the floor, not suspending the moving foot.
@@ -268,8 +467,14 @@ func walk_foot(i:int,s:int)->Vector3:
 			shoe+=out*(.25-gap.length())*sin(PI*u)
 	return shoe
 
+# The shoulder counter-swing and weight shift follow the actual
+# number of steps, including a walk ending on an odd footfall.
+func gait_phase()->float:
+	return PI*progress*walk_steps/pairs if walk_steps>0 else TAU*progress
+
 func spring_height()->float:
 	if closing: return close_height*(1.-open_weight)+.013*sin(PI*open_weight)-.055*open_weight
+	if walk_steps>0: return .017*pow(sin(gait_phase()),2)*(1.-settle)
 	if walking:
 		var wave:=sin(TAU*progress)
 		return -.021*wave*wave*(1.-settle)
@@ -280,6 +485,7 @@ func spring_height()->float:
 # their swing into the last plant, even on an interrupted return.
 func stride_weight()->float:
 	if not active: return 0.
+	if through_walk: return walk_blend()
 	var enter:=smoothstep(0.,.32,progress)
 	var exit:=smoothstep(pairs-.46,pairs,progress)
 	var brake:=smoothstep(0.,close_span,close_age) if closing else settle
@@ -290,8 +496,9 @@ func advance(a,dt:float):
 	var previous:=axis*(progress*span)
 	if clear_landing!=Vector3.ZERO:
 		var u:=W.clear_progress(a.strike_age)
-		start[1]=clear_landing.lerp(W.CLEAR_LAND,inverse_lerp(clear_start,1.,u))
+		start[1]=clear_landing.lerp(clear_plant,inverse_lerp(clear_start,1.,u))
 		first_lift=minf(.08 if walking else .23,progress+.08)
+		if walk_steps>0: first_lift=minf(.24,progress+.04)
 		if u>=1.: clear_landing=Vector3.ZERO
 	# In the left rear corner the right shoe can still be descending as
 	# the return starts. Keep the live scissor as the first swing's base.
@@ -367,8 +574,10 @@ func close_return(a,eta:float,dt:float):
 		# still push the hips a few centimetres back under the torso.
 		if not active and a.footwork.lunge>.5:
 			short_push=gap.limit_length(minf(.055,4.*close_span**2*a.push_strength))
-		walking=false
+		# Blend out of the loaded walk over the split, including its hip height.
+		if not through_walk: walking=false
 		heel_lift=Vector2.ZERO
+		heel_roll=Vector2.ZERO
 		settle=0.
 		for i in 2:
 			var bone:int=a.bones.ShoeL if i==0 else a.bones.ShoeR

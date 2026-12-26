@@ -458,7 +458,7 @@ func move_return(i:int,manual:Vector3,dt:float):
 					r.begin(a,rate,goal,true,true)
 					carry=room>stride+.08
 				else:
-					carry=r.axis.dot(along)>.45
+					carry=r.through_walk or r.axis.dot(along)>.45
 	# Manual steering keeps each held axis. The inside foot stops at
 	# the centre line even if the key remains down until the next shot.
 	if not auto_move:
@@ -471,9 +471,12 @@ func move_return(i:int,manual:Vector3,dt:float):
 		a.move_to(manual_mark(a.position,manual),.54*rate*gain,dt)
 	elif gap.length_squared()<.000001 or (not r.active and gap.length()<.04) or not a.footwork.struck:
 		a.move_to(goal,.54*rate*gain,dt)
-		r.finish(dt)
+		# The clear walk already ended on two supports. Leave them
+		# planted until the split instead of shuffling to the idle pose.
+		if not (r.walk_steps>0 and auto_move and i!=receiver): r.finish(dt)
 	else:
 		if not r.active or r.settle>0. or not r.goal.is_equal_approx(goal): r.begin(a,rate,goal,manual_return,false,eta)
+		if manual_return and r.held_time>=HOLD_DELAY: r.walk_on(a,rate)
 		a.move_to(goal,r.return_speed(a,gap.length(),eta,dt,carry)*gain,dt)
 		r.advance(a,dt)
 

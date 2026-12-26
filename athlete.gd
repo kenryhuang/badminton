@@ -862,6 +862,10 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		var rock:=footwork.heel_roll*foot_mix
 		heel=lerpf(heel,-Footwork.HEEL_PITCH,rock)
 		toe=lerpf(toe,-Footwork.HEEL_PITCH,rock)
+	if recovery.active and recovery.walk_steps>0:
+		var rock:=recovery.heel_roll[1 if s>0 else 0]*(1.-recovery.settle)
+		heel=lerpf(heel,-Footwork.HEEL_PITCH,rock)
+		toe=lerpf(toe,-Footwork.HEEL_PITCH,rock)
 	orient("Shoe"+key,facing*Basis(Vector3.RIGHT,-heel))
 	orient("Toe"+key,facing*Basis(Vector3.RIGHT,-toe))
 
@@ -1688,7 +1692,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var walk_transfer:=Vector3.ZERO
 	var returning:=recovery.stride_weight()
 	if returning>0. and not recovery.walking:
-		var phase:=TAU*recovery.progress
+		var phase:=recovery.gait_phase()
 		var side_step:float=recovery.lead*returning
 		var heading:=clampf(-recovery.axis.x*.26,-.26,.26)
 		pelvis_yaw+=.44*heading*returning-.048*side_step*sin(phase)
@@ -1697,22 +1701,40 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		lean-=.065*returning
 		roll+=.035*side_step*cos(phase)
 	if recovery.active and recovery.walking:
-		var phase:=TAU*recovery.progress
+		var phase:=recovery.gait_phase()
 		var walking:=smoothstep(0.,.40,recovery.progress)*(1.-smoothstep(recovery.pairs-.47,recovery.pairs,recovery.progress))*(1.-recovery.settle)
 		var turn:=recovery.walk_yaw*smoothstep(.68,.98,recovery.span)
-		pelvis_yaw=lerp_angle(pelvis_yaw,.84*turn-.09*recovery.lead*sin(phase),walking)
+		if recovery.through_walk:
+			walking=recovery.walk_blend()
+			turn=lerp_angle(recovery.walk_from_yaw,recovery.walk_yaw,smoothstep(0.,.38,recovery.progress))
+		# The hip advances with the swinging leg. Load the opposite
+		# shoe at mid-stride, then release the shoulders a little later.
+		var twist_step:=recovery.lead*sin(phase)
+		var load_step:=recovery.lead*cos(phase)
+		var counter:=twist_step
+		if recovery.walk_steps>0:
+			twist_step=recovery.lead*cos(phase+.24)
+			load_step=recovery.lead*sin(phase+.25)
+			counter=recovery.lead*cos(phase-.18)
+			roll+=.032*load_step*walking
+			lean=lerpf(lean,-.19-.018*cos(2.*phase-.25),walking)
+		pelvis_yaw=lerp_angle(pelvis_yaw,.84*turn-.11*twist_step,walking)
 		waist=Basis(Vector3.UP,pelvis_yaw)
-		yaw=lerp_angle(yaw,.44*turn+.06*recovery.lead*sin(phase),walking)
-		var support:Vector3=-recovery.lane*(.035*recovery.lead*cos(phase))
+		yaw=lerp_angle(yaw,.44*turn+.07*counter,walking)
+		var support:Vector3=-recovery.lane*(.042*load_step)
 		hip=hip.lerp(support+Vector3.UP*hip.y,walking)
-		hip.y=lerpf(hip.y,.895+recovery.spring_height(),walking)
+		hip.y=lerpf(hip.y,(.832 if recovery.walk_steps>0 else .895)+recovery.spring_height(),walking)
 		# Transfer out of a wide hitting stance before straightening
 		# the support leg. Keep the planted shoe fixed on the court.
 		var anchor:Vector3=recovery.shoes[0 if recovery.lead>0 else 1]
 		var offset:=Footwork.flat(anchor-hip)+waist.x*(.109*recovery.lead)
 		var opening:=smoothstep(0.,.20,recovery.progress)*(1.-smoothstep(.30,.54,recovery.progress))
+		if recovery.through_walk and recovery.continuing: opening=0.
 		walk_transfer=(offset-offset.limit_length(.40)).limit_length(.18)*opening*(1.-recovery.settle)
 		hip+=walk_transfer
+		if recovery.rear_walk:
+			var weight_shift:=smoothstep(0.,.64,recovery.progress*recovery.walk_steps/recovery.pairs)
+			hip=recovery.entry_hip.lerp(hip,weight_shift)
 	# Rest offsets match art/rig.py. Solve shoulder origins from the
 	# same four segments that deform the shirt and carry the neck.
 	# Successive spine segments release a few milliseconds apart.
@@ -1796,6 +1818,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var free_scapula:=free_collar*Basis.from_euler(Vector3(0,-.24*reach_up*retract_scale+.27*drive,-.36*reach_up))
 	var right:=shoulders+collar.x*.145+scapula.x*.086
 	transfer_weight*=1.-clear-.8*single_push
+	if recovery.active and recovery.rear_walk:
+		# The captured hip already includes the reach of the stroke.
+		transfer_weight=0.
 	if transfer_weight>0.:
 		var line:=point-right
 		var height:=sqrt(maxf(0.,Stroke.SET_REACH*Stroke.SET_REACH-line.x*line.x))
@@ -1950,11 +1975,15 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	# The free arm points on the forehand and pulls in during rotation.
 	var left:=shoulders-free_collar.x*.145-free_scapula.x*.086
 	var sway:=cos(gait)*run*.18
-	if recovery.active: sway=cos(TAU*recovery.progress)*run*.105
+	if recovery.active: sway=cos(recovery.gait_phase())*run*.105
 	# Carry the relaxed hand up with the shoulder instead of straightening
 	# the free elbow as the legs extend.
 	var hand_rise:=clampf(hip.y-.808,0.,.085)*upright
 	var balance:=Vector3(-.39,.99+hand_rise,-.43+sway-.028*upright)
+	if recovery.active and recovery.walk_steps>0:
+		var pendulum:=recovery.lead*cos(recovery.gait_phase()-.38)
+		var loose:=Vector3(-.365,.91-.033*pendulum,-.32+.128*pendulum)
+		balance=balance.lerp(loose.rotated(Vector3.UP,.42*recovery.walk_yaw),returning)
 	balance+=walk_transfer
 	balance+=Vector3(-.105*step_drive.length(),.055*step_swing,-.105*step_swing)
 	var support:=0.
@@ -2029,8 +2058,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			var fall:=0.
 			if landing_span>0. and footwork.malay_jump:
 				fall=smoothstep(.18,.34,strike_age)*(1.-smoothstep(.41,.61,strike_age))
-			var phase:=TAU*recovery.progress-.85
+			var phase:=recovery.gait_phase()-.85
 			var swing:float=returning*recovery.lead*sin(phase)
+			if recovery.walk_steps>0:
+				fall=maxf(fall,.78*returning)
+				swing=1.65*returning*recovery.lead*cos(recovery.gait_phase()-.46)
 			relaxed=Stroke.return_guard(wrist_roll,fall,returning,swing)
 		var progress:=0.
 		if approaching and not follow:
