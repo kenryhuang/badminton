@@ -487,6 +487,9 @@ func charge_limit(i:int)->float:
 func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,steer:=0.)->float:
 	strength=minf(strength,charge_limit(i))
 	var base:=F.contact_speed(origin,kind,strength)
+	# The split-step demo also plays a lift on Space, without a J input.
+	if i==0 and kind in [F.LIFT,F.FLAT_CLEAR] and not jump_order and drill_charge_key!=KEY_SPACE and origin!=Vector3.ZERO:
+		base=F.quick_j_speed(origin,kind,strength,base)
 	if kind==F.DROP and manual_jump_attack(i):
 		base=F.rear_drop_speed(origin,steer,base)
 	if kind in [F.SMASH,F.KILL,F.CLEAR,F.FLAT_CLEAR,F.DRIVE,F.LIFT]:

@@ -243,6 +243,52 @@ func check_air_aim():
 			for shot in [left,right]:
 				check(shot.contact==straight.contact and shot.plant==straight.plant,"steering moved the jump")
 
+func check_short_j():
+	var a=g.players[0]
+	g.reset()
+	for z in [.45,.8,1.4,2.17,2.18,2.6,3.1,3.4,3.65,5.]:
+		for y in [.55,1.15,1.85]:
+			var p:=Vector3(.4,y,z)
+			var kind:=F.choose(1,p,Vector3.DOWN)
+			var last:=0.
+			for q in [0.,.05,.10,.15,.20,.30,.40,.60,.80,1.]:
+				var speed:float=g.stroke_speed(0,kind,q,1,p)
+				check(speed>last,"lost J power control "+str([p,q]))
+				last=speed
+				if z>=3.65 or q==1.:
+					check(is_equal_approx(speed,F.launch_speed(kind,q)),"rear or maximum J speed changed")
+	# Run the actual input and impact path on both sides of the lift boundary.
+	for feed in [F.DROP,F.DRIVE]:
+		for side in [-1,1]:
+			g.reset()
+			g.assist=false
+			g.receiver=0
+			g.phase=g.PLAY
+			a.serving=false
+			a.position=Vector3(-1.65*side,0.,3.70)
+			a.pose(0.)
+			if feed==F.DROP:
+				g.ball=F.shot(Vector3(0.,2.42,-4.5),feed,-1,0.,0.,.60)
+			else:
+				var source:=Vector3(.2,1.4,-1.6)
+				var v:=preload("res://multiball.gd").arc(source,Vector3(0.,.02,3.65),.14)
+				g.ball=F.new(source,v)
+			g.plan(feed)
+			if not g.close_ball: tap(KEY_W)
+			key(KEY_J)
+			for i in 14: g.tick(F.DT,F.DT)
+			key(KEY_J,false)
+			g.update_aim_preview(1.)
+			var predicted:Vector3=g.aim_path[-1]
+			for i in 520:
+				if g.rally or g.phase!=g.PLAY: break
+				g.tick(F.DT,F.DT)
+			var tag:=" "+str([feed,side,g.landing])
+			check(g.rally==1 and a.struck_kind==(F.LIFT if feed==F.DROP else F.FLAT_CLEAR),"shot choice"+tag)
+			check(-g.landing.z>5.1 and -g.landing.z<6.6,"short J depth"+tag)
+			check(predicted.distance_to(g.landing)<.05,"short J prediction"+tag)
+			check(is_equal_approx(g.last_power,14.*F.DT/g.CHARGE_SECONDS),"charge clock"+tag)
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	root.add_child(g)
@@ -352,5 +398,6 @@ func run():
 	check_rear_contact()
 	check_swing_time()
 	check_air_aim()
+	check_short_j()
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))

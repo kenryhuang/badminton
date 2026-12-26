@@ -127,6 +127,33 @@ static func contact_speed(origin:Vector3,kind:int,power:float)->float:
 	var speed:=launch_speed(kind,power,origin.z)
 	return touch_speed(origin,kind,power,speed) if kind in [NET,CROSS] else speed
 
+# A brief finger squeeze can play deep from the front. The steep lift
+# needs more speed per metre than a flatter push through the same lane.
+# These are neutral-face speeds in km/h at 60 ms (10% of the meter).
+static func quick_j_speed(origin:Vector3,kind:int,power:float,base:float)->float:
+	var z:=absf(origin.z)
+	var weight:=1.-smoothstep(3.15,3.65,z)
+	if weight<=0.: return base
+	var height:=origin.y-1.15
+	var lift:=kind==LIFT
+	var tap:float
+	if lift:
+		var steep:=maxf(0.,elevation(origin,LIFT,0.)-59.)
+		tap=104.*exp(.375*(z-1.)-.045*height+.065*steep)
+	else:
+		tap=93.5*exp(.221*(z-3.1)-.069*height)
+	var full:=launch_speed(kind,1.)
+	tap=minf(tap/3.6,.92*full)
+	# Keep fine control from 60 to 180 ms, then blend up to the
+	# existing maximum. Hand, player rating and fatigue still apply.
+	var firm:=minf(tap*(1.18 if lift else 1.105),lerpf(tap,full,.52))
+	var q:=clampf(power,0.,1.)
+	var speed:float
+	if q<=.1: speed=tap*lerpf(.8,1.,q/.1)
+	elif q<=.3: speed=lerpf(tap,firm,(q-.1)/.2)
+	else: speed=lerpf(firm,full,(q-.3)/.7)
+	return lerpf(base,speed,weight)
+
 # Minimum usable touch along the actual lane, including the lift from a
 # low pickup. Apply after backhand and fatigue losses, not before them.
 static func short_return_speed(origin:Vector3,kind:int,steer:float,power:float,speed:float)->float:
