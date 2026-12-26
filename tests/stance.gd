@@ -323,7 +323,7 @@ func exercise():
 	game.finish(false,"落地")
 	check(game.locked_hand==0,"still locked after point")
 	# Diagonal shuttle still left of the body at interception but lands right.
-	incoming(.03,-2.35)
+	incoming(.015,-2.35)
 	check(game.intercept.x<0 and game.landing.x>0,"invalid diagonal fixture")
 	key(KEY_O)
 	check(game.locked_hand==1,"used intercept instead of predicted landing")
@@ -334,7 +334,7 @@ func exercise():
 		game.tick(DT)
 	check(game.receiver==1 and player.hand==1,"diagonal did not keep forehand")
 	check(player.struck_kind==F.BLOCK and game.start.y<1.95,"low O should still block")
-	incoming(.03,-2.35)
+	incoming(.015,-2.35)
 	key(KEY_S)
 	key(KEY_S,false)
 	key(KEY_O)

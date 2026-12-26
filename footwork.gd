@@ -509,7 +509,7 @@ func plan_restart(a,landing:Vector3):
 		if speed<.6: return
 		# The return run has taken over from the original support leg.
 		var reverse:=maxf(0.,-a.approach_velocity.normalized().dot(direction))
-		coast_time=.115*smoothstep(.6,4.,speed)*reverse*travel/a.braking_strength
+		coast_time=.142*smoothstep(.6,4.,speed)*reverse*travel/a.braking_strength
 		coast_velocity=a.approach_velocity*a.side
 		restart_at=a.strike_age+coast_time
 
@@ -582,6 +582,16 @@ static func split_duration(eta:float,run_time:float,front:=false)->float:
 	var quick:=.060 if front else .082
 	return lerpf(quick,.106,smoothstep(.14,.58,spare))
 
+static func push_span(a,front:bool)->float:
+	return (.075 if front else .088)/a.push_strength
+
+static func stop_span_time(a,front:bool)->float:
+	return (.106 if front else .116)/a.braking_strength
+
+# Both ramps spend half their duration below cruise speed on average.
+static func run_margin(a,run:float,front:bool)->float:
+	return minf(run*.55,.5*(push_span(a,front)+stop_span_time(a,front)))
+
 static func yaw(v:Vector3)->float:
 	return atan2(-v.x,-v.z)
 
@@ -634,7 +644,7 @@ func planned_advance(dt:float)->float:
 
 # Do not translate the root until the ankle targets have landed. Integrate
 # just the part of this physics tick after landing, including slow motion.
-func travel_dt(dt:float,eta:float,remaining:float,speed:float)->float:
+func travel_dt(dt:float,_eta:float,remaining:float,speed:float)->float:
 	var free:=clampf(age+dt-drive_start,0.,dt)
 	if free<=0.: return 0.
 	if remaining<=0. or speed<=0.: return 0.
@@ -645,7 +655,7 @@ func travel_dt(dt:float,eta:float,remaining:float,speed:float)->float:
 	var t:=age+dt-drive_start
 	var stride:=planned_advance(dt)
 	# A late shot selection or a jump can move the target mid-stride.
-	if t-dt>=lead_time+contact_delay or eta*speed<=remaining or remaining>length-distance+.002: return free
+	if t-dt>=lead_time+contact_delay or (remaining>length-distance+.002 and t>=ramp): return free
 	return clampf(stride/speed,0.,free)
 
 func travel_at(t:float)->float:
@@ -912,9 +922,15 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,_delay:float,eta:float,s
 	left_pivot=rear_forehand and push>0 and length>.12 and not split_only
 	if left_pivot:
 		plan_left_pivot()
-	var base:=.069 if net else .077
-	ramp=base*(.52 if net else .68)/a.push_strength
-	brake=base*1.32/a.braking_strength
+	ramp=push_span(a,net)
+	brake=stop_span_time(a,net)
+	if left_pivot:
+		# The right-foot plant has to coincide with the overhead turn.
+		ramp=.052/a.push_strength
+		brake=.102/a.braking_strength
+	elif net and length<=DIRECT_RANGE*stride_scale:
+		ramp=.040/a.push_strength
+		brake=.091/a.braking_strength
 	var ready:=preparation(point.y,incoming)
 	pattern=choose_pattern(length,available,speed,stride_scale,ready,a.step_limit(),braking)
 	if left_cross: pattern=CROSSOVER
@@ -941,18 +957,16 @@ func begin(a,landing:Vector3,point:Vector3,mark:Vector3,_delay:float,eta:float,s
 		if rear_forehand: reserve+=.28
 		if entry==MALAY or turn_step: reserve=maxf(reserve,.16)
 		var slack:=maxf(0.,spare-(ramp+brake)*.5-reserve)
-		var stretch:=lerpf(.23,.34,smoothstep(DIRECT_RANGE,2.65,length/stride_scale))
-		var extra:=minf(run*stretch,slack)
-		run+=extra
-		spare-=extra
-	var budget:=minf(spare*.93,(ramp+brake)*.5)
-	var fit:=2.*budget/(ramp+brake)
-	ramp*=fit
-	brake*=fit
+		var stretch:=lerpf(.25,.33,smoothstep(DIRECT_RANGE,2.65,length/stride_scale))
+		run+=minf(run*stretch,slack)
+	# On a late arrival keep the push and let the ball pass if necessary.
+	# A running split has already supplied some of the initial velocity.
+	var budget:=minf(run,.5*(ramp+brake))
+	budget-=minf(budget,.5*ramp)*entry_speed/speed
 	var minimum:=lerpf(.105,.205,smoothstep(.08,.64,length))
 	minimum=maxf(minimum,.209*side_reach)
 	if left_pivot: minimum=maxf(minimum,.203 if fixed_left else .266)
-	lead_time=maxf(run,minf(available,maxf(minimum,run+budget)))
+	lead_time=maxf(run+budget,minf(available,minimum))
 	var scale:=minf(1.,lead_time/maxf(.0001,ramp+brake))
 	ramp*=scale
 	brake*=scale
@@ -1076,7 +1090,7 @@ func lateral_foot(s:int,d:float,first:Vector3)->Vector3:
 	var start:=0. if lead else minf(.20,length*.53)
 	var stop:=length*.80 if lead else length
 	var u:=clampf((d-start)/(stop-start),0.,1.)
-	var lift:=.115*side_reach if lead else .047*smoothstep(.0,.26,goal.distance_to(first))
+	var lift:=.125*side_reach if lead else .047*smoothstep(.0,.26,goal.distance_to(first))
 	return swing_foot(s,first,goal,u,lift,route)-route*d
 
 func lateral_chasse()->bool:

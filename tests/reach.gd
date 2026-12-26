@@ -58,9 +58,9 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 		var lean:float=a.rig.get_bone_global_pose(a.bones["Chest"]).basis.y.z
 		print("z %.2f offset "%delta.z,g.start-base," pitch %.2f lean %.2f"%[g.pitch,lean])
 		if delta.z>1.25:
-			check(g.start.z>base.z+.5 and g.pitch>(48. if high else 32.) and lean>.10,"late clear should lean back and arc higher")
+			check(g.start.z>base.z+.5 and g.pitch>(F.elevation(g.start,a.struck_kind,0.)) and lean>.10,"late clear should lean back and arc higher")
 		if delta.z< -1.25: check(g.start.z<base.z-1. and lean<-.15,"reach forward")
-		check(is_equal_approx(g.launch,158.4 if high else 140.),"posture changed power")
+		check(is_equal_approx(g.launch,F.launch_speed(a.struck_kind,.5)*3.6),"posture changed power")
 
 func check_circle():
 	for index in 2:

@@ -110,6 +110,9 @@ func recover(auto_move:bool,slot:=F.HIGH_CLEAR_SLOT):
 	key(KEY_LEFT,false)
 	g.begin_charge(slot)
 	g.charging=false
+	# A tap lets the opponent kill the shuttle directly at our base.
+	# Send the clear deep enough for a return that requires a split.
+	if auto_move and slot==F.HIGH_CLEAR_SLOT: g.power=.30
 	var pressed:=false
 	for frame in ceili(g.meet/DT)+2:
 		if g.rally: break
@@ -406,7 +409,8 @@ func net_chord(side:int,code:int,order:int):
 	check((player.grip_position-player.shoulder_position).dot(line)>.46 and player.sweet_spot.dot(line)>.98,"racket did not lead net approach")
 	advance(48)
 	var gap:=start.distance_to(player.position)
-	check(gap>1.20 and gap<=.30*g.run_speed(0)+.001,"slow or over-speed approach")
+	var expected:float=(.30-w.drive_start-.5*w.ramp)*g.run_speed(0)+.5*w.ramp*w.entry_speed
+	check(gap>1.10 and absf(gap-expected)<.015 and gap<=.30*g.run_speed(0)+.001,"slow or over-speed approach")
 	for i in 240:
 		if g.rally or g.phase!=g.PLAY: break
 		advance(1)

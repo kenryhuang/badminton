@@ -33,7 +33,8 @@ const SLOTS=[KEY_SPACE,KEY_J,KEY_K,KEY_L,KEY_I,KEY_O,HIGH_CLEAR_KEY]
 const CHARGE_SECONDS:=.60
 const FORWARD_SWING:=.108
 # A fast return needs a direction read before the racket can start.
-const FAST_READ:=.150
+const FAST_READ:=.130
+const RALLY_READ:=.125
 const TIMING_DROP:=.20
 const STANCE_GAP:=.47
 const ROUND_HEAD_LIMIT:=1.0
@@ -248,7 +249,7 @@ func _ready():
 	add_child(arena)
 	for team in [1,-1]:
 		var player=Athlete.new(team)
-		player.pace=5.58 if team==1 else Tour.hero(0).speed
+		player.pace=Athlete.PRACTICE_SPEED if team==1 else Tour.hero(0).speed
 		apply_stride(player,{})
 		player.reach_radius=player_reach if team==1 else opponent_reach
 		if team==1:
@@ -309,7 +310,7 @@ func apply_profile(i:int,p:Dictionary):
 func practice_profiles(custom:Dictionary={}):
 	var local:=Tour.hero(0) if custom.is_empty() else custom.duplicate()
 	if custom.is_empty():
-		local.speed=5.58
+		local.speed=Athlete.PRACTICE_SPEED
 		local.technique=84
 		local.stamina=player_stamina
 	var pool:=[]
@@ -785,12 +786,12 @@ func split_feed(index:int,feed:=DrillFeed.TECHNIQUE):
 			power_ratio=.30 if wide else .36
 		else:
 			source=Vector3(side*2.48,2.60,-4.35) if wide else Vector3(side*2.24,1.71,-4.)
-			power_ratio=.48 if wide else .60
+			power_ratio=.96 if wide else .82
 		ball=F.shot(source,kind,-1,0.,-.8 if wide and not diagonal else 0.,power_ratio)
 	elif drill_number==MALAY_DRILL:
 		# Keep the shuttle just left of the head, inside the overhead lane.
 		source.x=-.70
-		power_ratio=.14
+		power_ratio=.175
 		ball=F.shot(source,F.CLEAR,-1,-.05,.43,power_ratio)
 	elif drill_number==CHINA_DRILL:
 		# A flatter attacking clear reaches the right shoulder on the jump.
@@ -798,9 +799,8 @@ func split_feed(index:int,feed:=DrillFeed.TECHNIQUE):
 		ball=F.shot(source,F.CLEAR,-1,.11,1.,power_ratio)
 	else:
 		# Keep the lateral feeds level with the base mark.
-		power_ratio=[.34,.66,.006][index>>1]
-		var depth:float=-.026 if index in [4,5] else 0.
-		ball=F.shot(source,kind,-1,side*(.18 if front else .32),depth,power_ratio)
+		power_ratio=[.34,.66,.1113][index>>1]
+		ball=F.shot(source,kind,-1,side*(.18 if front else .32),0.,power_ratio)
 	start=source
 	pitch=rad_to_deg(asin(ball.v.normalized().y))
 	phase=PLAY
@@ -1003,8 +1003,8 @@ func plan_running_contact(index:int)->bool:
 			var run:=approach_time(a,gap,speed)
 			var setup:float=Athlete.Footwork.split_duration(eta,run)*a.reaction_scale()
 			var ready:=Athlete.Footwork.preparation(p.y,velocity.length()) if mode!=2 else .018
-			var stop:float=.077*(.34/a.push_strength+.66/a.braking_strength)
-			var need:=setup+run+minf(stop,.28*run)+ready
+			var stop:=Athlete.Footwork.run_margin(a,run,false)
+			var need:=setup+run+stop+ready
 			var reason:=""
 			if absf(mark.x)>2.76 or mark.z*side>6.93 or mark.z*side<.62: reason="边线空间不足"
 			elif Athlete.Footwork.flat(p-mark).length()>radius+.001: reason="超出接球范围"
@@ -1068,7 +1068,10 @@ func try_defense(index:int)->bool:
 	var center:Vector3=a.reach_center()
 	var radius:float=a.reach_radius
 	var opening:=defense_opening(index)
-	var speed:float=Athlete.STEP_SPEED*run_speed(index)/5.58*a.push_strength
+	var speed:float=Athlete.STEP_SPEED*run_speed(index)/Athlete.PRACTICE_SPEED*a.push_strength
+	# While reading a live attack the AI keeps a low, wide block stance.
+	# Reserve the full explosive lunge for a committed direction.
+	if fast_return: speed*=.67
 	var now:float=ball.elapsed+delay
 	var best:=INF
 	var pick:=[]
@@ -1103,7 +1106,9 @@ func try_defense(index:int)->bool:
 		# A manual direction commits the rescue even when late. Automatic
 		# planners can still choose an ordinary reach or a longer route.
 		if late and (index==1 or (assist and not inspecting_split())): continue
-		var stride:=minf(limit,maxf(.12,gap-minf(1.04,radius*.78)))
+		# A rushed block uses a wider arm reach than a planted drive.
+		var reach:=minf(1.34,radius*.91) if fast_return else minf(1.04,radius*.78)
+		var stride:=minf(limit,maxf(.12,gap-reach))
 		if not late: stride=minf(budget,stride)
 		var mark:=center+delta*(stride/gap)
 		if absf(mark.x)>3.23 or mark.z*a.side<.36 or mark.z*a.side>7.21: continue
@@ -2219,7 +2224,9 @@ func plan(incoming_kind:=-1):
 	# Free play and tournaments require reading an unknown attack. In
 	# multiball the coach already knows which shot the drill calls for.
 	fast_return=receiver==1 and fast and not multi
-	reaction=(FAST_READ if fast_return else .095)*players[receiver].reaction_scale()
+	var read:=.095
+	if receiver==1 and not multi: read=FAST_READ if fast_return else RALLY_READ
+	reaction=read*players[receiver].reaction_scale()
 	drive_samples.clear()
 	high_points.clear()
 	smash_points.clear()
@@ -2333,7 +2340,7 @@ func plan(incoming_kind:=-1):
 				var run:=approach_time(receiving,gap+.06,run_speed(1))
 				var split:float=Athlete.Footwork.split_duration(sample[2]-reaction,run,absf(sample[0].z)<2.18)*receiving.reaction_scale()
 				var prep:=Athlete.Footwork.preparation(sample[0].y,sample[1].length())
-				if sample[2]<reaction+split+run+minf(.04,run*.35)+prep: continue
+				if sample[2]<reaction+split+run+Athlete.Footwork.run_margin(receiving,run,absf(sample[0].z)<2.18)+prep: continue
 			intercept=sample[0]
 			expected_velocity=sample[1]
 			meet=sample[2]
@@ -2771,7 +2778,11 @@ func plan_stance(hand:int):
 			depart=ball.elapsed+delay+split
 		# Reserve the acceleration interval only for a real run. Prefer
 		# earlier, higher contacts unless a small wait saves a stride.
-		var margin:=minf(.04,run_time*.35) if guided else 0.
+		var margin:=Athlete.Footwork.run_margin(a,run_time,Athlete.Footwork.net_pickup(p,a.to_local(p))) if guided else 0.
+		if receiver==1 and p.y<1.95 and not fast_return:
+			# Slow down before a tight net reply, especially when changing lanes.
+			var across:=absf(p.x-a.position.x)
+			margin+=smoothstep(.08,.26,run_time)*(1.-smoothstep(1.6,2.4,absf(p.z)))*(.075+.075*smoothstep(.9,1.65,across))
 		if receiver==1 and not front_reachable(p,mark,when-depart-margin): continue
 		var cost:=maxf(0,run_time+depart+margin-when)*7.5+absf(p.y-2.39)*.24+when*.34
 		if receiver==1: cost+=return_penalty(p,mark)
@@ -3685,8 +3696,11 @@ func trial():
 		reset()
 		serve(i%3==0)
 		strokes[server][players[server].struck_kind].x+=1
-		for j in 14400:
+		# Long exchanges can exceed two minutes. Check each flight separately.
+		var last_hit_tick:=0
+		for j in 360*120:
 			if phase==OVER: break
+			if j-last_hit_tick>6*120: break
 			if receiver==0 and slot<0:
 				slot=(i+rally)%6
 				aim=[-1,1,0,0][(rally/2+i)%4]
@@ -3700,6 +3714,7 @@ func trial():
 			var before=rally
 			tick(1.0/120)
 			if rally!=before:
+				last_hit_tick=j
 				var striker=players[1-receiver]
 				strokes[1-receiver][striker.struck_kind].x+=1
 				if last_jump: jumps+=1
@@ -3711,7 +3726,7 @@ func trial():
 					if dist_count<6: print("off centre ",error," ",striker.hit," ",last)
 				worst=maxf(worst,error)
 		if phase!=OVER:
-			print("timeout ",i,rally)
+			print("timeout at point ",i+1,", strokes ",rally)
 			get_tree().quit(1)
 			return
 		var kind:int=players[1-receiver].struck_kind
@@ -3722,7 +3737,8 @@ func trial():
 	print_trial_rates(strokes)
 	print("max contact error ",worst," miss count ",dist_count)
 	print(points," points; jumps ",jumps," total ",total," best ",best," score ",scores," ",reasons," ",counts)
-	get_tree().quit(0 if total>120 and jumps>0 and dist_count==0 and counts.size()==18 and scores[0]>0 and scores[1]>0 else 2)
+	# Every stroke before SERVE in the enum must occur on both hands.
+	get_tree().quit(0 if total>120 and jumps>0 and dist_count==0 and counts.size()==2*F.SERVE and scores[0]>0 and scores[1]>0 else 2)
 
 func preview():
 	automation=true

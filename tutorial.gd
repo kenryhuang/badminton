@@ -127,7 +127,7 @@ func configure(g):
 			if expected_kind==F.DRIVE:
 				kind=F.DRIVE
 				origin=Vector3(-.52,0,5.05)
-				feed=F.shot(Vector3(0,1.68,-4.5),kind,-1,0.,0.,.60)
+				feed=F.shot(Vector3(0,1.68,-4.5),kind,-1,0.,0.,.82)
 				pause_at=.05
 			else:
 				origin=landing_point()-Vector3(.02 if chapter==ADJUST else .47,0,-.24)

@@ -60,7 +60,8 @@ func choose_feed():
 	label="左后" if side<0 else "右后"
 	kind=F.LIFT if mode==DROPS or (mode==COMBO and feeds>0) else F.CLEAR
 	source=Vector3(.15,1.20,-1.35) if kind==F.LIFT else Vector3(.15,2.48,-4.95)
-	target=Vector3(side*2.08,0.,5.96)
+	# Leave time for the coach to block before the jump landing.
+	target=Vector3(side*2.08,0.,5.70 if mode==COMBO else 5.96)
 	if fixed():
 		label=CHOICES[lane]
 		source=station()+Vector3(-.26,1.34,.55)
@@ -106,7 +107,7 @@ static func arc(origin:Vector3,goal:Vector3,clearance:float,high:=false)->Vector
 	var dir:=line.normalized()
 	var dy:=goal.y-origin.y
 	if high:
-		var slope:=tan(deg_to_rad(57. if absf(origin.z)<3. else 46.))
+		var slope:=tan(deg_to_rad(53. if absf(origin.z)<3. else 43.5))
 		slope=maxf(slope,(1.85-origin.y)/near+.45)
 		var lo:=2.
 		var hi:=62.
@@ -145,7 +146,7 @@ func feed_velocity(p:Vector3)->Vector3:
 	elif kind==F.SMASH:
 		var line:=Vector3(target.x-p.x,0.,target.z-p.z)
 		var d:=line.normalized()
-		var speed:=69.
+		var speed:=79.
 		var yaw:=atan2(d.x,d.z)
 		var angle:=F.defense_pitch(p,F.DRIVE,yaw,speed,0.)
 		angle+=.36

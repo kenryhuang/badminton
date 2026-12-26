@@ -53,7 +53,7 @@ class Drive:
 	var radius:float
 
 	func _init(a,foot:String,rate:float):
-		push=a.STEP_SPEED*rate/5.58*a.push_strength
+		push=a.STEP_SPEED*rate/a.PRACTICE_SPEED*a.push_strength
 		var shape=a.shape
 		torso=.424*shape.trunk
 		half_width=shape.SHOULDER*shape.shoulders

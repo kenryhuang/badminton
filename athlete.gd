@@ -20,6 +20,7 @@ const MAX_TRANSFER:=.38
 var reach_radius:=DEFAULT_REACH
 const STEP_LIMIT:=1.80
 const SWING_LEAD:=.19
+const PRACTICE_SPEED:=5.58
 const STEP_SPEED:=6.2
 var height_m:=1.80
 var weight_kg:=72.
@@ -28,7 +29,7 @@ var leg_m:=.95
 var power_rating:=84.
 var agility:=84.
 var technique:=84.
-var pace:=5.58
+var pace:=PRACTICE_SPEED
 var fatigue:=0.
 var cadence_limit:=6.
 var base_push:=1.
@@ -43,7 +44,7 @@ func conditioning(loss:float):
 	var inertia:=sqrt(72./weight_kg)
 	push_strength=base_push*clampf((1.+.006*(muscle-84.))*inertia,.60,1.35)
 	braking_strength=base_brake*clampf((1.+.004*(muscle-84.)+.005*(quick-84.))*inertia,.58,1.4)
-	max_step_hz=cadence_limit*clampf((1.+.16*(pace-5.58))*(1.-.28*loss),.50,1.25)
+	max_step_hz=cadence_limit*clampf((1.+.16*(pace-PRACTICE_SPEED))*(1.-.28*loss),.50,1.25)
 
 func reaction_scale()->float:
 	return clampf(1.+.009*(84.-agility*(1.-.32*fatigue)),.80,1.75)

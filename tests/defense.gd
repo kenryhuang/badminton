@@ -428,7 +428,8 @@ func compare_speed():
 		feed(F.SMASH,2.3,5.8)
 		a.push_strength=.75 if tired else 1.
 		g.energy[0]=0. if tired else 1.
-		for i in 10: g.tick(DT,DT)
+		# The slower approach adds reaction time. Start late enough to separate both cases.
+		for i in 15: g.tick(DT,DT)
 		tap(KEY_D)
 		tap(KEY_K)
 		var w=a.footwork
@@ -491,7 +492,7 @@ func net_spacing(side:int,auto:bool,dt:float):
 	g.phase=g.PLAY
 	a=g.players[0]
 	a.serving=false
-	a.position=Vector3(-1.65*side,0.,2.65 if side==0 else 3.70)
+	a.position=Vector3(-1.65*side,0.,2.65 if side==0 else 3.68)
 	a.pose(0.)
 	var kind:=F.DROP if side==0 else F.SLICE
 	g.ball=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.60)
@@ -568,7 +569,7 @@ func diving_saves():
 	g.assist=true
 	g.start_approach()
 	check(a.dive==null,"assisted mode forced an impossible dive")
-	low_feed(2.4,3.4,.22)
+	low_feed(2.4,3.4,.20)
 	tap(KEY_D)
 	tap(KEY_E)
 	tap(KEY_K)
@@ -888,12 +889,13 @@ func run():
 			for side in [-1,0,1]: net_spacing(side,auto,dt)
 	diving_saves()
 	for lane in [0,1]:
-		running_save(lane,true,.375,F.DT,false)
+		# Start early enough to finish on foot, then repeat with a late dive.
+		running_save(lane,true,.285,F.DT,false)
 		running_save(lane,true,.400,F.DT,true)
 		running_save(lane,true,.350,F.DT,true,true,true,5.60)
 		running_save(lane,false,.350,F.DT,true,true,true,5.60)
-		running_save(lane,true,.480,F.DT,true)
-		running_save(lane,false,.450,DT,true)
+		running_save(lane,true,.435,F.DT,true)
+		running_save(lane,false,.435,DT,true)
 		running_save(lane,true,.400,F.DT,false,false,false)
 		running_save(lane,true,.550,DT,true,false)
 		running_save(lane,false,.550,F.DT,true,false)
@@ -934,7 +936,7 @@ func run():
 	tap(KEY_J)
 	check(g.on_route() and a.footwork==route and route.defense,"manual route replaced")
 	feed(F.SMASH,1.8,3.5)
-	for i in 20: g.tick(DT,DT)
+	for i in 30: g.tick(DT,DT)
 	tap(KEY_D)
 	tap(KEY_J)
 	late_attempt("late smash")

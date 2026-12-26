@@ -115,7 +115,8 @@ func receive_smash(lane:float,remaining:=1.)->float:
 	var start:Vector3=a.position
 	var old=a.footwork
 	g.ball=F.new(Vector3(0.,2.42,4.5),Vector3.ZERO)
-	g.fire(0,F.SMASH,1,.60)
+	# A hard smash keeps the wide lane out of reach even for speed specialists.
+	g.fire(0,F.SMASH,1,.90)
 	var read:float=g.reaction
 	var choice:=[]
 	var decision:=-1.

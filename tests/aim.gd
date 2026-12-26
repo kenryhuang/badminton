@@ -107,7 +107,7 @@ func check_rear_contact():
 				var clear=g.stroke_flight(0,point,F.CLEAR,.5,0.,aim,false)
 				var smash=g.stroke_flight(0,point,F.SMASH,.5,0.,aim,false)
 				var angle:=rad_to_deg(asin(smash.v.normalized().y))
-				check(is_equal_approx(clear.v.length(),44.) and is_equal_approx(smash.v.length()*3.6,300.),"lean changed launch speed")
+				check(is_equal_approx(clear.v.length(),F.launch_speed(F.CLEAR,.5)) and is_equal_approx(smash.v.length()*3.6,300.),"lean changed launch speed")
 				check(angle>pitch and angle<0.,"rear smash did not flatten")
 				for shot in [clear,smash]:
 					while not (shot.landed or shot.hit_net) and shot.elapsed<5.: shot.step()
@@ -149,7 +149,7 @@ func check_swing_time():
 			check(g.rally==0 and feed.landed,"late swing rescued a landed shuttle")
 			continue
 		check(g.rally==1 and feed.elapsed>=ready and g.start==feed.p,"strike before swing or away from shuttle")
-		check(g.players[0].struck_kind==F.CLEAR and is_equal_approx(g.launch,158.4),"timing changed power")
+		check(g.players[0].struck_kind==F.CLEAR and is_equal_approx(g.launch,F.launch_speed(F.CLEAR,.5)*3.6),"timing changed power")
 		check(preview.is_equal_approx(g.ball.v),"timed return differs from preview")
 		if wait==0.:
 			early=g.start

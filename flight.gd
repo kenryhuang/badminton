@@ -3,7 +3,7 @@ const Court=preload("res://court.gd")
 ## SI units. The same midpoint scheme drives actual play, interception and tests.
 const DT := 1.0/240
 # Quadratic drag (1/m). Without gravity speed falls as v0 * exp(-K * distance).
-const K := 0.22
+const K := 0.245
 const GRAV := Vector3(0,-9.81,0)
 const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","劈吊","平高球","高发球","短发球"]
 enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SLICE, FLAT_CLEAR, SERVE, SHORT }
@@ -15,19 +15,19 @@ const DRIVE_CONTACT:=.12
 const DRIVE_CLEARANCE:=.08
 const BLOCK_CLEARANCE:=.15
 const DATA := [
-	[90.,100.,158.4,240.,16.],     # clear
-	[50.4,60.48,100.8,129.6,23.],  # drop
-	[80.,100.,180.,270.,18.],      # drive
+	[90.,100.,196.,305.,16.],     # clear
+	[54.,65.,94.,124.,23.],  # drop
+	[80.,100.,185.,265.,18.],      # drive
 	[80.,100.,300.,MAX_KMH,18.],   # smash
-	[54.,64.8,108.,175.,21.],      # lift
-	[16.56,18.288,25.2,36.,36.],   # net
-	[19.8,22.32,32.4,46.8,57.],    # cross
-	[72.,100.,200.,300.,35.],      # kill
-	[28.8,33.84,54.,93.6,26.],     # block
-	[56.,61.4,86.,134.,24.],     # slice at a 4.5 m contact depth
-	[90.,100.,140.,208.,16.],     # attacking clear
-	[90.,100.,144.,210.,21.],      # high serve
-	[32.4,35.64,48.6,64.8,32.]     # short serve
+	[52.,64.,108.,175.,28.],      # lift
+	[15.,18.,26.4,37.,36.],   # net
+	[17.,20.,29.,48.,57.],    # cross
+	[72.,100.,190.,290.,35.],      # kill
+	[28.,33.,50.,92.,26.],     # block
+	[62.,69.,96.,150.,24.],     # slice at a 4.5 m contact depth
+	[90.,100.,176.,260.,16.],     # attacking clear
+	[90.,100.,164.,230.,21.],      # high serve
+	[33.,38.,52.,68.,32.]     # short serve
 ]
 var p := Vector3.ZERO
 var v := Vector3.ZERO
@@ -90,7 +90,11 @@ static func launch_speed(kind:int,power:float,contact_z:=4.5)->float:
 	var t:=clampf(power,0.,1.)
 	var kmh:float
 	if t<=.1: kmh=lerpf(row[0],row[1],t/.1)
-	elif t<=.5: kmh=lerpf(row[1],row[2],(t-.1)/.4)
+	elif t<=.5:
+		# A short overhead swing must still reach the rear court.
+		var f:=(t-.1)/.4
+		if kind==CLEAR: f+=.58*f*(1.-f)
+		kmh=lerpf(row[1],row[2],f)
 	else: kmh=lerpf(row[2],row[3],(t-.5)/.5)
 	# Compensate for drag on the way to the tape. Midcourt requires a
 	# shorter cut than the back line at the same requested pressure.
@@ -138,10 +142,10 @@ static func quick_j_speed(origin:Vector3,kind:int,power:float,base:float)->float
 	var lift:=kind==LIFT
 	var tap:float
 	if lift:
-		var steep:=maxf(0.,elevation(origin,LIFT,0.)-59.)
-		tap=104.*exp(.375*(z-1.)-.045*height+.065*steep)
+		var steep:=maxf(0.,elevation(origin,LIFT,0.)-53.)
+		tap=96.*exp(.36*(z-1.)-.045*height+.065*steep)
 	else:
-		tap=93.5*exp(.221*(z-3.1)-.069*height)
+		tap=106.*exp(.245*(z-3.1)-.069*height)
 	var full:=launch_speed(kind,1.)
 	tap=minf(tap/3.6,.92*full)
 	# Keep fine control from 60 to 180 ms, then blend up to the
@@ -164,7 +168,7 @@ static func short_return_speed(origin:Vector3,kind:int,steer:float,power:float,s
 	var minimum:=sqrt(2.*drop_factor(span)*(span+rise))/span
 	# The longer arc of a deep block loses more speed than the straight
 	# chord estimate. Keep a small positive charge slope on low contacts.
-	var soft:=minimum*(1.075+.10*power+.34*smoothstep(2.8,7.,distance))
+	var soft:=minimum*(1.075+.10*power+.34*smoothstep(2.5,7.,distance))
 	if kind==NET:
 		# Reserve a small amount of depth control even on a long press.
 		speed=minf(speed,6.2+1.8*power)
@@ -262,7 +266,7 @@ static func drive_pitch(origin:Vector3,yaw:float,speed:float)->float:
 	var rise:=tape(net_x)+DRIVE_CLEARANCE-origin.y
 	# Correct for the horizontal component of speed on a low, soft drive.
 	var slope:=(rise+drop)/distance
-	return clampf(rad_to_deg(atan2(rise+drop*(1.+slope*slope),distance)),-12.,10.)
+	return clampf(rad_to_deg(atan2(rise+drop*(1.+slope*slope),distance)),-12.,12.)
 
 # W flattens a high arc or eases a downward stroke. S does the opposite.
 static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,speed:=0.)->float:
@@ -272,11 +276,11 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,sp
 	var scoop:=rad_to_deg(atan2(1.63-origin.y,z))
 	match kind:
 		# Higher arcs keep clears, lifts and long serves inside the baseline.
-		CLEAR: return 48.-d*(28. if d>0 else 13.)
-		FLAT_CLEAR: return 32.-d*(13. if d>0 else 16.)
-		LIFT: return clampf(maxf(59.,scoop+7.)-d*12.,28.,83.)
-		SERVE: return 51.-d*14.
-		SHORT: return 19.+d*6.
+		CLEAR: return 46.5-d*(26.5 if d>0 else 15.)
+		FLAT_CLEAR: return 31.-d*(12. if d>0 else 16.)
+		LIFT: return clampf(maxf(53.,scoop+7.)-d*(24. if d>0. else 14.),28.,83.)
+		SERVE: return 48.-d*14.
+		SHORT: return 19.5+d*6.
 		DRIVE: return drive_pitch(origin,yaw,speed if speed>0. else launch_speed(DRIVE,.5))+d*3.
 		DROP:
 			# A rear-court slice needs a shallower launch than a midcourt one.
@@ -286,12 +290,12 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,sp
 		SMASH:
 			# From the back line a standing stroke has less downward range.
 			var rear:=smoothstep(4.65,5.95,z)
-			var base:=.84 if jump else .81-.16*rear
-			var deep:=.47 if jump else .63-.10*rear
-			var steep:=.89 if jump else .84-.16*rear
+			var base:=.83-.19*rear if jump else .78-.20*rear
+			var deep:=.47 if jump else .54-.10*rear
+			var steep:=.89 if jump else .81-.19*rear
 			return -attack*lerpf(base,deep if d>0 else steep,absf(d))
-		KILL: return -attack*clampf(.73-d*(.32 if jump else .21),.28,.94)
-		BLOCK: return clampf(scoop+3.+d*7.,-8.,78.)
+		KILL: return -attack*clampf(.77-d*(.32 if jump else .21),.28,.94)
+		BLOCK: return clampf(scoop+4.+d*7.,-8.,78.)
 		NET,CROSS: return clampf(scoop+(9. if kind==NET else 7.)+z*4.+d*8.,-12.,80.)
 	return 0.
 
@@ -320,8 +324,8 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		var upright:=angle+11.*lateral-2.*forward
 		# As the body leans back it gets harder to drive a low, deep clear.
 		if kind==FLAT_CLEAR:
-			return lerpf(upright,46.+.60*(angle-32.),rear_reach(offset.y))
-		return lerpf(upright,62.+.60*(angle-48.),rear_reach(offset.y))
+			return lerpf(upright,46.+.60*(angle-31.),rear_reach(offset.y))
+		return lerpf(upright,62.+.60*(angle-46.5),rear_reach(offset.y))
 	var open_face:=maxf(smoothstep(0.,1.25,offset.y),lateral)
 	match kind:
 		DROP,KILL: return angle*(1.-.55*open_face+.10*forward)
@@ -357,6 +361,10 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 	if kind in [SMASH,KILL]: pitch=atan(tan(pitch)*cos(yaw))
 	# A tapped rear attack can lose most of its speed before reaching the
 	# net. Open the face only as far as needed at the actual launch speed.
+	if kind==DROP and speed>0. and absf(origin.z)>4.5:
+		# Open the face from midcourt to the rear. Keep uncharged taps fallible.
+		var safe:=deg_to_rad(net_pitch(origin,yaw,speed,.14+.12*clampf(depth,-1.,1.)))
+		pitch=lerpf(pitch,maxf(pitch,safe),smoothstep(4.5,4.8,absf(origin.z))*smoothstep(0.,.10,charge))
 	if rear_jump and jump and speed>0. and kind in [SMASH,DROP]:
 		var margin:=(.095 if kind==SMASH else .145)+.065*clampf(depth,-1.,1.)
 		pitch=maxf(pitch,deg_to_rad(net_pitch(origin,yaw,speed,margin)))

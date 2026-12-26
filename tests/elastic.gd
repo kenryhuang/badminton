@@ -31,7 +31,7 @@ func receive(s:int,z:float,radius:float,dt:float)->float:
 	if z==2.16: start.x=s*.27
 	player.position=start
 	player.pose(0.)
-	game.ball=F.shot(Vector3(s*1.42,1.13,-1.26),F.NET,-1,s*.18,0,.34)
+	game.ball=F.shot(Vector3(s*1.42,1.13,-1.26),F.NET,-1,s*.18,0,.35 if z==2.16 else .34)
 	game.plan()
 	game.begin_charge(1)
 	game.charging=false

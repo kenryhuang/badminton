@@ -24,7 +24,7 @@ func feed(depth:float,x:=.45,kind:=F.CLEAR):
 	g.players[0].position=Vector3(0,0,3.65)
 	var p:=Vector3(.15,2.42,-4.5)
 	# Deterministic feeds specified by launch inputs, with approximate depths.
-	var force:float=.38 if kind==F.DROP else (.1667 if depth<5. else (.5 if depth<6. else .81))
+	var force:float=.38 if kind==F.DROP else (.185 if depth<5. else (.5 if depth<6. else .81))
 	g.ball=F.shot(p,kind,-1,.11 if x>0 else -.29,0,force)
 	g.plan()
 
@@ -266,7 +266,7 @@ func check_smash_window():
 		g.reset()
 		g.phase=g.PLAY
 		g.receiver=0
-		g.ball=F.new(Vector3(.47,2.4,-2.),Vector3(0,4.4 if low_feed else 6.,8.))
+		g.ball=F.new(Vector3(.47,2.4,-2.),Vector3(0,4.4 if low_feed else 6.25,8. if low_feed else 8.6))
 		g.plan()
 		a.position=Vector3(0,0,g.landing.z+.1)
 		g.plan()

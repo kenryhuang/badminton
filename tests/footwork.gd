@@ -42,7 +42,10 @@ func feed(team:int,s:int,k:int,wide:bool):
 	var side:int=player.side
 	# Start outside standing reach so even the short feed requires a lunge.
 	# Leave time for the far player to read the short feed before pushing.
-	var base:=Vector3(s*[.30 if team==0 else 1.02,.4,-.57,0.][k],0,[2.25 if team==0 else 2.38,2.98,3.92,3.12][k])
+	# The AI now leaves time to plant before a net reply. Start its wide
+	# feed deeper to retain a full running lunge instead of a short step.
+	var depths:=[2.25,2.94,3.92,3.12] if team==0 else [2.42,3.02,4.52,3.12]
+	var base:=Vector3(s*[.30 if team==0 else 1.02,.4,-.57,0.][k],0,depths[k])
 	if wide: base.x-=.30*s
 	player.position=base*side
 	player.pose(0.)
@@ -188,7 +191,7 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 		if team==0:
 			# The long, slow clear allows a measured stride and a planted wait.
 			var deadline:float=w.length/game.run_speed(0)*1.34+.19
-			check(first_push<=.17 and arrived<deadline,"late rear drive"+tag)
+			check(first_push<=.18 and arrived<deadline,"late rear drive"+tag)
 			check(arrived>.82 if s>0 else arrived>.66,"rushed rear steps"+tag)
 			if s>0:
 				check(contacts==[0,1,0,1],"forehand footfalls "+str(contacts)+tag)

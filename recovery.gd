@@ -92,8 +92,8 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false):
 	var rate:=distance/maxf(remaining-.18,.15)
 	if carry: speed=previous_speed
 	elif walking: speed=clampf(rate,.30*limit,.45*limit)
-	elif quick_chasse: speed=clampf(rate,.75*limit,.85*limit)
-	else: speed=clampf(rate,.49*limit,.62*limit)
+	elif quick_chasse: speed=clampf(rate,.72*limit,.82*limit)
+	else: speed=clampf(rate,.48*limit,.60*limit)
 	var hz:float=minf(a.max_step_hz,3.45) if walking else a.max_step_hz*a.chasse_frequency
 	if not carry and not walking and not quick_chasse and span>.66: hz*=.82
 	speed=minf(speed,maxf(.52,span)*hz*.5)
