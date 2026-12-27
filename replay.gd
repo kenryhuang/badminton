@@ -1,10 +1,8 @@
 extends RefCounted
-## Visual snapshots only. Playback never advances the shuttle, AI, RNG or score.
+## Recorded poses and contact timings. Playback never advances the shuttle, AI, RNG or score.
 const RATE:=.25
-const LEAD_IN:=.55
 const HOLD:=.65
-const MAX_HITS:=6
-const LIMIT:=2400
+const COMPACT_BATCH:=2400
 
 class Pose:
 	var position:Vector3
@@ -42,6 +40,17 @@ class Pose:
 		a.shape.follow(true,lerpf(dive_mix,other.dive_mix,t),cross,lerpf(elbow_hold,other.elbow_hold,t),
 				activation.lerp(other.activation,t))
 
+class Timing:
+	var start:float
+	var total:float
+
+	func _init(stamp:float,seconds:float):
+		start=stamp
+		total=seconds
+
+	func remaining(stamp:float)->float:
+		return clampf(start+total-stamp,0.,total)
+
 class Frame:
 	var time:float
 	var point:Vector3
@@ -51,6 +60,9 @@ class Frame:
 	var volume_db:=0.0
 	var shot:=""
 	var player:=false
+	# On contact, the hitter starts settling while the receiver reads the shot.
+	var balance:Timing
+	var reaction:Timing
 
 	func _init(game,stamp:float):
 		time=stamp
@@ -74,10 +86,20 @@ var velocity:=Vector3.ZERO
 var point:=Vector3.ZERO
 var sound_cursor:=0
 var markers:Array[int]=[]
+var compacted:=0
+var hit_count:=0
+var balance:Array[Timing]=[null,null]
+var reaction:Array[Timing]=[null,null]
+var point_end:=INF
 
 func clear():
 	frames.clear()
 	markers.clear()
+	compacted=0
+	hit_count=0
+	balance.fill(null)
+	reaction.fill(null)
+	point_end=INF
 	saved=null
 	active=false
 	paused=false
@@ -87,39 +109,34 @@ func clear():
 func available()->bool:
 	return not markers.is_empty() and frames.size()>1 and frames.back().time>frames.front().time
 
-# Discard the oldest strike, keeping up to half a second of approach
-# before the next. A rapid exchange must never show a seventh contact.
-func trim_oldest():
-	var first:int=markers.pop_front()+1
-	var start:=frames[markers[0]].time-LEAD_IN
-	while first<markers[0] and frames[first].time<start: first+=1
-	frames=frames.slice(first)
-	for i in markers.size(): markers[i]-=first
-
-# Thin the flight between strokes, never the drop, swing or turnover.
-# Keep the newest windup too, since the next hit may be one tick away.
+# Process each batch once, in place. Keep the entire point, with at least
+# 60 Hz between swings and every captured pose from -190 to +75 ms.
 func compact():
-	var kept:Array[Frame]=[]
-	var hit:=0
-	var through:=-INF
-	for i in frames.size():
+	var write:=compacted
+	var hit:=markers.bsearch(compacted)
+	var through:=frames[markers[hit-1]].time+.075 if hit>0 else -INF
+	for i in range(compacted,frames.size()):
 		if hit<markers.size() and markers[hit]==i:
-			markers[hit]=kept.size()
+			markers[hit]=write
 			hit+=1
 			through=frames[i].time+.075
-		elif i%2 and frames[i].time>through:
+		elif write>0 and i+1<frames.size() and frames[i].time>through and frames[i].time<point_end:
+			# The next hit could be just one tick beyond this batch.
 			var next:float=frames[markers[hit]].time if hit<markers.size() else frames.back().time
-			if frames[i].time<next-.19: continue
-		kept.append(frames[i])
-	frames=kept
+			if frames[i].time<next-.19 and frames[i+1].time-frames[write-1].time<=1./60.+.000001:
+				continue
+		frames[write]=frames[i]
+		write+=1
+	frames.resize(write)
+	compacted=write
 
 func capture(game,dt:float,hit:bool):
 	if not frames.is_empty():
 		recorded+=dt
 		# Slow motion adds wall ticks without extending the rally.
 		if not hit and game.phase!=game.OVER and recorded-frames.back().time<1./240.-.000001: return
-	if hit and markers.size()==MAX_HITS: trim_oldest()
-	if frames.size()>=LIMIT: compact()
+	if frames.size()-compacted>=COMPACT_BATCH: compact()
+	if game.phase==game.OVER: point_end=minf(point_end,recorded)
 	var frame:=Frame.new(game,recorded)
 	if hit:
 		markers.append(frames.size())
@@ -127,6 +144,11 @@ func capture(game,dt:float,hit:bool):
 		frame.shot=game.last
 		frame.clip=game.last_impact
 		frame.volume_db=game.last_impact_db
+		var hitter=game.players[1-game.receiver]
+		var settle:float=hitter.footwork.push_at()
+		if hitter.dive!=null: settle=maxf(settle,hitter.dive.RECOVERY)
+		frame.balance=Timing.new(recorded,settle)
+		if game.reading_return: frame.reaction=Timing.new(recorded,game.reaction)
 	frames.append(frame)
 
 func begin(game):
@@ -211,9 +233,18 @@ func show_frame(game,stamp:float):
 	point=a.point.lerp(b.point,t)
 	# A contact reverses the velocity instantaneously.
 	velocity=a.velocity if b.clip>=0 else a.velocity.lerp(b.velocity,t)
-	var count:=markers.bsearch(cursor,false)
-	if count>0:
-		var hit:=frames[markers[count-1]]
+	hit_count=markers.bsearch(cursor,false)
+	# Singles alternate sides. Rebuild both clocks from at most two hits
+	# so rewinding never leaks the next stroke's data into an earlier pose.
+	balance.fill(null)
+	reaction.fill(null)
+	for i in range(maxi(0,hit_count-2),hit_count):
+		var contact:=frames[markers[i]]
+		var side:=0 if contact.player else 1
+		balance[side]=contact.balance
+		reaction[1-side]=contact.reaction
+	if hit_count>0:
+		var hit:=frames[markers[hit_count-1]]
 		shot=hit.shot
 		player=hit.player
 		initial_speed=hit.velocity.length()*3.6

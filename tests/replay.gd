@@ -53,6 +53,10 @@ func review_controls():
 	var sounds:int=g.events.size()
 	click(720,710)
 	check(r.paused,"mouse pause")
+	var button:Vector2=g.arena.view_button_rect(g).get_center()
+	click(button.x,button.y)
+	check(g.arena.replay_view.mode==g.arena.OVERHEAD and r.paused,"replay camera button")
+	tap(KEY_HOME)
 	tap(KEY_U)
 	click(720,710)
 	check(r.paused,"hidden replay button handled click")
@@ -121,6 +125,7 @@ func check_swing_frames(r):
 	var tail=copy.frames.slice(-12)
 	copy.compact()
 	check(copy.frames.slice(-12)==tail,"lost pending racket drop during compaction")
+	copy=g.Replay.new()
 	copy.frames=r.frames.duplicate()
 	copy.markers=r.markers.duplicate()
 	var hit:int=r.markers.back()
@@ -138,6 +143,9 @@ func long_rally():
 	var r=g.replay
 	var hits:=[]
 	var points:=[]
+	var reads:=[]
+	var recoveries:=[]
+	var ticks:=0
 	var dt:=F.DT
 	tap(KEY_SPACE)
 	for i in 12000:
@@ -147,31 +155,55 @@ func long_rally():
 			g.power=.50
 		var before:int=g.rally
 		g.tick(dt,dt)
+		ticks+=1
 		if g.rally>before:
 			hits.append(g.last_impact)
 			points.append(g.ball.p)
+			reads.append(g.reaction)
+			recoveries.append(g.players[1-g.receiver].footwork.push_at())
 	check(g.phase==g.OVER and g.winner==1 and hits.size()>6,"expected a long rally won by the opponent")
 	if hits.size()<=6: return
 	g.events.clear()
 	tap(KEY_R)
-	check(r.active and r.markers.size()==6 and r.frames.size()<=r.LIMIT,"last three exchanges")
-	if not r.active or r.markers.size()!=6: return
+	check(r.active and r.markers.size()==hits.size(),"missing contacts in complete rally")
+	if not r.active or r.markers.size()!=hits.size(): return
 	var first:float=r.frames[0].time
-	check(r.frames[r.markers[0]].time-first<=r.LEAD_IN+.001,"kept earlier strokes")
-	for i in 6:
+	check(first==0. and r.markers[0]>0 and is_equal_approx(r.duration,(ticks-1)*dt),"truncated serve or finish")
+	check(r.compacted>0 and r.frames.size()<ticks,"long recording did not compact")
+	for i in range(1,r.frames.size()):
+		var gap:float=r.frames[i].time-r.frames[i-1].time
+		check(gap>0. and gap<=1./60.+.000001,"gap in compressed rally")
+	for i in hits.size():
 		var frame=r.frames[r.markers[i]]
-		check(frame.point==points[-6+i] and frame.clip==hits[-6+i],"wrong recorded hit "+str(i))
-		check(frame.player==((hits.size()-6+i)%2==0),"wrong recorded hitter")
+		check(frame.point==points[i] and frame.clip==hits[i],"wrong recorded hit "+str(i))
+		check(frame.player==(i%2==0),"wrong recorded hitter")
 		g._process((frame.time-first-r.time)/r.RATE+.000001)
 		check(r.point.distance_to(frame.point)<.001 and r.player==frame.player,"lost contact in replay")
-		check(g.events==hits.slice(-6,hits.size()-5+i),"missing or duplicate replay cue")
-	tap(KEY_ENTER)
+		check(g.events==hits.slice(0,i+1),"missing or duplicate replay cue")
+		var hitter:=i%2
+		check(r.hit_count==i+1 and r.balance[hitter].total==recoveries[i],"wrong hitter recovery")
+		check(r.reaction[1-hitter].total==reads[i],"wrong receiver read")
+		if i>0:
+			check(r.balance[1-hitter].total==recoveries[i-1] and r.reaction[hitter].total==reads[i-1],"lost previous timing")
+		g._process(.05/r.RATE)
+		check(absf(r.reaction[1-hitter].remaining(r.time)-(reads[i]-.05))<.00001,"reaction countdown")
+		check(absf(r.balance[hitter].remaining(r.time)-(recoveries[i]-.05))<.00001,"balance countdown")
+	r.seek_frame(g,r.markers[0])
+	check(r.hit_count==1 and not r.balance[1] and not r.reaction[0],"future timing leaked at serve")
+	check(r.balance[0].total==recoveries[0] and r.reaction[1].total==reads[0],"rewind to serve")
+	r.seek_frame(g,r.markers[1]-1)
+	check(r.reaction[1].remaining(r.time)==0. and r.balance[0].remaining(r.time)==0.,"completed timers")
+	tap(KEY_RIGHT)
+	check(r.hit_count==2 and r.reaction[0].total==reads[1],"frame step over contact")
+	tap(KEY_LEFT)
+	check(r.hit_count==1 and not r.reaction[0],"frame step back before contact")
 	tap(KEY_R)
 	check(r.active and not r.paused and r.time==0.,"restart a paused replay")
+	check(r.hit_count==0 and r.balance==[null,null] and r.reaction==[null,null],"pre-serve timing leaked")
 	click(720,760)
-	check(r.paused and absf(r.time-r.duration*.5)<.025,"seek in trimmed rally")
+	check(r.paused and absf(r.time-r.duration*.5)<.025,"seek in full rally")
 	click(60,760)
-	check(r.cursor==0 and r.time==0. and r.point==r.frames[0].point,"trimmed start offset")
+	check(r.cursor==0 and r.time==0. and r.point==r.frames[0].point,"serve start offset")
 	tap(KEY_ESCAPE)
 	check(not r.active and not r.paused and not g.pause,"exit a paused replay")
 
@@ -309,6 +341,7 @@ func run():
 	var serve_db:float=g.sounds[serve_hit.clip].volume_db
 	g.sounds[serve_hit.clip].volume_db=0.
 	g._process(r.duration/r.RATE+.01)
+	check(r.balance[1]!=null and r.reaction[0]!=null and not r.balance[0] and not r.reaction[1],"opponent serve timings reversed")
 	check(serve_db < -12. and is_equal_approx(g.sounds[serve_hit.clip].volume_db,serve_db),"soft serve replay volume")
 	tap(KEY_SPACE)
 	g.reset()

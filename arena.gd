@@ -66,11 +66,15 @@ func view_label(g)->String:
 		return "步伐近景" if g.split_camera==1 else "步伐俯视"
 	return VIEW_NAMES[v.mode]
 
+func view_button_rect(g)->Rect2:
+	# Leave the far player's feet visible in the sideline replay.
+	return Rect2(1274,551,136,44) if g.replay.active else VIEW_BUTTON
+
 func camera_input(g,e:InputEvent)->bool:
 	var v:=current_view(g)
 	var press:bool=e is InputEventKey and e.pressed and not e.echo
 	var click:bool=e is InputEventMouseButton and e.pressed
-	if (press and e.keycode in [KEY_C,KEY_HOME]) or (click and e.button_index==MOUSE_BUTTON_LEFT and not g.panels_hidden() and VIEW_BUTTON.has_point(e.position)):
+	if (press and e.keycode in [KEY_C,KEY_HOME]) or (click and e.button_index==MOUSE_BUTTON_LEFT and not g.panels_hidden() and view_button_rect(g).has_point(e.position)):
 		if v==close_view:
 			g.pose_view=0
 			g.split_camera=0

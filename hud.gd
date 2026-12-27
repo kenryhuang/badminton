@@ -50,7 +50,7 @@ func stripe(x:float,y:float,c:Color):
 		draw_colored_polygon([p,p+Vector2(5,0),p+Vector2(12,-18),p+Vector2(7,-18)],c)
 
 func view_button():
-	var rect:Rect2=game.arena.VIEW_BUTTON
+	var rect:Rect2=game.arena.view_button_rect(game)
 	var p:=rect.position
 	panel(p.x,p.y,rect.size.x,rect.size.y,Color("133250"),8)
 	small_key(p.x+12,p.y+12,"C",true)
@@ -354,8 +354,8 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 		panel(520,250,400,177 if can_watch else 129,INK,16)
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
 		if can_watch:
-			key(605,327,"R",true,38)
-			txt(660,349,"回放最后 %d 拍"%g.replay.markers.size(),21,WHITE)
+			key(597,327,"R",true,38)
+			txt(649,349,"完整回放  ·  %d 拍"%g.replay.markers.size(),21,WHITE)
 		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
 
 func cadence_text(w)->String:
@@ -994,10 +994,16 @@ func replay_marker_x(index:int)->float:
 func replay_seek(x:float,snap:bool):
 	var r=game.replay
 	if snap and x>REPLAY_TRACK.position.x and x<REPLAY_TRACK.end.x:
+		var nearest:=-1
+		var distance:=INF
 		for index in r.markers:
-			if absf(x-replay_marker_x(index))<=7.:
-				r.seek_frame(game,index)
-				return
+			var gap:=absf(x-replay_marker_x(index))
+			if gap<distance:
+				distance=gap
+				nearest=index
+		if distance<=7.:
+			r.seek_frame(game,nearest)
+			return
 	r.seek_fraction(game,(x-REPLAY_TRACK.position.x)/REPLAY_TRACK.size.x)
 
 func replay_pointer(event:InputEvent)->bool:
@@ -1068,6 +1074,33 @@ func draw_replay_controls():
 	draw_circle(here,11,INK)
 	draw_circle(here,9,LIME if r.scrubbing else WHITE)
 
+func replay_timing(x:int,y:int,label:String,clock,stamp:float,color:Color,complete:String):
+	txt(x,y,label,17,PALE)
+	panel(x,y+10,310,4,Color("314968"),2)
+	if clock==null:
+		txt(x+155,y,"—",19,PALE,true,true)
+		return
+	var left:float=clock.remaining(stamp)
+	var progress:float=1.-left/clock.total
+	if progress>0.: panel(x,y+10,310*progress,4,color,2)
+	txt(x+155,y,"%d ms"%roundi(clock.total*1000.),20,WHITE,true,true)
+	var status:=complete if left<.000001 else "剩 %d ms"%maxi(1,roundi(left*1000.))
+	txt(x+267,y,status,16,color if left>=.000001 else PALE,false,true)
+
+func replay_player(side:int,x:int):
+	var r=game.replay
+	var color:=CYAN if side==0 else RED
+	var stamp:float=minf(r.time,r.duration)
+	panel(x,26,350,148,NAVY,12)
+	stripe(x+20,61,color)
+	txt(x+57,61,"我方" if side==0 else "对方",22,color)
+	var role:="击球" if r.player==(side==0) else "接球"
+	if r.hit_count==0: role="准备"
+	elif stamp>=r.point_end: role="得分" if game.winner==side else "失分"
+	txt(x+287,60,role,17,WHITE,false,true)
+	replay_timing(x+20,99,"重心回稳",r.balance[side],stamp,color,"已回稳")
+	replay_timing(x+20,143,"读球反应",r.reaction[side],minf(stamp,r.point_end),color,"已读球")
+
 func draw_replay():
 	var r=game.replay
 	var cam:Camera3D=game.arena.cam
@@ -1089,28 +1122,24 @@ func draw_replay():
 	if game.panels_hidden():
 		draw_score()
 		return
-	panel(36,30,289,64,NAVY,10)
-	stripe(56,71,LIME)
-	txt(101,71,"本分回放",25,WHITE)
-	if r.paused: txt(222,71,"已暂停",23,LIME)
-	else: txt(228,71,"%.2f×"%r.RATE,25,LIME,true)
-	panel(562,30,316,64,NAVY,10)
-	txt(591,70,"玩家",21,CYAN)
-	txt(720,72,"%d    :    %d"%game.scores,29,WHITE,true,true)
-	txt(804,70,"对手",21,RED)
-	panel(1111,30,293,64,NAVY,10)
-	txt(1133,69,"实时球速" if r.time<r.duration else "末速",18,PALE)
-	txt(1280,72,"%03d"%roundi(r.velocity.length()*3.6),32,WHITE,true,true)
-	txt(1330,69,"km/h",18,CYAN,true)
+	replay_player(0,36)
+	replay_player(1,1054)
+	panel(506,26,428,92,NAVY,12)
+	txt(530,62,"完整回放",20,WHITE)
+	txt(720,64,"%d    :    %d"%game.scores,29,WHITE,true,true)
+	txt(867,62,"已暂停" if r.paused else "%.2f×"%r.RATE,20,LIME,false,true)
+	txt(530,98,"第 %d / %d 拍"%[r.hit_count,r.markers.size()] if r.hit_count else "发球准备",17,PALE)
+	txt(805,98,"球速" if r.time<r.duration else "末速",16,PALE,false,true)
+	txt(874,98,"%d km/h"%roundi(r.velocity.length()*3.6),18,WHITE,true,true)
 	panel(36,674,1368,113,NAVY,12)
 	txt(60,706,"%.3f / %.3f s"%[minf(r.time,r.duration),r.duration],20,WHITE,true)
 	txt(60,732,"第 %d / %d 帧"%[r.cursor+1,r.frames.size()],16,PALE)
 	var done:bool=r.time>=r.duration
 	if done:
-		txt(265,706,"玩家得分" if game.winner==0 else "对手得分",19,LIME if game.winner==0 else RED)
+		txt(265,706,"我方得分" if game.winner==0 else "对方得分",19,LIME if game.winner==0 else RED)
 		txt(265,732,game.result,16,PALE)
 	elif r.shot!="":
-		txt(265,706,"玩家" if r.player else "对手",19,CYAN if r.player else RED)
+		txt(265,706,"我方" if r.player else "对方",19,CYAN if r.player else RED)
 		txt(315,706,r.shot,19)
 		txt(265,732,"初速  %.0f km/h"%r.initial_speed,16,PALE)
 	else:
@@ -1160,5 +1189,5 @@ func event_break():
 		var change:bool=not rest or d.sets.size()==2
 		hint=("交换场地   ·   " if change else "")+"休息 %d 秒   ·   空格继续"%ceili(g.rest_clock)
 	txt(720,437,hint,21,WHITE,false,true)
-	if g.replay.available(): txt(720,495,"R   回放最后 %d 拍"%g.replay.markers.size(),18,PALE,false,true)
+	if g.replay.available(): txt(720,495,"R   完整回放  ·  %d 拍"%g.replay.markers.size(),18,PALE,false,true)
 	else: txt(720,495,g.result,18,PALE,false,true)
