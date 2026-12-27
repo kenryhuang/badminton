@@ -56,7 +56,7 @@ func take(delta:Vector3,slot:int,kind:=F.CLEAR,steer:=0.):
 	check(absf(a.grip_position.distance_to(a.elbow_position)-.345)<.001,"forearm")
 	if absf(delta.x)<.01 and slot in [1,F.HIGH_CLEAR_SLOT] and kind==F.CLEAR:
 		var high:=slot==F.HIGH_CLEAR_SLOT
-		check(a.struck_kind==(F.CLEAR if high else F.FLAT_CLEAR),"clear selection changed")
+		check(a.struck_kind==(F.HIGH_LIFT if high else F.FLAT_CLEAR),"low reach selected wrong clear")
 		var lean:float=a.rig.get_bone_global_pose(a.bones["Chest"]).basis.y.z
 		print("z %.2f offset "%delta.z,g.start-base," pitch %.2f lean %.2f"%[g.pitch,lean])
 		if delta.z>1.25:

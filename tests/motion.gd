@@ -430,7 +430,7 @@ func run_test():
 		for h in [1,-1]:
 			for shot in F.DATA.size():
 				if shot>=F.SERVE and h<0: continue
-				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,2.36,2.42,1.09,1.09][shot]
+				var height:float=[2.42,2.19,1.37,2.38,.89,1.02,.91,2.13,1.23,2.36,2.42,1.62,.89,1.09,1.09][shot]
 				var point:=Vector3(h*.47,height,-.51 if height>1.8 else -.92)
 				if shot>=F.SERVE: point=Vector3(.206,1.09,-.575)
 				var world:Vector3=player.to_global(point)

@@ -2231,7 +2231,7 @@ func gather_net(t:float,shot:int):
 	var span:=maxf(.12,push_at()-sole)
 	var phase:=clampf((t-sole)/span,0.,1.)
 	var fast:=shot in [F.KILL,F.DRIVE,F.BLOCK]
-	var deep:=shot==F.LIFT
+	var deep:=shot in [F.LIFT,F.HIGH_LIFT]
 	var turn:=smoothstep(.10,.67,-reach.x)
 	var take:=.53 if fast else (.72 if deep else .63)
 	var follow:=smoothstep(0.,take,phase)

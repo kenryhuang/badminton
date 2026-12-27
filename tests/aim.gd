@@ -125,7 +125,6 @@ func check_rear_contact():
 func check_swing_time():
 	# Use the same clear at half power to isolate swing timing.
 	var early:=Vector3.ZERO
-	var pitch:=0.
 	for wait in [0.,2.1,2.4]:
 		g.server=1
 		g.reset()
@@ -152,13 +151,13 @@ func check_swing_time():
 			check(g.rally==0 and feed.landed,"late swing rescued a landed shuttle")
 			continue
 		check(g.rally==1 and feed.elapsed>=ready and g.start==feed.p,"strike before swing or away from shuttle")
-		check(g.players[0].struck_kind==F.CLEAR and is_equal_approx(g.launch,F.launch_speed(F.CLEAR,.5)*3.6),"timing changed power")
+		var high_kind:=F.CLEAR if wait==0. else F.HIGH_LIFT
+		check(g.players[0].struck_kind==high_kind and is_equal_approx(g.launch,F.launch_speed(high_kind,.5)*3.6),"wrong high shot or launch power")
 		check(preview.is_equal_approx(g.ball.v),"timed return differs from preview")
 		if wait==0.:
 			early=g.start
-			pitch=g.pitch
 		else:
-			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>pitch,"late contact did not follow the falling shuttle")
+			check(g.start.y<early.y-.3 and g.start.z>early.z and g.pitch>=46.5,"late low contact did not lift high")
 
 func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.,charge:=.62)->Dictionary:
 	g.split_only=mode!=0
@@ -260,38 +259,65 @@ func check_short_j():
 				last=speed
 				if z>=3.65 or q==1.:
 					check(is_equal_approx(speed,F.launch_speed(kind,q)),"rear or maximum J speed changed")
-	# Run the actual input and impact path on both sides of the lift boundary.
-	for feed in [F.DROP,F.DRIVE]:
+	# Exercise actual key presses and compare the preview to the live stroke.
+	for trial in [[F.DROP,.0,F.LIFT],[F.DRIVE,.14,F.LIFT],[F.DROP,.46,F.PUSH],[F.DROP,.0,F.HIGH_LIFT]]:
+		var feed:int=trial[0]
+		var high:bool=trial[2]==F.HIGH_LIFT
 		for side in [-1,1]:
 			g.reset()
 			g.assist=false
 			g.receiver=0
 			g.phase=g.PLAY
 			a.serving=false
-			a.position=Vector3(-1.65*side,0.,3.70)
+			a.position=Vector3((-.55 if trial[2]==F.PUSH else -1.65)*side,0.,3.70)
 			a.pose(0.)
-			if feed==F.DROP:
+			if trial[1]==0.:
 				g.ball=F.shot(Vector3(0.,2.42,-4.5),feed,-1,0.,0.,.60)
 			else:
 				var source:=Vector3(.2,1.4,-1.6)
-				var v:=preload("res://multiball.gd").arc(source,Vector3(0.,.02,3.65),.14)
+				var v:=preload("res://multiball.gd").arc(source,Vector3(0.,.02,3.65),trial[1])
 				g.ball=F.new(source,v)
 			g.plan(feed)
 			Receive.read_ball(g)
 			if not g.close_ball: tap(KEY_W)
-			key(KEY_J)
+			key(KEY_J,true,high)
 			for i in 14: g.tick(F.DT,F.DT)
-			key(KEY_J,false)
+			key(KEY_J,false,high)
 			g.update_aim_preview(1.)
+			var velocity:Vector3=g.aim_velocity
 			var predicted:Vector3=g.aim_path[-1]
 			for i in 520:
 				if g.rally or g.phase!=g.PLAY: break
 				g.tick(F.DT,F.DT)
-			var tag:=" "+str([feed,side,g.landing])
-			check(g.rally==1 and a.struck_kind==(F.LIFT if feed==F.DROP else F.FLAT_CLEAR),"shot choice"+tag)
-			check(-g.landing.z>5.1 and -g.landing.z<6.6,"short J depth"+tag)
+			var tag:=" "+str([trial,side,g.start,F.NAMES[a.struck_kind],g.landing])
+			check(g.rally==1 and a.struck_kind==trial[2],"wrong J return"+tag)
+			if trial[2]==F.LIFT: check(-g.landing.z>5.1 and -g.landing.z<6.6,"short J depth"+tag)
+			if trial[2]==F.PUSH: check(g.pitch<15. and -g.landing.z>3.5,"short push"+tag)
+			if high: check(g.pitch>46.5 and -g.landing.z>3.5,"underhand clear"+tag)
+			check(velocity.is_equal_approx(g.ball.v),"J launch differs from preview"+tag)
 			check(predicted.distance_to(g.landing)<.05,"short J prediction"+tag)
 			check(is_equal_approx(g.last_power,14.*F.DT/g.CHARGE_SECONDS),"charge clock"+tag)
+
+func check_lift_clearance():
+	g.reset()
+	var rating:float=g.players[0].power_rating
+	g.energy[0]=0.
+	g.players[0].power_rating=54
+	for slot in [1,F.HIGH_CLEAR_SLOT]:
+		g.slot=slot
+		for z in [.02,.45,1.97,6.68]:
+			if slot==1 and z>2.: continue
+			for y in [.08,1.20,1.81]:
+				var p:=Vector3(1.3,y,z)
+				var kind:=F.choose(slot,p,Vector3.DOWN)
+				for depth in [-1.,1.]:
+					for power in [0.,.1,1.]:
+						var b=g.stroke_flight(0,p,kind,power,-1.,depth,true,-1)
+						var net_x:float=p.x-p.z*b.v.x/b.v.z
+						while b.net_height<0. and not b.landed and b.elapsed<5.: b.step()
+						check(not b.hit_net and b.net_height>=F.tape(net_x)+.05,"low pickup into tape "+str([p,kind,power,depth]))
+	g.players[0].power_rating=rating
+	g.reset()
 
 func run():
 	g=load("res://main.tscn").instantiate()
@@ -405,5 +431,6 @@ func run():
 	check_swing_time()
 	check_air_aim()
 	check_short_j()
+	check_lift_clearance()
 	print("Aim tests failed: ",errors)
 	quit(mini(1,errors))

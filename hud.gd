@@ -716,15 +716,15 @@ func corner_controls(incoming:bool):
 		var cell:=j-1 if diving else j
 		var x:=42+113*(cell%2)
 		var y:=693+26*floori(cell/2.0)
-		var active:bool=(incoming or g.charging) and (g.slot==j+1 or (front and j==0 and g.slot==F.HIGH_CLEAR_SLOT))
+		var active:bool=(incoming or g.charging) and g.slot==j+1
 		small_key(x,y,["J","K","L","I","O"][j],active)
 		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
 	if diving:
 		txt(42,761,"WASD 瞄准" if g.aiming() else "伸拍救球" if g.players[0].dive.age<g.players[0].dive.impact else "起身后可再次移动",14,PALE)
-	elif g.phase==g.PLAY and not front and (g.slot<0 or g.slot==F.HIGH_CLEAR_SLOT):
+	elif g.phase==g.PLAY and (g.slot<0 or g.slot==F.HIGH_CLEAR_SLOT):
 		var high:bool=g.slot==F.HIGH_CLEAR_SLOT
 		small_key(155,745,"Shift+J",high,59)
-		txt(220,761,"高远球",14,LIME if high else WHITE)
+		txt(220,761,F.NAMES[F.choose(F.HIGH_CLEAR_SLOT,g.intercept,g.expected_velocity)] if incoming else "高球",14,LIME if high else WHITE)
 	elif g.slot>=0 and g.serve_clock<0.:
 		txt(155,761,"左 Shift 取消",14,LIME)
 	else:
@@ -952,13 +952,13 @@ func help_screen():
 	for i in 5:
 		var y:=297+i*36
 		key(373,y-21,["J","K","L","I","O"][i])
-		txt(491,y,MID[i],19)
+		txt(491,y,"平高 / 推球" if i==0 else MID[i],19)
 		txt(647,y,FRONT[i],19)
-		txt(816,y,["较少蓄力打到后场","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
+		txt(816,y,["低球挑起，中前场轻按快推","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
 	key(373,456,"Shift+J",false,88)
-	txt(491,477,"高远球",19)
-	txt(647,477,"挑球",19)
-	txt(816,477,"高弧线压后场，争取回位时间",18,PALE)
+	txt(491,477,"高球",19)
+	txt(647,477,"高球",19)
+	txt(816,477,"高点上手高远，低点挑高远",18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
 		txt(356,534+j*32,["1  /  2  /  3","左 Shift  /  E","TAB  /  T" if game.tour else "M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)

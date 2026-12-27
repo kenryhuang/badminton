@@ -94,7 +94,7 @@ func plan(a,centre:Vector3,eta:float,exact:=false):
 	if a.footwork.malay_jump and a.footwork.exchange:
 		caught_at=return_at
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL,F.DRIVE]
-	relaxed=a.struck_kind in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.SERVE]
+	relaxed=a.struck_kind in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.HIGH_LIFT,F.SERVE]
 
 func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var carry:=extend and span>0.

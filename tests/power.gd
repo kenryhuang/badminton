@@ -89,6 +89,8 @@ func _init():
 		var p:=Vector3(.8,2.4,4.5)
 		if k in [F.LIFT,F.NET,F.CROSS,F.BLOCK]: p=Vector3(.5,1.05,1.28)
 		if k==F.KILL: p.z=1.28
+		if k==F.PUSH: p=Vector3(.5,1.62,2.7)
+		if k==F.HIGH_LIFT: p=Vector3(.5,1.05,1.28)
 		if k>=F.SERVE: p=Vector3(.5,1.09,3.)
 		for x in [-1.,0.,1.]:
 			for d in [-1.,0.,1.]:
@@ -101,11 +103,11 @@ func _init():
 					check(is_equal_approx(v.length(),F.contact_speed(p,k,level)),"aim changed speed")
 					check(v.length()*3.6<=350.001,"launch cap "+F.NAMES[k])
 					check(v.length()>previous,"non-increasing power "+F.NAMES[k])
-					if k in [F.DRIVE,F.SLICE,F.NET,F.CROSS]:
+					if k in [F.DRIVE,F.SLICE,F.NET,F.CROSS,F.PUSH,F.HIGH_LIFT,F.LIFT]:
 						check(is_equal_approx(atan2(v.x,-v.z),atan2(unit.x,-unit.z)),"charge changed yaw")
 						if k==F.DRIVE and d==0: check(v.y<0.,"high drive should angle down")
 					else: check(v.normalized().distance_to(unit)<.00001,"power changed direction")
-					if k in [F.CLEAR,F.FLAT_CLEAR,F.LIFT]: check(v.y>0,"upward stroke")
+					if k in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.HIGH_LIFT]: check(v.y>0,"upward stroke")
 					if k in [F.DROP,F.SMASH,F.KILL]: check(v.y<0,"downward stroke")
 					previous=v.length()
 					samples+=1

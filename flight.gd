@@ -5,9 +5,11 @@ const DT := 1.0/240
 # Quadratic drag (1/m). Without gravity speed falls as v0 * exp(-K * distance).
 const K := 0.245
 const GRAV := Vector3(0,-9.81,0)
-const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","劈吊","平高球","高发球","短发球"]
-enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SLICE, FLAT_CLEAR, SERVE, SHORT }
+const NAMES := ["高远球","吊球","平抽","杀球","挑球","搓球","勾球","扑球","抽挡","劈吊","平高球","推球","挑高远","高发球","短发球"]
+enum { CLEAR, DROP, DRIVE, SMASH, LIFT, NET, CROSS, KILL, BLOCK, SLICE, FLAT_CLEAR, PUSH, HIGH_LIFT, SERVE, SHORT }
 const HIGH_CLEAR_SLOT:=6
+const PUSH_LIMIT:=3.65
+const OVERHEAD_HEIGHT:=1.80
 # Speeds at 0%, 10%, 50%, 100% charge (km/h), then steering limit (degrees).
 # Keep touch shots slow enough to play just over the net.
 const MAX_KMH:=350.
@@ -26,6 +28,8 @@ const DATA := [
 	[28.,33.,50.,92.,26.],     # block
 	[62.,69.,96.,150.,24.],     # slice at a 4.5 m contact depth
 	[90.,100.,176.,260.,16.],     # attacking clear
+	[65.,82.,119.,175.,24.],      # compact push
+	[90.,100.,196.,305.,16.],     # underhand high clear
 	[90.,100.,164.,230.,21.],      # high serve
 	[33.,38.,52.,68.,32.]     # short serve
 ]
@@ -61,18 +65,18 @@ func slice_drag(z:float,velocity:Vector3)->Vector3:
 	var horizontal:=Vector3(velocity.x,0.,velocity.z)
 	return horizontal*(.71*cut*gain*horizontal.length())
 
-func step()->void:
+func step(dt:=DT)->void:
 	if landed or hit_net: return
 	var start:=p
 	var acceleration:=GRAV*(1.+cut)
 	var first:=acceleration-K*v.length()*v
 	if cut>0.: first-=slice_drag(p.z,v)
-	var mid:=v+first*(.5*DT)
+	var mid:=v+first*(.5*dt)
 	var change:=acceleration-K*mid.length()*mid
-	if cut>0.: change-=slice_drag(p.z+mid.z*.5*DT,mid)
-	p+=mid*DT
-	v+=change*DT
-	elapsed+=DT
+	if cut>0.: change-=slice_drag(p.z+mid.z*.5*dt,mid)
+	p+=mid*dt
+	v+=change*dt
+	elapsed+=dt
 	peak=maxf(peak,p.y)
 	if start.z*p.z<=0 and start.z!=p.z and net_height<0:
 		var cross:=start.lerp(p,start.z/(start.z-p.z))
@@ -93,7 +97,7 @@ static func launch_speed(kind:int,power:float,contact_z:=4.5)->float:
 	elif t<=.5:
 		# A short overhead swing must still reach the rear court.
 		var f:=(t-.1)/.4
-		if kind==CLEAR: f+=.58*f*(1.-f)
+		if kind in [CLEAR,HIGH_LIFT]: f+=.58*f*(1.-f)
 		kmh=lerpf(row[1],row[2],f)
 	else: kmh=lerpf(row[2],row[3],(t-.5)/.5)
 	# Compensate for drag on the way to the tape. Midcourt requires a
@@ -136,12 +140,14 @@ static func contact_speed(origin:Vector3,kind:int,power:float)->float:
 # These are neutral-face speeds in km/h at 60 ms (10% of the meter).
 static func quick_j_speed(origin:Vector3,kind:int,power:float,base:float)->float:
 	var z:=absf(origin.z)
-	var weight:=1.-smoothstep(3.15,3.65,z)
+	var weight:=1.-smoothstep(3.15,PUSH_LIMIT,z) if kind==FLAT_CLEAR else 1.
 	if weight<=0.: return base
 	var height:=origin.y-1.15
 	var lift:=kind==LIFT
 	var tap:float
-	if lift:
+	if kind==PUSH:
+		tap=124.*exp(K*(z-3.1)-.07*height)
+	elif lift:
 		var steep:=maxf(0.,elevation(origin,LIFT,0.)-53.)
 		tap=96.*exp(.36*(z-1.)-.045*height+.065*steep)
 	else:
@@ -268,6 +274,50 @@ static func drive_pitch(origin:Vector3,yaw:float,speed:float)->float:
 	var slope:=(rise+drop)/distance
 	return clampf(rad_to_deg(atan2(rise+drop*(1.+slope*slope),distance)),-12.,12.)
 
+static func carries(origin:Vector3,velocity:Vector3,side:int,target:float,tape_y:float)->bool:
+	var probe=new(origin,velocity)
+	# Bound the distance per sample on the fast part of the trajectory.
+	# Actual play and the preview always use DT.
+	while not probe.landed and not probe.hit_net and -side*probe.p.z<target and probe.elapsed<5.:
+		probe.step(minf(.033,.24/maxf(.1,probe.v.length())))
+	return probe.net_height>=tape_y and -side*probe.p.z>=target
+
+# A tired backhand tap near the baseline can fall short even at the
+# neutral clear angle. Reserve just enough speed for the widest lane.
+static func high_clear_speed(origin:Vector3,speed:float)->float:
+	if absf(origin.z)<4. or speed>=35.: return speed
+	var side:=1 if origin.z>0. else -1
+	var yaw:=deg_to_rad(DATA[CLEAR][4])
+	var pitch:=deg_to_rad(46.5)
+	var axis:=Vector3(sin(yaw)*cos(pitch),sin(pitch),-side*cos(yaw)*cos(pitch))
+	var tape_y:=tape(Court.DOUBLES)+.10
+	if carries(origin,axis*speed,side,0.,tape_y): return speed
+	var low:=speed
+	var high:=35.
+	for i in 8:
+		var mid:=(low+high)*.5
+		if carries(origin,axis*mid,side,0.,tape_y): high=mid
+		else: low=mid
+	return high
+
+# Find the steepest playable launch that still carries to the requested
+# depth. The bracket starts on the high side of the range maximum. A very
+# tight pickup may only be able to clear the tape and fall short.
+static func lob_direction(origin:Vector3,side:int,yaw:float,speed:float,target:float,min_pitch:=45.)->Vector3:
+	var lane:=Vector3(sin(yaw),0.,-side*cos(yaw))
+	var near:=absf(origin.z)/cos(yaw)
+	var tape_y:=tape(origin.x+near*lane.x)+.08
+	var low:=maxf(deg_to_rad(min_pitch),atan2(tape_y+.25-origin.y,near))
+	if near>=4. and not carries(origin,(lane*cos(low)+Vector3.UP*sin(low))*speed,side,0.,tape_y):
+		low=deg_to_rad(46.5)
+	var high:=PI*.5
+	for i in 10:
+		var angle:=(low+high)*.5
+		if carries(origin,(lane*cos(angle)+Vector3.UP*sin(angle))*speed,side,target,tape_y):
+			low=angle
+		else: high=angle
+	return lane*cos(low)+Vector3.UP*sin(low)
+
 # W flattens a high arc or eases a downward stroke. S does the opposite.
 static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,speed:=0.)->float:
 	var d:=clampf(steer,-1.,1.)
@@ -276,7 +326,7 @@ static func elevation(origin:Vector3,kind:int,steer:float,jump:=false,yaw:=0.,sp
 	var scoop:=rad_to_deg(atan2(1.63-origin.y,z))
 	match kind:
 		# Higher arcs keep clears, lifts and long serves inside the baseline.
-		CLEAR: return 46.5-d*(26.5 if d>0 else 15.)
+		CLEAR,HIGH_LIFT: return 46.5-d*(26.5 if d>0 else 15.)
 		FLAT_CLEAR: return 31.-d*(12. if d>0 else 16.)
 		LIFT: return clampf(maxf(53.,scoop+7.)-d*(24. if d>0. else 14.),28.,83.)
 		SERVE: return 48.-d*14.
@@ -333,10 +383,21 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		DRIVE: return angle+.4*open_face
 		_: return minf(84.,angle+8.*open_face)
 
-static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5,rear_jump:=false)->Vector3:
+static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5,rear_jump:=false,player_j:=false)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer,jump))
 	var angle:float
-	if kind==SLICE:
+	if kind==HIGH_LIFT or (kind==CLEAR and player_j and absf(origin.z)<PUSH_LIMIT):
+		var target:=5.85+(charge-.5)*1.8+1.35*depth
+		var minimum:=46.5+4.*rear_reach(offset.y)-4.*depth
+		return lob_direction(origin,side,yaw,speed if speed>0. else launch_speed(kind,charge),target,minimum)
+	if kind==LIFT and player_j and origin.y<=tape(origin.x)-.30:
+		var target:=4.55+10.*minf(.1,charge)+1.5*maxf(0.,charge-.1)+1.6*depth
+		return lob_direction(origin,side,yaw,speed if speed>0. else launch_speed(kind,charge),target)
+	if kind==PUSH:
+		# Clear the tape on a shallow, rising line with a short swing.
+		if speed<=0.: speed=launch_speed(kind,charge)
+		angle=net_pitch(origin,yaw,speed,.20+.10*clampf(depth,-1.,1.))
+	elif kind==SLICE:
 		var cut:=clampf(charge,0.,1.)
 		if speed<=0.: speed=launch_speed(SLICE,cut,origin.z)
 		# Aim relative to the actual crossing point. A late or wide
@@ -348,6 +409,17 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 		angle=defense_pitch(origin,kind,yaw,speed,depth)
 	else:
 		angle=contact_pitch(elevation(origin,kind,depth,jump,yaw,speed),kind,offset)
+		if kind==CLEAR and player_j and speed>0.:
+			angle=maxf(40.,angle)
+			var pitch_rad:=deg_to_rad(angle)
+			var axis:=Vector3(sin(yaw)*cos(pitch_rad),sin(pitch_rad),-side*cos(yaw)*cos(pitch_rad))
+			if not carries(origin,axis*speed,side,0.,tape(origin.x+absf(origin.z)*tan(yaw))+.08):
+				angle=46.5
+		if kind==LIFT and speed>0.:
+			var near:=absf(origin.z)/cos(yaw)
+			var rise:=tape(origin.x+sin(yaw)*near)+.08-origin.y
+			if near*tan(deg_to_rad(angle))<rise+.20 or angle>75.:
+				return lob_direction(origin,side,yaw,speed,4.5+depth)
 		if kind in [NET,CROSS] and speed>0.:
 			# Evaluate the actual lane and speed after hand and fatigue
 			# modifiers. A faster touch should go deeper, not balloon up.
@@ -381,8 +453,13 @@ static func choose(slot:int,contact:Vector3,velocity:Vector3)->int:
 	var fast:=velocity.length()>15.0
 	var wide:=absf(velocity.x)>absf(velocity.z)*.36
 	match slot:
-		1: return LIFT if front else FLAT_CLEAR
-		HIGH_CLEAR_SLOT: return LIFT if front else CLEAR
+		1:
+			var z:=absf(contact.z)
+			if z<Court.SHORT_SERVICE: return LIFT
+			if z<PUSH_LIMIT and contact.y<1.95:
+				return PUSH if contact.y>=tape(contact.x)-.15 else LIFT
+			return FLAT_CLEAR
+		HIGH_CLEAR_SLOT: return CLEAR if contact.y>OVERHEAD_HEIGHT else HIGH_LIFT
 		2: return NET if front else (DROP if high else BLOCK)
 		3: return BLOCK if front else DRIVE
 		4: return (KILL if front else SMASH) if high else (BLOCK if front else DRIVE)

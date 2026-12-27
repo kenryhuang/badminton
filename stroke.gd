@@ -399,9 +399,10 @@ static func jump_smash_finish(t:float,drop:Chain,ready:Chain)->Chain:
 
 static func family(p:Vector3,kind:int)->int:
 	if kind>=F.SERVE: return SERVICE
-	if kind in [F.CROSS,F.NET,F.BLOCK]: return TOUCH
+	if kind in [F.CROSS,F.NET,F.BLOCK,F.PUSH]: return TOUCH
 	if kind in [F.KILL,F.DRIVE]: return FLAT
-	if p.y>1.80: return OVERHEAD
+	if kind==F.HIGH_LIFT: return UNDER
+	if p.y>F.OVERHEAD_HEIGHT: return OVERHEAD
 	return UNDER if p.y<1.18 or kind==F.LIFT else FLAT
 
 static func blend(a:Chain,b:Chain,t:float,keep_grip:=false)->Chain:
@@ -592,12 +593,16 @@ static func whip(hit:Chain,h:int,style:int,kind:int,t:float,effort:float)->Chain
 		F.DRIVE:
 			travel=Vector3(-.35*h,.05,-1.)
 			amount=.59
+		F.PUSH:
+			travel=Vector3(-.08*h,.12,-1.)
+			amount=.31
+			roll=.42
 		F.KILL:
 			travel=Vector3(-.1*h,-.87,-1.)
 			amount=.48
-		F.LIFT,F.SERVE:
+		F.LIFT,F.HIGH_LIFT,F.SERVE:
 			travel=Vector3(-.16*h,1.23,-1.)
-			amount=.72 if kind==F.LIFT else .61
+			amount=.61 if kind==F.SERVE else .72
 		F.SHORT:
 			travel=Vector3(0,.31,-1.)
 			amount=.19

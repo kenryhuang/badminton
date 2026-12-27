@@ -39,10 +39,19 @@ func check_clears()->int:
 	if not flat.landed or not high.landed or flat.hit_net or F.Court.singles_out(flat.p) or -flat.p.z<5.4 or flat.p.z>=high.p.z or flat.peak>=high.peak or flat.elapsed>=high.elapsed:
 		push_error("a lighter flat clear should land deeper, lower and sooner")
 		return 1
-	for slot in [1,F.HIGH_CLEAR_SLOT]:
-		if F.choose(slot,Vector3(0.,1.1,1.4),Vector3.DOWN)!=F.LIFT:
-			push_error("front court J must still lift")
-			return 1
+	for side in [-1,1]:
+		for sample in [[1.97,1.2,F.LIFT],[1.97,1.55,F.LIFT],[1.99,1.2,F.LIFT],[1.99,1.55,F.PUSH],
+				[3.1,1.85,F.PUSH],[3.1,2.1,F.FLAT_CLEAR],[3.66,1.55,F.FLAT_CLEAR],[5.,2.3,F.FLAT_CLEAR]]:
+			var p:=Vector3(0.,sample[1],side*sample[0])
+			var expected:=F.CLEAR if p.y>1.80 else F.HIGH_LIFT
+			if F.choose(1,p,Vector3.DOWN)!=sample[2] or F.choose(F.HIGH_CLEAR_SLOT,p,Vector3.DOWN)!=expected:
+				push_error("wrong J or Shift+J stroke at "+str(p))
+				return 1
+	var lift=F.shot(Vector3(0.,1.05,1.28),F.HIGH_LIFT,1,0.,0.,.5)
+	while not (lift.landed or lift.hit_net) and lift.elapsed<5.: lift.step()
+	if not lift.landed or -lift.p.z<5.4 or F.Court.singles_out(lift.p) or lift.peak<high.peak-.5:
+		push_error("low Shift+J should rise like a rear court clear")
+		return 1
 	return 0
 
 # BV1u64y1V792, 30 fps. Mirror the far player onto +Z. These are neutral
@@ -100,6 +109,8 @@ func _init():
 		if k==F.DRIVE: a.y=1.95
 		if k in [F.LIFT,F.NET,F.CROSS,F.KILL,F.BLOCK]: a.z=1.28
 		if k in [F.LIFT,F.NET,F.CROSS,F.BLOCK]: a.y=1.05
+		if k==F.PUSH: a=Vector3(.5,1.62,2.7)
+		if k==F.HIGH_LIFT: a=Vector3(.5,1.05,1.28)
 		if k in [F.SERVE,F.SHORT]: a=Vector3(.5,1.09,3.0)
 		var f=F.shot(a,k,1,0,0,.5)
 		var b:Vector3=f.v

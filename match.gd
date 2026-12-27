@@ -227,7 +227,7 @@ const HIT_SAMPLES:=[
 # sample while making very different amounts of noise at the strings.
 const FULL_POWER_DB:={
 	F.NET:-12., F.CROSS:-11., F.SHORT:-10.,
-	F.BLOCK:-8., F.DROP:-7., F.SLICE:-5.5, F.LIFT:-6., F.SERVE:-5.,
+	F.BLOCK:-8., F.DROP:-7., F.SLICE:-5.5, F.LIFT:-6., F.PUSH:-6., F.HIGH_LIFT:-5., F.SERVE:-5.,
 	F.CLEAR:-4., F.FLAT_CLEAR:-4., F.DRIVE:-3., F.KILL:-2., F.SMASH:0.,
 }
 const HIT_DYNAMIC_RANGE_DB:=12.0
@@ -509,11 +509,11 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,st
 	strength=minf(strength,charge_limit(i))
 	var base:=F.contact_speed(origin,kind,strength)
 	# The split-step demo also plays a lift on Space, without a J input.
-	if i==0 and kind in [F.LIFT,F.FLAT_CLEAR] and not jump_order and drill_charge_key!=KEY_SPACE and origin!=Vector3.ZERO:
+	if i==0 and kind in [F.LIFT,F.PUSH,F.FLAT_CLEAR] and not jump_order and drill_charge_key!=KEY_SPACE and origin!=Vector3.ZERO:
 		base=F.quick_j_speed(origin,kind,strength,base)
 	if kind==F.DROP and manual_jump_attack(i):
 		base=F.rear_drop_speed(origin,steer,base)
-	if kind in [F.SMASH,F.KILL,F.CLEAR,F.FLAT_CLEAR,F.DRIVE,F.LIFT]:
+	if kind in [F.SMASH,F.KILL,F.CLEAR,F.FLAT_CLEAR,F.DRIVE,F.LIFT,F.HIGH_LIFT,F.PUSH]:
 		var bonus:=clampf((players[i].power_rating-84.)*.0035,-.12,.07)
 		# Taper positive bonuses near the ceiling so the last bit of charge still counts.
 		var gain:=minf(base*bonus,(F.MAX_KMH/3.6-base)*.5)
@@ -531,6 +531,8 @@ func stroke_speed(i:int,kind:int,strength:float,hand:int,origin:=Vector3.ZERO,st
 		var limit:=F.defense_speed_limit(origin,kind,1.)
 		return limit*lerpf(.68,.92,strength)
 	base*=Stamina.power_factor(stamina_ratio(i),kind)
+	if i==0 and slot==F.HIGH_CLEAR_SLOT and kind in [F.CLEAR,F.HIGH_LIFT]:
+		base=F.high_clear_speed(origin,base)
 	if i==0 and origin!=Vector3.ZERO and kind in [F.NET,F.BLOCK]:
 		base=F.short_return_speed(origin,kind,steer,strength,base)
 	return base
@@ -1762,7 +1764,8 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 	var jump:bool=jump_order if index==0 else a.footwork.china_jump
 	var offset:=contact_offset(index,p,preview) if kind<F.SERVE else Vector2.ZERO
 	var defensive:=one_step_return(index) or (index==0 and kind in [F.BLOCK,F.DRIVE])
-	var axis:=F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,defensive,strength,manual_jump_attack(index))
+	var player_j:=index==0 and (kind==F.LIFT or slot==F.HIGH_CLEAR_SLOT)
+	var axis:=F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,defensive,strength,manual_jump_attack(index),player_j)
 	if kind==F.SERVE:
 		# Keep the pre-existing target lane at the rear service line
 		# even though the high serve now leaves farther to the right.
@@ -3385,7 +3388,9 @@ func ai_stroke(p:Vector3,v:Vector3)->Array:
 		return [F.BLOCK,.42,0.,0.]
 	var roll:=random.randf()
 	var choice:=ai_slot(p,roll)
-	var kind:=F.choose(F.HIGH_CLEAR_SLOT if choice==1 else choice,p,v)
+	# The AI selects a tactical lift or clear independently of the J binding.
+	var kind:=F.choose(choice,p,v)
+	if choice==1: kind=F.LIFT if absf(p.z)<2.18 else F.CLEAR
 	# The opponent chooses the same three controls as the player.
 	var direction:float=-signf(p.x) if absf(p.x)>.9 else (-1. if random.randf()<.5 else 1.)
 	var steer:=direction*random.randf_range(.32,.77)
@@ -3738,7 +3743,7 @@ func impact_sound(kind:int,strength:float,airborne:bool)->int:
 		F.DROP,F.SLICE,F.BLOCK:
 			if strength<.3: return HitSound.TAP
 			return HitSound.TOUCH if strength<.75 else HitSound.OPEN
-		F.LIFT,F.SERVE,F.CLEAR,F.FLAT_CLEAR:
+		F.LIFT,F.HIGH_LIFT,F.PUSH,F.SERVE,F.CLEAR,F.FLAT_CLEAR:
 			if strength<.3: return HitSound.TOUCH
 			return HitSound.OPEN if strength<.8 else HitSound.CRACK
 		F.DRIVE:
@@ -3806,7 +3811,7 @@ func trial():
 			if phase==OVER: break
 			if j-last_hit_tick>6*120: break
 			if receiver==0 and slot<0:
-				slot=(i+rally)%6
+				slot=(i+rally)%SLOTS.size()
 				aim=[-1,1,0,0][(rally/2+i)%4]
 				# Also exercise partial turns and combined vertical steering.
 				if i>=100:

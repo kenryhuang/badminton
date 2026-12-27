@@ -966,6 +966,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var high_clear:=shot==F.CLEAR
 	# Remember the high clear before mapping the shared overhead phases.
 	if shot==F.FLAT_CLEAR: shot=F.CLEAR
+	if shot==F.HIGH_LIFT: shot=F.LIFT
 	# A late block starts at the guard. Fit the chest turn and arm reach
 	# into the available time without cutting into the last wrist turn.
 	var short_block:=approaching and not follow and shot==F.BLOCK and footwork.active and (side<0 or footwork.defense)
@@ -1067,7 +1068,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var shoulder_finish:=smoothstep(.02,.16,shoulder_time)*(1.-smoothstep(.18,.41,t))
 	var side_drive:=struck_drive if follow else (approaching and prepared_drive and h>0 and shot==F.DRIVE)
 	var open_drive:=smoothstep(-.205,-.117,t)*(1.-smoothstep(-.110,-.048,t)) if side_drive else 0.
-	var compact:=shot in [F.NET,F.CROSS,F.BLOCK,F.SHORT,F.KILL]
+	var compact:=shot in [F.NET,F.CROSS,F.BLOCK,F.SHORT,F.KILL,F.PUSH]
 	if compact:
 		var scale:=.38 if shot!=F.KILL else .56
 		twist*=scale
