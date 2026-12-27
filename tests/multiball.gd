@@ -122,7 +122,7 @@ func running_smash(lane:int,late:=false):
 		if g.phase==g.PLAY and g.receiver==0: break
 	for i in 30: g.tick(F.DT,F.DT)
 	tap(KEY_S)
-	# Approach from centre first. Request Space + I on the descent,
+	# Approach from centre first. Request I then Space on the descent,
 	# just before or just after the deadline for this same high point.
 	var high:Array=g.smash_points.front()
 	var rise:=sqrt(2.*(high[0].y-g.jump_base(0))/g.JUMP_G)
@@ -132,8 +132,8 @@ func running_smash(lane:int,late:=false):
 		if g.ball.elapsed>=at: break
 		g.tick(F.DT,F.DT)
 	check(g.ball.v.y<0.,"feed should be descending")
-	tap(KEY_SPACE)
 	tap(KEY_I)
+	tap(KEY_SPACE)
 	var label:String=" "+g.multi.label
 	if late:
 		check(not g.jump_order,"lowered the smash to force a late jump"+label)
@@ -255,13 +255,12 @@ func manual_smash_step():
 			var pos:Vector3=a.position
 			for i in 12: g._physics_process(DT)
 			check(a.position==pos and not g.on_route(),"started before the direction")
-			if lag:
-				keyboard(KEY_K)
-				for i in lag:
-					if i==5: keyboard(KEY_K,false)
-					g._physics_process(DT)
 			keyboard(code)
-			if not lag: keyboard(KEY_K)
+			for i in lag: g._physics_process(DT)
+			keyboard(KEY_K)
+			if lag:
+				for i in 5: g._physics_process(DT)
+				keyboard(KEY_K,false)
 			Receive.read_ball(g)
 			check(g.slot==2 and g.aim==0. and a.footwork.defense,"lost manual smash keys")
 			if lag: check(not g.charging and is_equal_approx(g.power,5.*DT/g.CHARGE_SECONDS),"released block kept charging")
@@ -269,7 +268,7 @@ func manual_smash_step():
 			keyboard(code,false)
 			keyboard(KEY_K,false)
 			check((a.position.x-pos.x)*side>.08,"manual smash remained stationary "+g.multi.label)
-	# With a close shuttle a slightly earlier tap must not turn into aim.
+	# A direction immediately after a close block steers without stepping.
 	tap(KEY_6)
 	for i in 300:
 		if g.phase==g.PLAY: break
@@ -284,7 +283,7 @@ func manual_smash_step():
 	keyboard(KEY_D,false)
 	keyboard(KEY_K,false)
 	for i in 18: g._physics_process(DT)
-	check(g.aim==0. and a.position.x>x+.04,"close smash return became aiming")
+	check(g.aim>0. and is_equal_approx(a.position.x,x) and a.adjustment==null,"aim moved the defender")
 	# The lane is in front of the landing. Stepping away from it and
 	# reaching forward to block must still keep the landing in reach.
 	for lane in 4:

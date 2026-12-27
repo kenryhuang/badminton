@@ -79,7 +79,8 @@ var slot:=-1
 var charging:=false
 var power:=.5
 var last_power:=-1.0
-var assist:=true
+var assist:=true:
+	get: return assist and tour==null
 # Drill keys only affect this visit. Settings always persist the match defaults.
 class Guides:
 	var shuttle:=true
@@ -138,9 +139,9 @@ const TAP_STEP:=.08
 const HOLD_DELAY:=.12
 const START_CHORD:=.070
 const SMASH_CHORD:=.140
-const REAR_CHORD:=.140
-var rear_key_age:=INF
+var rear_direction:=false
 var rear_chord:=false
+var rear_takeoff:=false
 var rear_gap:=Vector3.ZERO
 var rear_straight:=false
 var start_key:=0
@@ -327,6 +328,7 @@ func practice_profiles(custom:Dictionary={}):
 func play_event(event):
 	split_only=false
 	tour=event
+	panels_visible=false
 	var d:Dictionary=tour.d
 	d.active=true
 	profiles=[tour.profile(0),tour.profile(tour.rival())]
@@ -610,8 +612,9 @@ func cancel_china_plant():
 func clear_choice(keep_route:=false,keep_directions:=false):
 	standing_block=false
 	start_key=0
-	rear_key_age=INF
+	rear_direction=false
 	rear_chord=false
+	rear_takeoff=false
 	var retain:=keep_route and phase==PLAY and receiver==0 and on_route()
 	if retain and not timing_default.is_empty() and not jump_order:
 		set_contact(timing_default)
@@ -690,18 +693,16 @@ func remember_start(key:int):
 	start_age=0.
 	start_released=-1.
 
-# Switch held movement keys to steering once. A direction used to start
-# a simultaneous stroke is consumed until its next press.
+# Movement belongs to the previous input phase. Aim with a fresh direction.
 func start_aim():
 	if aiming(): return
 	# An incorrect start still owns its movement keys until braking.
 	if wrong_step!=null or queued_wrong_key!=0: return
 	# Both components of a diagonal launch belong to the feet. Only a
 	# fresh press after selecting the stroke should turn the return.
-	if rear_chord: steer_keys.clear()
+	if phase==PLAY and receiver==0: steer_keys.clear()
 	# Finish the current shuffle, but never turn its held keys into aim.
 	if receiver==0 and close_ball and not assist:
-		steer_keys.clear()
 		if not waiting_to_land: close_direction=Vector3.ZERO
 	if foot_phase==FootPhase.FREE:
 		foot_phase=FootPhase.WAIT if receiver==0 else FootPhase.RECOVER
@@ -747,9 +748,10 @@ func begin_charge(which:int):
 		# The existing jump already owns the plant and load.
 		if smash_margin(0,intercept,meet,mark,0.,0.,rear,w.malay_jump)<0.: return
 		w.rear_smash=rear
-	# Accumulating wall ticks can round exactly 140 ms just above the limit.
-	rear_chord=slot<0 and rear_key_age<=REAR_CHORD+1.e-9
-	rear_key_age=INF
+	if slot<0:
+		rear_chord=rear_direction
+		rear_direction=false
+		if rear_chord: close_jump=false
 	start_aim()
 	preview_wait=0
 	slot=which
@@ -771,7 +773,7 @@ func _notification(what):
 		replay.scrubbing=false
 		dive_requested=false
 		start_key=0
-		rear_key_age=INF
+		rear_direction=false
 		steer_keys.clear()
 		if charging: clear_choice()
 
@@ -841,13 +843,13 @@ func split_feed(index:int,feed:=DrillFeed.TECHNIQUE):
 # A rear forehand needs room behind the overhead contact. Other drills
 # stop at the edge of the reach circle around the ground target.
 func overhead_drill()->bool:
-	return split_only and not defense_drill and drill_number>=MALAY_DRILL and phase==PLAY and not tour
+	return split_only and not multi and not defense_drill and drill_number>=MALAY_DRILL and phase==PLAY and not tour
 
 func china_drill()->bool:
 	return overhead_drill() and drill_number==CHINA_DRILL
 
 func malay_drill()->bool:
-	return overhead_drill() and drill_number==MALAY_DRILL and not multi
+	return overhead_drill() and drill_number==MALAY_DRILL
 
 func single_shot_drill()->bool:
 	return overhead_drill() or (defense_drill and split_only and phase==PLAY and not tour)
@@ -1351,13 +1353,13 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 		# the feed before a direction commits the first split.
 		if drill_feed==DrillFeed.REAR_OR_FRONT and key in [KEY_W,KEY_UP]:
 			split_feed(MALAY_DRILL-1,DrillFeed.DIAGONAL)
-	var can_combine:=defense_drill or live_net_drill() or china_drill()
-	if malay_drill() and (key==KEY_I or start_key==KEY_I): can_combine=true
+	var can_combine:=defense_drill or live_net_drill()
 	if foot_phase==FootPhase.WAIT and can_combine and key in SLOTS and key!=KEY_SPACE:
 		remember_start(key)
 		return true
 	if key in STEER_KEYS or ARROW_AIM.has(key):
-		if jump_order and receiver==0: return false
+		var teaching_clear:=malay_drill() and drill_charge_key!=0
+		if receiver==0 and (jump_order or (drill_playing and aiming() and not teaching_clear)): return false
 		if foot_phase==FootPhase.WAIT:
 			steer_keys[key]=0.
 			var stroke:=start_key
@@ -1381,8 +1383,7 @@ func split_input(key:int,hold:bool,technique:=false)->bool:
 		return true
 	# Both rear drills use the same shot selection and charge. Space
 	# only requests takeoff and must not take over the held stroke key.
-	if overhead_drill() and drill_playing and receiver==0 and key in SLOTS:
-		if china_drill() or key in [KEY_I,KEY_SPACE]: return false
+	if overhead_drill() and drill_playing and receiver==0 and key in SLOTS: return false
 	# The direction already chose the feet and started the flight.
 	# A stroke changes the arm and charge only, even on the same tick.
 	if key in SLOTS and receiver==0 and on_route() and not players[0].footwork.split_only:
@@ -1451,7 +1452,7 @@ func tick_split(dt:float):
 	a.pose(dt,drill_choice==KEY_SPACE)
 	players[1].pose(dt)
 
-# One session preference for matches, drills and replays. Menu controls stay accessible.
+# A replay shares its match's panel toggle. Menu controls stay accessible.
 func panels_hidden()->bool:
 	return not panels_visible and not (menu and menu.visible)
 
@@ -1563,7 +1564,7 @@ func court_input(event):
 	if key in [KEY_ESCAPE,KEY_P]:
 		dive_requested=false
 		start_key=0
-		rear_key_age=INF
+		rear_direction=false
 		steer_keys.clear()
 		pause=not pause
 		return
@@ -1603,20 +1604,22 @@ func court_input(event):
 		return
 	if key in STEER_KEYS or ARROW_AIM.has(key):
 		if phase==PLAY or (phase==READY and server==0):
-			if phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT:
+			if phase==PLAY and receiver==0 and slot<0 and wrong_step==null and not inspecting_split():
+				rear_direction=rear_opening_key(key)
+				if rear_direction:
+					rear_gap=Athlete.Footwork.flat(landing-players[0].reach_center())
+					rear_straight=ARROW_AIM.get(key,key)==KEY_S and absf(rear_gap.x)<=minf(Athlete.Footwork.CENTRAL_HALF_WIDTH,rear_gap.z*.30)
+			if phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT and not aiming():
 				if (wrong_step!=null or queued_wrong_key!=0 or waiting_stationary) and matches_landing(key):
 					start_key=0
 					steer_keys.clear()
 					read_direction(key)
 					return
-				if start_key in SLOTS and not jump_order and (not close_ball or not defense_samples.is_empty() or rear_opening_key(key)):
+				if start_key in SLOTS and not jump_order and not rear_opening_key() and (not close_ball or not defense_samples.is_empty()):
 					var pending:=start_key
 					var released:=start_released>=0.
 					var held:=start_released if released else start_age
 					start_key=0
-					# A close defensive shot can already be charging. Recompute
-					# the stance from the step, preserving real key-down time.
-					if aiming(): clear_choice()
 					press_direction(key)
 					read_direction(key)
 					if wrong_step==null and queued_wrong_key==0: steer_keys.erase(key)
@@ -1652,7 +1655,7 @@ func court_input(event):
 	if key==KEY_TAB:
 		var enabled:=not (guide or player_guide)
 		settings.apply_options(enabled,enabled,assist)
-	if key==KEY_M: settings.apply_options(guide,player_guide,not assist)
+	if key==KEY_M and not tour: settings.toggle(2)
 	if key==KEY_V: review_swing=not review_swing
 	if key==KEY_T and not split_only: speed=1.0 if speed<1 else .82
 	if key==KEY_BACKSPACE:
@@ -1676,24 +1679,26 @@ func court_input(event):
 			if standing_block and key not in [KEY_K,KEY_L]: clear_choice()
 			var buffer_block:bool=reading_return and manual_smash_return() and key in [KEY_K,KEY_L]
 			if unstarted_ball() and not buffer_block and not select_standing_block(SLOTS.find(key)):
+				if rear_opening_key(): return
 				# Accept a reversed chord without locking a stationary stroke.
 				remember_start(key)
 				return
-			# Recognize an overlapping direction without delaying a direct
-			# block or a stationary overhead played without a step.
-			var close_start:=not assist and receiver==0 and close_ball and slot<0 and (not defense_samples.is_empty() or rear_opening_key()) \
+			# Once a stroke is accepted, even a fast follow-up direction aims.
+			var close_start:=not assist and receiver==0 and close_ball and slot<0 and not defense_samples.is_empty() \
 				and not jump_order and not waiting_to_land and players[0].adjustment==null
 			if close_start and not on_route() and wrong_step==null: select_standing_block(SLOTS.find(key))
 			start_key=0
 			begin_charge(SLOTS.find(key))
-			if close_start or standing_block or buffer_block: remember_start(key)
-		elif receiver==0 and close_ball and wrong_step==null:
+		elif receiver==0 and rear_chord and slot>0 and not overhead_drill():
+			rear_takeoff=true
+			resolve_jump()
+		elif receiver==0 and close_ball and wrong_step==null and (slot>0 or not rear_opening_key()):
 			close_jump=true
 			resolve_jump()
 		elif overhead_drill() and receiver==0 and not jump_order:
 			if china_drill():
 				request_jump()
-			elif slot==SLOTS.find(KEY_I):
+			elif slot>0 and drill_charge_key==0:
 				rear_chord=true
 				request_jump(true)
 				if not jump_order:
@@ -1927,15 +1932,6 @@ func rear_opening_key(key:=0)->bool:
 func read_direction(key:int,hold:=false):
 	return_requested=false
 	var correct:=matches_landing(key)
-	# Time the real key edges even if the split is slowed down or a
-	# previous landing still owns the feet. Do not re-arm on key repeat.
-	if not assist and not inspecting_split() and wrong_step==null and not waiting_to_land:
-		if rear_opening_key(key):
-			rear_gap=Athlete.Footwork.flat(landing-players[0].reach_center())
-			rear_straight=ARROW_AIM.get(key,key)==KEY_S and absf(rear_gap.x)<=minf(Athlete.Footwork.CENTRAL_HALF_WIDTH,rear_gap.z*.30)
-			rear_key_age=0.
-		else:
-			rear_key_age=INF
 	if not assist and close_ball and wrong_step==null and not inspecting_split():
 		# Inside reach the player chooses which side of the shuttle to take.
 		correct=true
@@ -2252,8 +2248,9 @@ func plan(incoming_kind:=-1):
 	incoming_smash=incoming_kind==F.SMASH
 	incoming_drive=incoming_kind==F.DRIVE
 	low_rescue=receiver==0 and incoming_kind in [-1,F.SMASH,F.KILL,F.DROP,F.SLICE,F.BLOCK,F.NET,F.CROSS,F.DRIVE]
-	rear_key_age=INF
+	rear_direction=false
 	rear_chord=false
+	rear_takeoff=false
 	var pending_return:=return_requested and foot_phase==FootPhase.RECOVER
 	return_requested=false
 	close_direction=Vector3.ZERO
@@ -2431,7 +2428,7 @@ func stance_mark(p:Vector3,hand:int,team:int)->Vector3:
 # Test the actual push and landing space separately for each sample.
 func manual_rear_start()->bool:
 	if not rear_chord or close_ball or not on_route(): return false
-	if (assist or (split_only and not multi)) and not malay_drill(): return false
+	if split_only and not multi and not malay_drill(): return false
 	var a=players[0]
 	var w=a.footwork
 	if not w.active or w.struck or w.direction.z<=0.: return false
@@ -2598,7 +2595,7 @@ func jump_window()->Dictionary:
 	window.reason="起跳过晚"
 	var w=a.footwork
 	var delta:Vector3=landing-a.reach_center()
-	if close_ball and rear_chord and not assist:
+	if close_ball and rear_chord:
 		var split:=Athlete.Footwork.new()
 		split.begin_split(a,a.reach_center()+rear_gap)
 		split.rear=true
@@ -2622,7 +2619,7 @@ func jump_window()->Dictionary:
 		var malay:=malay_jump_sample(a,w)
 		if not malay.is_empty():
 			return {"sample":malay,"remaining":malay[4],"reason":"","china":false,"malay":true}
-	var allow_china:=assist or rear_chord or (split_only and multi==null)
+	var allow_china:=rear_chord or china_drill()
 	if on_route() and allow_china and locked_hand==FOREHAND and delta.x>0. and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
 		var china:=rear_sample(a,true,opening)
 		if not china.is_empty():
@@ -2695,14 +2692,15 @@ func jump_sample()->Array:
 func resolve_jump():
 	if receiver!=0 or slot<=0 or jump_order or waiting_to_land or wrong_step!=null: return
 	if split_only and multi==null: return
-	if close_ball:
-		if rear_chord or close_jump: request_jump(not close_jump)
+	if rear_chord:
+		if rear_takeoff: request_jump(close_ball or slot!=4)
+	elif close_ball:
+		if close_jump: request_jump()
 	elif on_route() and not one_step_return(0):
 		# Control shots favour a grounded plant. An attack benefits from
 		# height; also consider a jump to save a lost overhead contact.
 		var low_contact:=intercept.y<1.95 or meet>=9.
 		if slot==4 or (slot!=3 and low_contact and absf(intercept.z)>=2.18): request_jump()
-		elif manual_rear_start(): request_jump(true)
 
 func request_jump(rear_only:=false):
 	if receiver!=0 or slot<=0 or jump_order or waiting_to_land or wrong_step!=null: return
@@ -3192,11 +3190,7 @@ func finish_read():
 		var baseward:=Athlete.Footwork.flat(a.recovery.target-stop)
 		return_requested=not close_ball and baseward.dot(landing-stop)>0.
 	if unstarted_ball() and not assist and slot>=0 and not select_standing_block(slot):
-		# A failed stationary block can still be the first half of a
-		# direction + stroke chord. Keep the original key-down clock.
-		var pending:=start_key
 		clear_choice()
-		start_key=pending
 	if not waiting_to_land and not standing_block: plan_stance(stance_for(a))
 
 func update_start():
@@ -3523,7 +3517,6 @@ func tick(dt:float,wall_dt:float=-1):
 	if drill_done(): return
 	# Count real key time even during slow motion and queued drill footwork.
 	var held:=wall_dt if wall_dt>=0 else dt/playback_rate()
-	rear_key_age+=held
 	if start_key!=0:
 		start_age+=held
 		if start_age>=(SMASH_CHORD if manual_smash_return() else START_CHORD): start_key=0

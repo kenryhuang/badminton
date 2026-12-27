@@ -76,19 +76,18 @@ func check_space_before_selection():
 		if not assist:
 			for i in 10: game.tick(1./120.)
 			check(not game.on_route() and game.slot<0,"held Space started approach")
-			press(KEY_D)
-			press(KEY_D,false)
+		press(KEY_D)
+		press(KEY_D,false)
 		var route=player.footwork
 		var start:Vector3=player.position
 		for i in 36: game.tick(1./120.)
 		check(game.on_route() and player.position.distance_to(start)>.05 and game.slot<0 and game.aim==0.,"Space blocked movement")
 		press(KEY_I)
 		game.tick(1./120.)
-		check(game.charging and game.slot==4 and game.jump_order,"high attack did not auto jump")
-		var when:float=game.meet
+		check(game.charging and game.slot==4 and not game.jump_order,"early Space queued a rear jump")
 		hold_space(false)
 		hold_space(true)
-		check(game.meet==when and game.players[0].footwork==route,"Space restarted approach")
+		check(game.jump_order and game.players[0].footwork==route,"Space did not jump from the existing approach")
 		shift(true)
 		shift(false)
 		game.tick(1./120.)

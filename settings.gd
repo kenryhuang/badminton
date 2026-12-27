@@ -3,7 +3,7 @@ extends "res://hud.gd"
 const MENU_BUTTON:=Rect2(878,22,136,44)
 const COURT_BUTTON:=Rect2(1274,605,136,44)
 const DONE:=Rect2(848,574,146,46)
-const LABELS:=["羽毛球运动轨迹","人物运动轨迹","辅助跑位"]
+const LABELS:=["羽毛球运动轨迹","人物运动轨迹","自动步伐"]
 const NOTES:=["场上飞行尾迹、预测球路和落点","脚下重心圈、臂展圈和挥拍轨迹","开启自动启动与回中，关闭后用方向键启动和回位"]
 
 var opened:=false
@@ -19,7 +19,6 @@ func load_preferences():
 		if not FileAccess.file_exists(path) or cfg.load(path)!=OK: continue
 		game.guide=cfg.get_value("display","shuttle",true)==true
 		game.player_guide=cfg.get_value("display","player",true)==true
-		game.assist=cfg.get_value("controls","assist",true)==true
 		return
 
 func in_menu()->bool:
@@ -28,7 +27,7 @@ func in_menu()->bool:
 func apply_options(shuttle:bool,player:bool,assist:bool):
 	game.guide=shuttle
 	game.player_guide=player
-	if game.assist!=assist:
+	if not game.tour and game.assist!=assist:
 		game.assist=assist
 		if game.phase==game.PLAY and game.receiver==0 and not game.inspecting_split() and not game.jump_order:
 			if assist and game.foot_phase==game.FootPhase.WAIT: game.start_approach()
@@ -41,7 +40,6 @@ func apply_options(shuttle:bool,player:bool,assist:bool):
 		var cfg:=ConfigFile.new()
 		cfg.set_value("display","shuttle",game.match_guides.shuttle)
 		cfg.set_value("display","player",game.match_guides.player)
-		cfg.set_value("controls","assist",assist)
 		saved=false
 		for path in game.Tour.storage_paths(file_path):
 			if cfg.save(path)==OK:
@@ -53,7 +51,8 @@ func toggle(i:int):
 	match i:
 		0: apply_options(not game.guide,game.player_guide,game.assist)
 		1: apply_options(game.guide,not game.player_guide,game.assist)
-		2: apply_options(game.guide,game.player_guide,not game.assist)
+		2:
+			if not game.tour and not in_menu(): apply_options(game.guide,game.player_guide,not game.assist)
 
 func set_open(value:bool):
 	opened=value
@@ -84,8 +83,9 @@ func handle(e:InputEvent)->bool:
 			queue_redraw()
 		if click and over: set_open(true)
 		return over
+	var options:=2 if game.tour or in_menu() else 3
 	if click or motion:
-		for i in 3:
+		for i in options:
 			if row_rect(i).has_point(e.position):
 				selected=i
 				if click: toggle(i)
@@ -95,8 +95,8 @@ func handle(e:InputEvent)->bool:
 	elif press:
 		match e.keycode:
 			KEY_ESCAPE,KEY_BACKSPACE: set_open(false)
-			KEY_UP,KEY_W: selected=posmod(selected-1,3)
-			KEY_DOWN,KEY_S,KEY_TAB: selected=(selected+1)%3
+			KEY_UP,KEY_W: selected=posmod(selected-1,options)
+			KEY_DOWN,KEY_S,KEY_TAB: selected=(selected+1)%options
 			KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: toggle(selected)
 			KEY_M: toggle(2)
 		queue_redraw()
@@ -129,6 +129,11 @@ func _draw():
 		var y:=row_rect(i).position.y
 		var on:bool=states[i]
 		panel(446,y,548,82,Color("1b3c5d") if selected==i else Color("102640"),9)
+		if i==2 and (game.tour or in_menu()):
+			txt(472,y+34,"步伐模式",21)
+			txt(472,y+61,"正式比赛仅限手动步伐" if game.tour else "练习默认自动，可在场内切换。正式比赛仅限手动。",16,PALE)
+			if game.tour: txt(880,y+48,"手动锁定",18,CYAN)
+			continue
 		if selected==i: panel(446,y+16,4,50,CYAN,2)
 		txt(472,y+34,LABELS[i],21)
 		txt(472,y+61,NOTES[i],16,PALE)

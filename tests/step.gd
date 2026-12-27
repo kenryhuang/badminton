@@ -84,8 +84,14 @@ func receive_high(practice:bool,nearby:bool,space:bool,reverse:bool)->Array:
 		check(not g.on_route() and not g.jump_order and g.locked_hand==0,"shot took over the start")
 		g.tick(DT,DT)
 		tap(KEY_D)
+		tap(KEY_SPACE)
+		check(g.slot<0 and not g.jump_order,"stroke before direction armed the jump")
+		g._input(key)
 	key.pressed=false
 	g._input(key)
+	if not nearby:
+		check(not g.jump_order,"missing final Space")
+		tap(KEY_SPACE)
 	g.power=.56
 	check(g.on_route()!=nearby and g.aim==0.,"start or aim mismatch")
 	check(g.jump_order==(space if nearby else true),"incorrect jump choice")
@@ -131,15 +137,12 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	var age:float=w.age
 	var before:Vector3=a.position
 	tap(stroke)
+	check(not g.jump_order,"stroke skipped Space")
+	tap(KEY_SPACE)
 	var label:=" %d %s+%s practice %s %.3f m %.3f s"%[side,OS.get_keycode_string(direction),char(stroke),practice,radius,seconds]
 	check(a.position==before,"teleported on selection"+label)
 	if not close: check(w==a.footwork and w.age==age,"replayed split"+label)
 	w=a.footwork
-	if seconds>g.REAR_CHORD:
-		check(not w.malay_jump and not w.china_jump,"late selection replaced running strides"+label)
-		if close: check(g.close_ball and a.adjustment!=null and not g.jump_order,"late chord stopped adjustment"+label)
-		g.split_only=false
-		return
 	check(g.on_route() and not g.close_ball and a.adjustment==null,"two active routes"+label)
 	check(w.china_jump==(side>=0) and w.malay_jump==(side<0) and g.jump_order,"missed opening"+label)
 	check(w.straight_jump==(side==0),"wrong rear jump type"+label)
@@ -194,6 +197,7 @@ func check_rear_smash(side:int,late:bool,practice:bool)->Array:
 	tap(KEY_S if side==0 else (KEY_A if side<0 else KEY_D))
 	for i in 8: g.tick(DT,DT)
 	tap(KEY_I)
+	tap(KEY_SPACE)
 	var tag:=" rear smash %d late %s practice %s"%[side,late,practice]
 	var plan:=[g.meet,g.intercept,g.destination,g.jump_order]
 	check(g.jump_order!=late,"wrong launch decision"+tag)
@@ -271,6 +275,7 @@ func check_deep_smash():
 		tap(KEY_S)
 		for i in 17: g.tick(F.DT,F.DT)
 		tap(KEY_I)
+		tap(KEY_SPACE)
 		check(not a.footwork.china_jump and g.jump_order==early,"unsafe deep jump or missed retreat")
 		play()
 		check(g.last_jump==early and a.hit.z<0.,"forced a deep contact behind the hips")
@@ -311,7 +316,9 @@ func close_rear_limits():
 		else:
 			if scenario!="direct": tap(KEY_A if scenario=="wrong" else (KEY_S if scenario=="straight" else KEY_D))
 			tap(KEY_J)
-		var jump:bool=scenario in ["reverse","straight"]
+		if scenario=="reverse": check(g.aim>0. and not a.adjustment,"aim key moved feet")
+		if scenario=="straight": tap(KEY_SPACE)
+		var jump:bool=scenario=="straight"
 		check(g.jump_order==jump and a.footwork.china_jump==jump,"incorrect rear trigger "+scenario)
 		if jump:
 			check(g.aim==0. and g.depth_aim==0.,"opening key changed shot direction")
@@ -362,7 +369,7 @@ func run():
 					rear_opening(practice,side,direction,stroke,1.62,.067 if direction==KEY_S else 0.)
 			for rate in [1.,.25]:
 				rear_opening(practice,side,key,KEY_J,1.10,.139,rate)
-				rear_opening(practice,side,KEY_S,KEY_J,1.10,g.REAR_CHORD,rate)
+				rear_opening(practice,side,KEY_S,KEY_J,1.10,.140,rate)
 				rear_opening(practice,side,KEY_S,KEY_I,1.10,.141,rate)
 				rear_opening(practice,side,KEY_S,KEY_J,2.25,.139,rate)
 				rear_opening(practice,side,KEY_S,KEY_I,2.25,.141,rate)

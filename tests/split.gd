@@ -543,7 +543,7 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		key(code,false)
 	if team!=1:
 		if not auto or team<0: advance(48)
-		if not auto or team<0:
+		if not auto or team<0 or china:
 			key(direction)
 			key(direction,false)
 		if china:
@@ -552,14 +552,11 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 			key(KEY_SPACE,false)
 			check(game.slot<0 and not game.jump_order,"Space before selection started China jump")
 		if team==0 or china:
-			# This probe measures the grounded Malay plant. An immediate
-			# manual stroke now requests the airborne version in step.gd.
-			if team==0 and not auto and not china:
-				for i in ceili((game.REAR_CHORD+.01)/dt): game.tick(dt,dt)
+			# Without Space the left approach remains a grounded clear.
 			key(KEY_I if china else KEY_J)
 			key(KEY_I if china else KEY_J,false)
 		if china:
-			check(game.jump_order==(team==0),"wrong live or single-feed jump rule")
+			check(not game.jump_order,"early Space was queued")
 			key(KEY_SPACE)
 			key(KEY_SPACE,false)
 	var w=b.footwork
@@ -756,6 +753,8 @@ func check_jump_choice():
 	var w=a.footwork
 	var start:Vector3=a.position
 	var age:float=w.age
+	key(KEY_D)
+	key(KEY_D,false)
 	key(KEY_I)
 	key(KEY_I,false)
 	key(KEY_SPACE)
@@ -792,7 +791,7 @@ func rally_clear(team:int):
 		key(KEY_RIGHT,false)
 		key(KEY_I)
 		key(KEY_I,false)
-		check(b.footwork.china_jump and game.jump_order,"automatic China jump missing")
+		check(not game.jump_order,"China jump before Space")
 		key(KEY_SPACE)
 		key(KEY_SPACE,false)
 	check(b.footwork.china_jump,"standard attacking clear must allow China jump")

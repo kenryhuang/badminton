@@ -375,6 +375,12 @@ func manual_smash_keys():
 				press(direction if lag<0 else KEY_K)
 				var left:bool=direction==KEY_LEFT
 				var wrong:bool=left and gap>a.reach_radius
+				if lag<0 and gap<a.reach_radius:
+					check(g.slot==2 and g.charging and (g.aim<0. if left else g.aim>0.),"immediate aim lost after block")
+					check(not g.on_route() and g.wrong_step==null and a.adjustment==null,"aim initiated a defensive step")
+					press(direction,false)
+					press(KEY_K,false)
+					continue
 				check(g.slot==2 and g.charging and g.aim==0.,"defensive chord lost stroke or steered")
 				check((g.wrong_step!=null)==wrong,"defensive chord ignored direction")
 				if lag<0: check(is_equal_approx(g.power,absf(lag)*DT/g.CHARGE_SECONDS),"lost early charge")

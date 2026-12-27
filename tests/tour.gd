@@ -89,8 +89,17 @@ func test_game():
 	check(full>g.player_flight(Vector3(0,2.4,4),g.F.SMASH,.99).v.length(),"late charge still matters")
 	g.spend(0,.5)
 	check(g.run_speed(0)<4.22,"fatigue")
+	check(g.panels_hidden() and not g.assist,"tour starts manual and compact")
+	tap(KEY_M)
+	tap(KEY_Q)
+	tap(KEY_M)
+	g.settings.toggle(2)
+	g.settings.apply_options(true,true,true)
+	tap(KEY_ESCAPE)
+	check(not g.assist,"competition allowed assistance")
 	tap(KEY_U)
-	check(g.panels_hidden(),"tour compact score")
+	check(not g.panels_hidden(),"tour U cannot show panels")
+	tap(KEY_U)
 	var first_end=t.d.end
 	for side in [0,1,0]:
 		for i in 21:
@@ -127,7 +136,7 @@ func test_game():
 	check(m.page==m.HOME and m.focus==3,"home resume")
 	tap(KEY_ENTER)
 	tap(KEY_ENTER)
-	check(g.tour==t and g.tour.d.round==1,"resume")
+	check(g.tour==t and g.tour.d.round==1 and g.panels_hidden() and not g.assist,"resume")
 	tap(KEY_ESCAPE)
 	tap(KEY_H)
 	tap(KEY_UP)
@@ -140,6 +149,7 @@ func test_game():
 	check(m.focus==m.Drill.DUEL,"practice wrap")
 	tap(KEY_ENTER)
 	check(not m.visible and not g.tour and g.players[0].visible,"practice")
+	check(g.assist and not g.panels_hidden(),"practice inherited tournament restrictions")
 	DirAccess.remove_absolute(t.file_path)
 
 func run():

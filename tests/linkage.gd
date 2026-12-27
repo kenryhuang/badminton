@@ -47,6 +47,8 @@ func malay(dt:float,radius:float):
 	for i in roundi(.15/dt): g.tick(dt,dt)
 	tap(KEY_A)
 	tap(KEY_I)
+	check(not g.jump_order,"Malay jump before Space")
+	tap(KEY_SPACE)
 	var w=a.footwork
 	check(w.malay_jump,"missed manual rear chord")
 	var load:=0.
@@ -214,11 +216,9 @@ func rear_route(dt:float,goal:Vector3,code:int,delay:float,flat_clear:=false):
 			low_hand=shown("Grip").y-low_hip
 	var t:float=w.age
 	tap(KEY_I)
+	tap(KEY_SPACE)
 	var label:=str([land,code,delay])
 	print("Route ",label," chord=",g.rear_chord," jump=",g.jump_order," malay=",w.malay_jump," time=",g.meet," mark=",g.destination," height=",g.jump_height," step=",w.length)
-	if delay>g.REAR_CHORD:
-		check(not w.malay_jump,"late chord triggered Malay "+label)
-		return
 	check(w==a.footwork and w.age==t,"restarted first step "+label)
 	check(g.jump_order and w.malay_jump,"lost rear jump from base "+label)
 	if not w.malay_jump: return
@@ -314,8 +314,7 @@ func practice_jump(dt:float,automatic:bool,feed:int,direction:int,space_first:=f
 	stroke.pressed=true
 	g._input(stroke)
 	check(not g.jump_order and g.selected==F.SMASH,"I must select a grounded smash")
-	# The flatter right feed needs an earlier push. The left feed
-	# should still jump outside the 140 ms rally chord.
+	# The flatter right feed needs an earlier push than the left.
 	for i in roundi((.12 if china else .24)/dt): g.tick(dt,dt)
 	var elapsed:float=w.age
 	var power:float=g.power
@@ -377,7 +376,9 @@ func return_sequence(dt:float,manual:bool):
 	for i in ceili((3.1 if manual else 12.)/dt):
 		if manual:
 			if i==start: tap(KEY_A)
-			if i==start+roundi(.067/dt): tap(KEY_I)
+			if i==start+roundi(.067/dt):
+				tap(KEY_I)
+				tap(KEY_SPACE)
 		elif g.receiver==0 and g.slot<0 and i>=start:
 			tap([KEY_J,KEY_J,KEY_K,KEY_J,KEY_I,KEY_J][g.rally/2])
 		var pos:Vector3=a.position

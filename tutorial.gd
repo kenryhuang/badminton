@@ -2,24 +2,17 @@ extends RefCounted
 
 const F=preload("res://flight.gd")
 const Feed=preload("res://multiball.gd")
-enum {MOVE,ADJUST,SHOTS,AIM,DEFEND,RETURN,JUMP,REAR,DIVE}
+enum {MOVE,SHOTS,RETURN,AIM,DEFEND,ADJUST,JUMP,REAR,DIVE}
 enum {SERVING,INCOMING,OUTGOING,RESULT,DONE}
-const NAMES:=["四角移动","圈内调整","指定击球","跑位与瞄准","快速接杀","击球后回中","近身跳杀","后场一步跳","鱼跃救球"]
-const COUNTS:=[4,1,5,1,1,1,1,3,1]
-const TIPS:=[
-	["大圆外，朝橙色落点启动。","W 向前，S 后退，A 左 D 右。","斜向按对一个方向即可。","本课只移动，不用击球。"],
-	["小圆和大圆内可以直接选招。","想给持拍臂留出更多空间，","可以先轻按方向调整一步。","这次向左让位，再打平高球。"],
-	["J 平高球，Shift + J 高远球。","K 吊球，I 杀球，L 平抽，O 劈吊。","网前 J 挑球，K 搓球，O 勾球。","松开保留力度，触球时自动挥拍。"],
-	["先用方向启动，再选击球。","选招后 A / D 调左右方向，","W / S 调深浅，松开保留。","启动键要松开再按才会瞄准。"],
-	["看到杀球再按方向和击球。","可以同时按下，也可以连按。","接杀时如果 K 先按下，","140 毫秒内要补上方向。"],
-	["球离拍后，朝回位点按一次。","长按会在到位后沿按键方向续步。","对手再出球时，即便方向相同，","也要重新按方向键启动。"],
-	["大圆内的高球可以申请起跳。","按空格和 I，系统选择起跳点。","默认直线，触球前可再按方向。","腾空后改线不会改变落地位置。"],
-	["后场高球在身后、小圆外，","最远到大圆外约一步。","方向和 I 同按，或先按方向，","140 毫秒内按 I，不用空格。"],
-	["朝前方或侧方低球启动，","按 E 请求扑救，来不及才扑。","伸拍完成前按 K 挡网或 L 抽球。","只有拍面够到才算回球。"]]
+enum Combo {START,MOVE,SHOT,AIM}
+const NAMES:=["启动步","击球","回中","改线","接杀","微调","跳杀","后场跳","鱼跃"]
+const COUNTS:=[4,5,1,3,1,1,1,3,1]
+const AIM_CORNERS:=["左前","右后","左后"]
+const AIM_STEPS:=["启动","移动","选球","改线"]
 const SHOTS_ORDER:=[F.FLAT_CLEAR,F.DROP,F.SMASH,F.DRIVE,F.SLICE]
 const SHOT_KEYS:="JKILO"
 const CORNERS:=["左前","右前","左后","右后"]
-const AXES:=["A / W","D / W","A / S","D / S"]
+const REAR_KEYS:=[KEY_D,KEY_S,KEY_A]
 const JUMPS:=["右后中国跳","正后起跳","左后马来步"]
 const RETRY:=-1
 const BACK:=-2
@@ -41,10 +34,22 @@ var stepped:=false
 var adjusted:=false
 var expected_key:=0
 var expected_kind:=-1
+var aim_side:=1
 var hint:=""
 var frozen:=false
 var action_time:=0.
-var choice_time:=0.
+var key_font:=SystemFont.new()
+var arrow_fill:PackedVector2Array
+var arrow_border:PackedVector2Array
+
+func _init():
+	key_font.font_names=["Comic Sans MS","Arial Rounded MT Bold","Arial Black","DejaVu Sans"]
+	key_font.font_weight=900
+	var arrow:=PackedVector2Array([Vector2.ZERO,Vector2(-21,-15),Vector2(-20,-6),
+		Vector2(-38,-6),Vector2(-38,6),Vector2(-20,6),Vector2(-21,15)])
+	arrow_fill=Geometry2D.offset_polygon(arrow,3.2,Geometry2D.JOIN_ROUND)[0]
+	arrow_border=arrow_fill.duplicate()
+	arrow_border.append(arrow_fill[0])
 
 func open(g):
 	seen.clear()
@@ -75,7 +80,6 @@ func start(g,index:int,number:=0):
 	state=SERVING
 	clock=0.
 	action_time=0.
-	choice_time=0.
 	success=false
 	message=""
 	stepped=false
@@ -127,12 +131,19 @@ func configure(g):
 			else:
 				origin=landing_point()-Vector3(.02 if chapter==ADJUST else .47,0,-.24)
 		AIM,RETURN:
-			kind=F.SLICE
-			feed=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.6)
-			origin=Vector3(1.65,0.,3.70)
-			expected_kind=F.NET if chapter==AIM else F.LIFT
-			expected_key=KEY_K if chapter==AIM else KEY_J
-			pause_at=.08
+			aim_side=-1 if part==1 else 1
+			if part==0:
+				kind=F.SLICE
+				feed=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.6)
+				origin=Vector3(1.65,0.,3.70)
+				expected_kind=F.NET if chapter==AIM else F.LIFT
+				expected_key=KEY_K if chapter==AIM else KEY_J
+				pause_at=.08
+			else:
+				var goal:=Vector3(-1.65*aim_side,0,5.72)
+				feed=F.new(source,Feed.arc(source,goal,.21,true))
+				expected_kind=F.CLEAR if part==1 else F.SMASH
+				expected_key=g.HIGH_CLEAR_KEY if part==1 else KEY_I
 		DEFEND:
 			kind=F.SMASH
 			origin=Vector3(-2.30,0,3.5)
@@ -185,7 +196,7 @@ func task()->String:
 		MOVE: return "移动到"+CORNERS[part]+"接球位"
 		ADJUST: return "向左调整后打平高球"
 		SHOTS: return "打出"+F.NAMES[expected_kind]
-		AIM: return "左前搓球，向右改线"
+		AIM: return AIM_CORNERS[part]+F.NAMES[expected_kind]+("，向右改线" if aim_side>0 else "，向左改线")
 		DEFEND: return "向右接杀挡网"
 		RETURN: return "上网挑球，再回中"
 		JUMP: return "近身高球起跳杀球"
@@ -216,13 +227,13 @@ func evaluate(g,slot:int,aim:float):
 		message="鱼跃救球成功 · "+name if success else "要扑出去并用 K 或 L 触球"
 		return
 	if shot!=expected_kind or slot!=g.SLOTS.find(expected_key):
-		message="这球是%s，请用 %s 打%s"%[name,String.chr(expected_key),F.NAMES[expected_kind]]
+		message="请用 %s 打%s"%[shot_key(),F.NAMES[expected_kind]]
 		return
 	if chapter==ADJUST and not adjusted:
 		message="先向左移动，再按 J"
 		return
-	if chapter==AIM and (not stepped or aim<=0. or g.ball.v.x<=0.):
-		message="选 K 后，触球前再按 D"
+	if chapter==AIM and (not stepped or aim*aim_side<=0. or g.ball.v.x*aim_side<=0.):
+		message="选球后，触球前再按 "+("D" if aim_side>0 else "A")
 		return
 	if chapter==DEFEND and not stepped:
 		message="向右启动后再挡网"
@@ -231,10 +242,28 @@ func evaluate(g,slot:int,aim:float):
 		message="没有腾空击球，请提前起跳"
 		return
 	if chapter==REAR and not [w.china_jump and not w.straight_jump,w.straight_jump,w.malay_jump][part]:
-		message="方向和 I 要在 140 毫秒内按下"
+		message="先方向，再击球，最后空格"
 		return
 	success=true
 	message=task()+"成功" if chapter!=RETURN else "已挑球，按方向回中"
+
+func shot_key()->String:
+	return "Shift+J" if expected_kind==F.CLEAR else String.chr(expected_key)
+
+func combo_stage(g)->int:
+	if state==SERVING: return Combo.START
+	if state!=INCOMING: return Combo.AIM
+	if g.slot>0:
+		# A tap won't clear the net from the rear. Allow another hold of I.
+		if expected_kind==F.SMASH and g.power<.25: return Combo.SHOT
+		return Combo.AIM
+	if not g.on_route() and not g.waiting_to_land: return Combo.START
+	# Let the actual first stride play out before offering the stroke.
+	if g.players[0].position.distance_to(origin)<.65: return Combo.MOVE
+	return Combo.SHOT
+
+func needs_aim(g)->bool:
+	return chapter==AIM and state==INCOMING and combo_stage(g)==Combo.AIM and g.aim*aim_side<=0.
 
 func advance(g,dt:float):
 	if state==DONE: return
@@ -275,23 +304,25 @@ func advance(g,dt:float):
 			return
 		g.tick(dt,dt)
 		return
-	# Freeze at the decision, not at a timer on the UI. Once a direction
-	# starts a timed combination its wall clock continues at normal speed.
+	# Keep the real shot paused at each new input in a combination.
 	var moving:bool=g.on_route() or a.adjustment!=null or g.wrong_step!=null
 	if moving: stepped=true
 	if chapter==ADJUST and a.position.x<origin.x-.18: adjusted=true
 	if stepped: action_time+=dt
-	if g.slot>0: choice_time+=dt
 	var incoming:float=g.ball.elapsed+g.delay
 	frozen=incoming>=pause_at and not stepped and g.slot<0 and g.start_key==0
-	if chapter==AIM and g.slot==2 and g.aim<=0. and g.wrong_step==null and choice_time>.24:
-		frozen=g.movement_keys().x<=0.
+	if chapter==AIM and incoming>=pause_at and g.wrong_step==null:
+		var stage:=combo_stage(g)
+		frozen=stage==Combo.START or (stage==Combo.SHOT and not g.charging)
+		if needs_aim(g) and (not g.charging or g.power>=.5):
+			frozen=g.movement_keys().x*aim_side<=0.
 	if g.wrong_step==null and stepped and g.slot<0:
 		if chapter==ADJUST and adjusted and action_time>.85: frozen=true
-		if chapter in [AIM,RETURN,DIVE] and action_time>.26 and g.on_route(): frozen=true
-		if chapter==REAR and action_time>.18:
-			finish(false,"按慢了，方向和 I 一起按")
-			return
+		if chapter in [RETURN,DIVE] and action_time>.26 and g.on_route(): frozen=true
+	if chapter==REAR and g.rear_direction: frozen=true
+	if chapter in [REAR,JUMP] and g.slot==4 and not g.jump_order:
+		frozen=not g.charging or g.power>=.5
+	if chapter==DEFEND and (g.waiting_to_land or stepped) and g.slot<0: frozen=true
 	if frozen: return
 	var slot:int=g.slot
 	var aim:float=g.aim
@@ -329,6 +360,20 @@ func handle(m,e):
 		if state==SERVING or (state==INCOMING and g.ball.elapsed+g.delay<pause_at-.00001): return
 		if state!=INCOMING and not (state==OUTGOING and chapter==RETURN and direction): return
 		if chapter==MOVE and not direction: return
+		if chapter==AIM:
+			match combo_stage(g):
+				Combo.START:
+					if not direction: return
+				Combo.MOVE: return
+				Combo.SHOT:
+					var stroke:int=g.HIGH_CLEAR_KEY if key==KEY_J and e.shift_pressed else key
+					if stroke!=expected_key: return
+				Combo.AIM:
+					if not direction: return
+		if chapter in [REAR,JUMP] and not g.jump_order:
+			var next:=KEY_SPACE if g.slot==4 else KEY_I
+			if chapter==REAR and not g.rear_direction and g.slot<0: next=REAR_KEYS[part]
+			if g.ARROW_AIM.get(key,key)!=next: return
 		if state==INCOMING and g.unstarted_ball() and key in g.SLOTS and chapter not in [DEFEND,REAR]:
 			hint="大圆外，先按方向启动"
 			return
@@ -345,90 +390,174 @@ func navigate(m,id:int):
 		if state==RESULT: clock=3.
 	else: start(m.game,id)
 
+# Key, immediate effect, one short instruction.
 func prompt(g)->Array:
-	var a=g.players[0]
-	if state==DONE: return ["Enter","完成教学，返回练习菜单"]
-	if state==RESULT: return ["通过" if success else "重试",message]
-	if state==SERVING or (state==INCOMING and g.ball.elapsed+g.delay<pause_at-.00001): return ["准备","看对手出球，等提示亮起"]
+	if state==DONE: return ["Enter","教学完成","返回练习菜单"]
+	if state==RESULT: return ["通过" if success else "重试",message,""]
+	if state==SERVING or (state==INCOMING and g.ball.elapsed+g.delay<pause_at-.00001):
+		return ["准备","看对手出球",""]
 	if state==OUTGOING:
 		if chapter==RETURN and success:
-			return ["S","触球后轻按一次，向后回中"] if not g.return_requested else ["回中","观察制动和回位"]
-		return ["触球",g.last]
-	if g.wrong_step!=null: return ["纠正","方向错了，朝落点重新启动"]
-	if hint!="": return ["提示",hint]
-	if chapter==MOVE:
-		return ["移动中","到达绿色圈后自动换点"] if g.on_route() else [AXES[part],"任选一个方向启动"]
-	if chapter==ADJUST and not adjusted and g.slot<0: return ["A","轻按一次，向左调整"]
-	if chapter in [AIM,RETURN] and not g.on_route(): return ["A / W","左前启动，再选招"]
-	if chapter==AIM and g.slot==2 and g.aim<=0: return ["D","现在按右，调整出球方向"]
-	if chapter==DEFEND and not g.on_route(): return ["D + K","向右启动，接杀挡网"]
-	if chapter==DEFEND and g.slot<0: return ["K","立即挡网"]
+			if not g.return_requested: return ["S","向后回中","球离拍后，朝回位点轻按一次"]
+			return ["回中","回到接球位","下一拍要重新按方向"]
+		return ["出拍",F.NAMES[g.players[0].struck_kind],""]
+	if g.wrong_step!=null: return ["纠正","朝落点重新启动",""]
+	var started:bool=g.on_route() or g.waiting_to_land
+	if chapter==MOVE and started: return ["移动","自动跑到接球位","轻按即可，无需一直按住"]
+	if chapter in [MOVE,AIM,RETURN] and not started and g.slot<0:
+		var keys:=PackedStringArray()
+		for key in g.STEER_KEYS:
+			if g.matches_landing(key): keys.append(String.chr(key))
+		var corner:String=CORNERS[part] if chapter==MOVE else AIM_CORNERS[part]
+		return [" 或 ".join(keys),"向"+corner+"启动","大圈外，任选一个方向轻按一次"]
+	if chapter==ADJUST and not adjusted and g.slot<0: return ["A","向左让一步","圈内轻按微调，也可直接击球"]
+	if chapter==AIM:
+		match combo_stage(g):
+			Combo.MOVE: return ["移动","跑向接球位","松开方向键，等击球提示"]
+			Combo.SHOT:
+				if expected_kind==F.CLEAR: return [shot_key(),"选择高远球","按住 Shift 再按 J，蓄力约 0.3 秒"]
+				if expected_kind==F.SMASH:
+					if g.slot>0: return ["I","杀球蓄力   %d%%"%roundi(g.power*100),"按住 I 蓄力至 25%，再向右改线"]
+					return ["I","选择杀球","按住 I 约 0.3 秒，再向右改线"]
+				return ["K","选择搓球","先按击球键，再用方向键改线"]
+		if needs_aim(g):
+			return ["D 或 →" if aim_side>0 else "A 或 ←","向右改线" if aim_side>0 else "向左改线","已选"+F.NAMES[expected_kind]+"，方向键只瞄准"]
+	if chapter==DEFEND and g.slot<0:
+		return ["K","挡回网前","启动后立即击球"] if started else ["D","向右启动","看准杀球方向，轻按一次"]
+	if chapter in [REAR,JUMP] and g.charging and g.slot==4 and g.power<.5 and not g.jump_order:
+		return ["I","蓄力   %d%%"%roundi(g.power*100),"按住至 50%"]
 	if chapter==JUMP and not g.jump_order:
-		if g.close_jump: return ["I","按住 I 约 0.3 秒再松开"]
-		return ["空格","先请求起跳，再按住 I"]
-	if chapter==REAR and not g.on_route(): return [["D + I","S + I","A + I"][part],"方向和杀球一起按"]
-	if chapter==REAR and g.slot<0: return ["I","立刻按 I 杀球"]
+		return ["空格","起跳杀球","I  →  空格"] if g.slot==4 else ["I","按住蓄力","I  →  空格"]
+	if chapter==REAR and not g.jump_order:
+		var first:=String.chr(REAR_KEYS[part])
+		var order:=first+"  →  I  →  空格"
+		if g.slot==4: return ["空格",JUMPS[part],order]
+		if g.rear_direction: return ["I","按住蓄力",order]
+		return [first,"向"+["右后","正后","左后"][part]+"启动",order]
 	if chapter==DIVE:
-		if not g.on_route(): return ["W / D","向右前方启动"]
-		if not g.dive_requested and a.dive==null: return ["E","跑动中请求鱼跃"]
-		if g.slot<0: return ["K / L","伸拍前选挡网或平抽"]
+		if not started and g.players[0].dive==null: return ["W","向右前启动","朝低球轻按一次"]
+		if not g.dive_requested and g.players[0].dive==null: return ["E","鱼跃扑救","跑动中按下"]
+		if g.slot<0: return ["K","伸拍挡网","也可按 L 平抽"]
 	if g.slot>0:
-		if expected_key!=0 and g.SLOTS[g.slot]!=expected_key: return [String.chr(expected_key),"选招不对，触球前可以换招"]
-		return [F.NAMES[g.selected],"正在准备击球，松开保留力度"]
-	if chapter==SHOTS and expected_kind==F.DRIVE: return ["L","轻按一次，打平抽"]
-	if chapter==AIM: return ["K","按住约 0.2 秒，再按 D"]
-	if expected_key!=0: return [String.chr(expected_key),"按住约 0.3 秒，让球过网"]
-	return ["方向","朝落点启动"]
+		if expected_key!=0 and g.SLOTS[g.slot]!=expected_key: return [shot_key(),"切换击球","触球前可以换招"]
+		return ["蓄力" if g.charging else "待击",F.NAMES[g.selected]+"   %d%%"%roundi(g.power*100),"左右调方向，上下调深浅"]
+	if expected_kind==F.DRIVE: return ["L","平抽","轻按一次"]
+	return [shot_key(),F.NAMES[expected_kind],"按住约 0.3 秒，松开保留力度"]
+
+# Keep the key above the free shoulder, clear of both projected flights.
+func key_position(g,head:Vector2)->Vector2:
+	var cam:Camera3D=g.arena.cam
+	var ball:=cam.unproject_position(g.ball.p)
+	var best:=Vector2.ZERO
+	var clearance:=-1.
+	var points:=PackedVector2Array([ball,cam.unproject_position(g.landing)])
+	for p in g.prediction: points.append(cam.unproject_position(p))
+	if state==INCOMING and g.aiming():
+		for p in g.aim_path: points.append(cam.unproject_position(p))
+	for offset in [Vector2(114,-72),Vector2(-114,-72),Vector2(133,-30),Vector2(-133,-30)]:
+		var center:Vector2=head+offset
+		var distance:=INF
+		var stem:=head.lerp(center,.25)
+		for p in points:
+			distance=minf(distance,p.distance_to(Geometry2D.get_closest_point_to_segment(p,stem,center)))
+		if distance>clearance:
+			best=center
+			clearance=distance
+		if clearance>=62.: break
+	return best
+
+func draw_pointer(m,center:Vector2,head:Vector2,pulse:float):
+	var dir:=center.direction_to(head)
+	var tip:=head-dir*(45.-10.*pulse)
+	m.draw_set_transform(tip,dir.angle())
+	var fill:=Color("ffab26").lerp(Color("fff56b"),pulse)
+	m.draw_colored_polygon(arrow_fill,fill)
+	m.draw_polyline(arrow_border,m.INK,3.4,true)
+	m.draw_line(Vector2(-34,-3),Vector2(-18,-3),m.WHITE,2.5,true)
+	m.draw_line(Vector2(-17,-9),Vector2(-6,-2),m.WHITE,2.5,true)
+	m.draw_set_transform(Vector2.ZERO)
+
+func draw_key_label(m,center:Vector2,label:String,size:int):
+	var font:Font=m.cn if label=="空格" or label.contains("→") or label.contains("←") else key_font
+	var width:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
+	var pos:=Vector2(-width*.5,size*.34)
+	m.draw_set_transform(center,-.075,Vector2(minf(1.,64./width),1.))
+	m.draw_string_outline(font,pos+Vector2.DOWN*3.,label,HORIZONTAL_ALIGNMENT_LEFT,-1,size,7,m.INK)
+	m.draw_string_outline(font,pos,label,HORIZONTAL_ALIGNMENT_LEFT,-1,size,6,m.INK)
+	m.draw_string(font,pos+Vector2.DOWN*3.,label,HORIZONTAL_ALIGNMENT_LEFT,-1,size,m.CYAN)
+	m.draw_string(font,pos,label,HORIZONTAL_ALIGNMENT_LEFT,-1,size,Color.WHITE)
+	m.draw_set_transform(Vector2.ZERO)
+
+func draw_key(m,label:String):
+	var g=m.game
+	var a=g.players[0]
+	var head:Vector2=g.arena.cam.unproject_position(a.shape.to_global(a.shape.get_bone_global_pose(a.bones.Head).origin))
+	var center:=key_position(g,head)
+	var pulse:=.5+.5*sin(Time.get_ticks_msec()*.008)
+	m.draw_circle(center,39,Color(m.INK,.48),true,-1,true)
+	m.draw_arc(center+Vector2.DOWN*2.,39,0,TAU,64,m.INK,9.,true)
+	m.draw_arc(center,39,0,TAU,64,m.LIME.lerp(m.WHITE,.36*pulse),5.,true)
+	m.draw_arc(center,33,3.83,4.48,16,Color(m.WHITE,.8),3.,true)
+	m.draw_circle(center+Vector2(-28,-15),2.,m.WHITE,true,-1,true)
+	if label=="Shift+J":
+		draw_key_label(m,center+Vector2(0,-13),"Shift",19)
+		draw_key_label(m,center+Vector2(0,11),"+J",27)
+	else:
+		draw_key_label(m,center,label,48 if label.length()==1 else 30)
+	draw_pointer(m,center,head,pulse)
+
+func draw_prompt(m):
+	var cue:=prompt(m.game)
+	var warning:=hint!="" and state==INCOMING
+	var note:String=hint if warning else cue[2]
+	var show_key:=frozen or needs_aim(m.game)
+	var tint:Color=m.LIME if show_key or state==DONE or state==RESULT and success else m.CYAN
+	if state==RESULT and not success or m.game.wrong_step!=null: tint=m.RED
+	if show_key: draw_key(m,cue[0].replace(" 或 ","/"))
+	m.panel(1076,24,340,106,Color(m.INK,.76))
+	var key_size:=28 if show_key else 23
+	m.txt(1096,66,cue[0],key_size,tint)
+	if note=="":
+		m.txt(1096,104,cue[1],17,m.WHITE)
+		return
+	var divider:float=1096+m.cn.get_string_size(cue[0],HORIZONTAL_ALIGNMENT_LEFT,-1,key_size).x+16.
+	m.line(divider,47,divider,68,Color(m.PALE,.5))
+	m.txt(divider+16,66,cue[1],22,m.WHITE)
+	m.txt(1096,104,note,17,m.RED if warning else m.PAPER)
 
 func paint(m):
 	var g=m.game
-	var a=g.players[0]
 	var live:bool=g.phase==g.PLAY
 	m.draw_trails(live)
-	if live: m.draw_live_marker()
+	draw_prompt(m)
 	if state==INCOMING and g.aiming() and g.aim_path.size()>1:
 		m.draw_aim_path(m.LIME if g.aim_result=="预计落点" else m.RED)
-	if chapter==MOVE and state==INCOMING and g.wrong_step==null: m.training_marker(g.destination)
-	if chapter==RETURN and state==OUTGOING and success: m.training_marker(a.recovery.target)
-	# Keep the court clear between the two side panels, including the
-	# baseline and the shuttle at the top of a defensive clear.
-	m.panel(24,24,285,267)
-	m.stripe(45,66,m.LIME)
-	m.txt(82,66,"操作教学    /    手动模式",18,m.CYAN)
-	m.txt(45,113,task(),23)
+	if chapter==MOVE and state==INCOMING and g.on_route(): m.training_marker(g.destination)
+	if chapter==RETURN and state==OUTGOING and success: m.training_marker(g.players[0].recovery.target)
+	if live: m.draw_live_marker()
+	m.panel(24,24,302,106)
+	m.stripe(44,60,m.LIME)
+	m.txt(82,60,"手动教学",18,m.CYAN)
+	m.txt(234,60,"%02d / 09"%(chapter+1),17,m.PALE,true)
+	m.txt(44,99,task(),23)
 	for i in COUNTS[chapter]:
-		var w:float=244./COUNTS[chapter]
-		m.panel(45+i*w,134,w-5,5,m.LIME if i<part or (i==part and success and state>=RESULT) else (m.CYAN if i==part else m.RULE),2)
-	for i in 4: m.txt(44,174+30*i,TIPS[chapter][i],16,m.PAPER)
-	m.panel(24,307,285,161)
-	var cue:=prompt(g)
-	var tint:Color=m.LIME if frozen or state==DONE or state==RESULT and success else m.CYAN
-	if state==RESULT and not success or hint!="" or g.wrong_step!=null: tint=m.RED
-	m.txt(45,342,"第 %d / %d 球"%[part+1,COUNTS[chapter]],16,m.PALE)
-	var phase:="等你操作" if frozen else "对方喂球" if state==SERVING else "自动继续" if state==RESULT else "已完成" if state==DONE else "实战演练"
-	if state==RESULT and not success: phase="自动重试"
-	m.txt(222,342,phase,16,tint,false,true)
-	m.panel(45,358,119,46,tint,8)
-	m.txt(104,390,cue[0],21,m.INK,false,true)
-	if g.slot>0 and state==INCOMING:
-		m.txt(184,378,"力度  %d%%"%roundi(g.power*100),15)
-		m.panel(184,390,98,6,m.RULE,2)
-		if g.power>0: m.panel(184,390,98*g.power,6,m.LIME,2)
-	m.txt(44,442,cue[1],16 if cue[1].length()<=15 else 14,m.WHITE)
-	if chapter==MOVE:
-		m.panel(24,484,285,74)
-		m.txt(44,514,"教学已切换为手动模式",16,m.CYAN)
-		m.txt(44,541,"实战按 M 关闭辅助跑位。",16,m.PALE)
-	m.panel(1180,24,236,474)
-	m.txt(1201,64,"课程目录",20)
-	m.txt(1350,63,"%02d / 09"%(chapter+1),16,m.CYAN,true,true)
+		var w:float=266./COUNTS[chapter]
+		var passed:bool=i<part or (i==part and success and state>=RESULT)
+		m.panel(44+i*w,114,w-5,4,m.LIME if passed else (m.CYAN if i==part else m.RULE),2)
+	if chapter==AIM:
+		var stage:=combo_stage(g)
+		m.panel(24,138,302,46,Color(m.INK,.76))
+		for i in AIM_STEPS.size():
+			var x:=33+i*73
+			if i==stage: m.panel(x,145,64,32,m.LIME,7)
+			m.txt(x+32,167,AIM_STEPS[i],17,m.INK if i==stage else m.WHITE,false,true)
+	m.action(1076,142,164,"重试   R",RETRY)
+	m.action(1252,142,164,"退出   Esc",BACK)
+	m.panel(149,732,1142,60)
 	for i in NAMES.size():
-		var y:=82+i*45
-		m.areas.append([Rect2(1190,y,216,42),i])
-		if i==chapter: m.panel(1191,y,214,41,Color("214460"),7)
-		m.txt(1204,y+27,"%02d"%(i+1),17,m.LIME if i==chapter else m.DIM,true)
-		m.txt(1243,y+27,NAMES[i],17,m.WHITE if i==chapter else m.PALE)
-		if seen.has(i): m.draw_circle(Vector2(1386,y+21),4,m.LIME)
-	m.action(24,720,188,"返回练习   Esc",BACK)
-	m.action(1228,720,188,"重试本球   R",RETRY)
-	if state==DONE: m.action(514,81,412,"完成教学     /     返回练习菜单   Enter",NEXT,true)
+		var x:=157+i*125
+		m.areas.append([Rect2(x,740,125,44),i])
+		if i==chapter: m.panel(x,740,122,44,m.LIME,7)
+		m.txt(x+15,769,"%02d"%(i+1),16,m.INK if i==chapter else (m.LIME if seen.has(i) else m.DIM),true)
+		m.txt(x+46,769,NAMES[i],18,m.INK if i==chapter else m.WHITE)
+	if state==DONE: m.action(574,24,292,"完成教学    Enter",NEXT,true)

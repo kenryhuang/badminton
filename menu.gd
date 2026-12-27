@@ -141,6 +141,8 @@ func start_game():
 	a.focus_y=1.18
 	if mode==Tour.PRACTICE:
 		game.tour=null
+		game.panels_visible=true
+		game.assist=true
 		game.split_only=false
 		game.practice_profiles(book.player(book.practice_id) if book.practice_id>=0 else {})
 		game.arena.set_venue(0)

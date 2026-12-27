@@ -735,8 +735,11 @@ func corner_controls(incoming:bool):
 	small_key(1313,672,"U",true,32)
 	txt(1354,688,"面板",15)
 	draw_line(Vector2(1186,701),Vector2(1396,701),Color("29435f"),1)
-	small_key(1186,711,"M")
-	txt(1219,727,"辅助跑位" if g.assist else "手动跑位",15,LIME if g.assist else WHITE)
+	if g.tour:
+		txt(1186,727,"手动步伐 · 锁定",15,CYAN)
+	else:
+		small_key(1186,711,"M")
+		txt(1219,727,"自动步伐" if g.assist else "手动步伐",15,LIME if g.assist else WHITE)
 	small_key(1313,711,"P",false,32)
 	txt(1354,727,"帮助",15)
 	small_key(1186,744,"TAB",false,40)
@@ -846,16 +849,20 @@ func draw_jump(y:int):
 			elif g.players[0].footwork.malay_jump: title="马来步头顶截击"
 		elif block:
 			title="原地挡网" if g.standing_block else "可直接接杀"
-		elif incoming and g.close_ball:
+		elif incoming and g.rear_direction:
+			title="先按击球键"
+		elif incoming and (g.close_ball or g.rear_chord):
 			title="空格起跳" if not g.close_jump else "已请求起跳"
 			if g.slot>0:
 				var window:Dictionary=g.jump_window()
 				available=not window.sample.is_empty()
 				if not available: title=window.reason
-		elif incoming: title="自动判断起跳" if g.on_route() else "先按方向启动"
+		elif incoming: title="选招后瞄准" if g.on_route() else "先按方向启动"
 	panel(30,y,242,92)
 	var active:bool=block or available or g.jump_order or g.close_jump
-	key(47,y+7,"K / L" if block else ("SPACE" if g.close_ball else "WASD"),active,74)
+	var button:="SPACE" if g.close_ball or g.rear_chord else "WASD"
+	if g.rear_direction: button="I / J / K"
+	key(47,y+7,"K / L" if block else button,active,74)
 	txt(132,y+28,title,16,LIME if active else PALE)
 	if incoming and g.meet<9. and g.meet>=g.ball.elapsed:
 		var depth:float=g.contact_offset(0,g.intercept,true).y
@@ -868,9 +875,10 @@ func draw_jump(y:int):
 		txt(48,y+79,"快球蹬跨   %.2f m"%g.players[0].footwork.length,15,LIME)
 		return
 	var tip:="近球可直接选招" if g.close_ball else "方向启动 · 自动选步"
+	if g.rear_direction or g.rear_chord: tip="方向 → 击球 → 空格起跳"
 	if block: tip="方向键调整球路" if g.standing_block else "身前可及 · 轻点挡网"
 	if incoming and g.jump_order: tip="默认直线 · 方向键调整球路"
-	if not incoming: tip="方向键回中 · 出球后重新按" if g.assist else "轻按回中 · 长按到位后续步"
+	if not incoming: tip="自动回中" if g.assist else "朝回位点轻按一次 · 长按续步"
 	txt(42,y+79,tip,15,WHITE)
 
 func draw_aim_path(tint:Color):
@@ -937,8 +945,8 @@ func help_screen():
 	stripe(358,135,LIME)
 	txt(406,137,"单打  /  操作指南",32)
 	txt(840,133,"P / Esc   继续     H   返回主菜单",19,LIME)
-	txt(356,166,"球种确定基本方向，WASD 调角度，蓄力定初速。0.6 秒蓄满，松开锁定力度。",18,PALE)
-	txt(356,193,"多球练习中 1–8 切换项目，R 重练，N 切换固定点，G 返回自由对打。" if game.multi else "选招后按 1 / 2 / 3 从高到低选击球点。准备时间不足时自动抢能打到的最高点。",17,PALE)
+	txt(356,166,"手动步伐    对手出球后，朝落点轻按方向启动。自己击球后，朝回位点轻按一次回中。",17,PALE)
+	txt(356,193,"按下击球键后，方向键只瞄准，不再移动。A / D 调左右，W / S 调深浅。",18,WHITE)
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
 	for i in 5:
@@ -953,10 +961,10 @@ func help_screen():
 	txt(816,477,"高弧线压后场，争取回位时间",18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
 	for j in 5:
-		txt(356,534+j*32,["W A S D","左 Shift  /  E","M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
-		txt(528,534+j*32,["出球后按方向启动，选招后瞄准，击球后按方向回中。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","辅助跑位、轨迹、对打速度。V 慢放。","回放 / 清零。回车暂停，左右逐帧，拖动进度条定位。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
-	txt(356,695,"U 调试面板    B 骨骼    空格发高球。近球可空格起跳，远球按方向启动后选招。",17,LIME)
-	txt(356,723,"Alt + Enter 全屏，Q 设置。比分下方显示体力 / 上限，疲劳会降低力量、速度、敏捷和控点精度。",16,PALE)
+		txt(356,534+j*32,["1  /  2  /  3","左 Shift  /  E","TAB  /  T" if game.tour else "M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
+		txt(528,534+j*32,["选招后从高到低选击球点。按住击球键蓄力，松开锁定。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","轨迹、对打速度。正式比赛仅限手动步伐。" if game.tour else "切换自动步伐、轨迹、对打速度。","回放 / 清零。回车暂停，左右逐帧，拖动进度条定位。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
+	txt(356,695,"马来步    A → 击球键 → 空格          中国跳    D → 击球键 → 空格",19,LIME)
+	txt(356,723,"多球练习    1–8 换项目    R 重练    N 换固定点    G 返回对打" if game.multi else "U 面板    B 骨骼    V 慢放    空格发高球    Q 设置    Alt + Enter 全屏",16,PALE)
 
 func profile(p:Vector3)->Vector2:
 	return Vector2(1291-p.z*14.7,335-p.y*minf(11,75/maxf(1,game.apex)))

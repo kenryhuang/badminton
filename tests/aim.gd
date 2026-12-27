@@ -182,12 +182,11 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.,charge:=.
 	var start:=KEY_A if side<0 else KEY_D
 	if side==0 and radius>0.:
 		key(KEY_S)
-	elif side==0:
-		tap(KEY_SPACE)
-	else:
+	elif side!=0:
 		key(start)
 		key(KEY_S)
 	tap(KEY_K if mode==g.MultiBall.DROPS else KEY_I)
+	tap(KEY_SPACE)
 	g.power=charge
 	for frame in 240:
 		g.tick(DT,DT)
