@@ -206,6 +206,7 @@ var drill_number:=0
 var waiting_to_land:=false
 const MALAY_DRILL:=7
 const CHINA_DRILL:=8
+const CHINA_DRILL_HEIGHT:=.69
 const BASE_MARK:=Court.BASE_MARK
 var aim_path:=PackedVector3Array()
 var aim_velocity:=Vector3.ZERO
@@ -899,10 +900,17 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		target_height=jump_base(0)+.54
 	if close_split!=null or straight: samples=rear_points
 	if opening_jump: target_height=rear_jump_height(a)
+	var practice:=player_jump and china_drill()
+	if practice:
+		# Intercept the descending feed earlier. Keep lower samples available
+		# when the player orders the jump too late for the full extension.
+		samples=rear_points
+		target_height=jump_base(0)+CHINA_DRILL_HEIGHT
 	var best:=[]
 	var best_error:=INF
 	var speed:=run_speed(index)
 	var offset:=Vector3(.43,0.,-.19) if jumping else Vector3(-.34,0.,-.22)
+	if practice: offset=Vector3(.54,0.,-.24)
 	offset=offset.limit_length(a.reach_radius-.025)
 	for sample in samples:
 		var p:Vector3=sample[0]
@@ -959,6 +967,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 			remaining=eta-rise-load
 			if attack:
 				remaining=smash_margin(index,p,sample[2],a.position+path,split,load,rear_chord)
+				if practice and remaining<0.: continue
 			var drift:=span
 			if straight and attack: drift-=Athlete.Footwork.china_gather(span,push-.174)
 			var air_speed:=drift/window
@@ -2302,6 +2311,7 @@ func plan(incoming_kind:=-1):
 	var clear_ceiling:=NORMAL_REACH+height_delta(0)
 	var jump_floor:=2.68+height_delta(receiver)
 	var jump_ceiling:=JUMP_REACH+height_delta(receiver)
+	if receiver==0 and china_drill(): jump_ceiling=jump_base(0)+CHINA_DRILL_HEIGHT
 	# Keep the same low-ball samples even if M changes during the flight.
 	while not (ghost.landed or ghost.hit_net) and ghost.elapsed<5:
 		ghost.step()

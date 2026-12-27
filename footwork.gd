@@ -1888,6 +1888,7 @@ func china_distance(time:float)->float:
 func china_feet():
 	var through:=age-lift_at
 	var land:=age-land_at
+	var flight:=clampf(through/(land_at-lift_at),0.,1.)
 	var press:=smoothstep(-push_time,.0,through)
 	var drift:=china_distance(land_at)-distance
 	var start_time:=maxf(split_time,china_entry)
@@ -1904,6 +1905,14 @@ func china_feet():
 		# The left shoe unloads first. The right stays on its split mark
 		# until takeoff, then leads the jump and takes the landing.
 		var air:=Vector3(.25,.235,.18) if right else Vector3(-.29,.305,-.072)
+		if not straight_jump:
+			# Open from the tucked takeoff into a lateral split. The racket
+			# leg reaches out to catch the body, the free leg trails higher.
+			var open:=smoothstep(.08,.51,flight)
+			var reach:=Vector3(.51,.195,.29) if right else Vector3(-.44,.27,-.22)
+			air=air.lerp(reach,open)
+			if right: air+=Vector3(.055,-.043,.015)*smoothstep(.5,.8,flight)
+			else: air+=Vector3(.12,.052,.045)*smoothstep(.5,.9,flight)
 		var lift:=smoothstep(.0,.175,through) if right else smoothstep(-push_time*.87,.11,through)
 		var foot:=start.lerp(air,lift)
 		var plant:=Vector3(.416,FLOOR,.22)+route*drift if right else Vector3(-.244,FLOOR,-.16)

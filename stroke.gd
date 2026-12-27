@@ -128,6 +128,14 @@ static func raised_guard()->Chain:
 	var bend:=deg_to_rad(ELBOW_DEG)
 	return held(pole*sin(bend)-fore*cos(bend),fore,pitch.z,PI-deg_to_rad(GRIP_DEG),0.)
 
+# Draw the elbow out as the racket rises. Retain the same high wrist
+# and string angle as a jump smash for the transition into the drop.
+static func china_guard(entry:Chain,draw:float,lift:float)->Chain:
+	var low:=Chain.new(Vector3(.75,-.62,.30),Vector3(.90,.32,-.25),Vector3(.54,.78,-.31),entry.twist)
+	var high:=raised_guard()
+	high.upper=Vector3(.76,-.10,.64).normalized()
+	return blend(blend(entry,low,draw,true),high,lift,true)
+
 # Transfer the whole bent arm between guards without opening the elbow.
 static func lift_guard(low:Chain,high:Chain,t:float)->Chain:
 	var result:=blend(low,high,t,true)
@@ -251,14 +259,14 @@ static func rear_smash_time(t:float)->float:
 	var u:=-t/REAR_SMASH_GUARD
 	return t+lead*u*smoothstep(0.,.25,u)
 
-static func jump_smash(t:float,lead:float,ready:Chain,hit:Chain)->Chain:
+static func jump_smash(t:float,lead:float,ready:Chain,hit:Chain,china:=false)->Chain:
 	var drop_u:=Vector3(.46,.84,-.29).normalized()
 	var drop_f:=Vector3(0,.195,.981).normalized()
 	var cock:=deg_to_rad(84.)
 	if t < -SMASH_DRIVE:
 		# The elbow is already moving up and out while the strings
 		# still face the net. Keep the hand behind the rising elbow.
-		var outside:=Vector3(.80,.025,.60).normalized()
+		var outside:=Vector3(.80,.22 if china else .025,.60).normalized()
 		var upper:=ready.upper.slerp(outside,smoothstep(-lead,-.16,t))
 		upper=upper.slerp(drop_u,smoothstep(-.216,-SMASH_DRIVE,t))
 		var u:=clampf((t+SMASH_DROP)/(SMASH_DROP-SMASH_DRIVE),0.,1.)
@@ -268,7 +276,7 @@ static func jump_smash(t:float,lead:float,ready:Chain,hit:Chain)->Chain:
 		# between guards would straighten the arm before the drop.
 		var f:=ready.fore.slerp(drop_f,fold)
 		var tuck:=sin(PI*fold)
-		f=(f-Vector3(.40,0.,.17)*tuck*tuck).normalized()
+		f=(f-Vector3(.23 if china else .40,0.,.17)*tuck*tuck).normalized()
 		var back:=ready.hand_back().slerp(Vector3.RIGHT,smoothstep(.06,1.,u))
 		return held(upper,f,back,lerpf(ready.fore.angle_to(ready.shaft),cock,fold),0.)
 

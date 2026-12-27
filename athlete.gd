@@ -113,6 +113,9 @@ var planned_direction:=Vector3.ZERO
 var struck_direction:=Vector3.ZERO
 var strike_age:=10.0
 var forehand_contact:Stroke.Chain
+var china_carry:Stroke.Chain
+var china_carry_time:=0.
+var china_carry_yaw:=0.
 var elbow_hold:=0.
 var prepared_drive:=false
 var net_reach_time:=0.
@@ -274,6 +277,7 @@ func plan_footwork(landing:Vector3,point:Vector3,mark:Vector3,reaction:float,eta
 		time_to=maxf(.2,eta)
 
 func reset_motion():
+	china_carry=null
 	pickup_age=0.
 	pickup_follow=false
 	serve_draw=0.
@@ -818,11 +822,13 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 		bend=bend.normalized().slerp(Vector3.FORWARD.rotated(Vector3.UP,heading),single_push)
 	# Ease the last few centimetres of leg extension around toe-off.
 	var span:=top.distance_to(foot)
-	if jump_legs>0. and span>.812:
+	var china:=footwork.active and footwork.china_jump and not footwork.straight_jump
+	var leg_flight:=smoothstep(.0,.12,position.y) if china else jump_legs
+	if leg_flight>0. and span>.812:
 		# Ease toward extension to keep the two-bone IK away from its
 		# straight-leg singularity as the knees unfold.
 		var soft:=.812+.027*(1.-exp(-maxf(0.,span-.812)/.027))
-		var soften:=jump_legs*smoothstep(.012,.050,launch_time)
+		var soften:=leg_flight*smoothstep(.012,.050,launch_time)
 		foot=top+(foot-top).normalized()*lerpf(minf(.839,span),soft,soften)
 	elif span>.839:
 		foot=top+(foot-top).normalized()*.839
@@ -846,6 +852,10 @@ func leg(s:int,top:Vector3,stance:float,jump:float,lead:float,twist:float,lunge:
 	var toe_hold:=1.-smoothstep(-.183,-.045,stroke_time)
 	var point_toes:=jump_legs*extend_toe*((.65 if s>0 else .49)+1.18*toe_hold)
 	point_toes*=smoothstep(.0,.26,position.y) if strike_age<.515 else 1.
+	if china:
+		# Point the trailing toes through the split. Square the landing
+		# shoe a little earlier, ready to accept the sideways momentum.
+		point_toes=(.55 if s>0 else .68)*smoothstep(.02,.24,position.y)
 	if jump_legs>0. and strike_age>=.515:
 		# Do not rotate the shoe twice as the legs fold and the ankle rises.
 		elevation*=1.-jump_legs
@@ -883,6 +893,8 @@ func free_arm(shoulder:Vector3,goal:Vector3,ribs:Basis,support:float,guide:float
 		# Carry a relaxed bend on the open side of the chest. The
 		# confirmation step and the wait for a shot share this pose.
 		var heading:=Basis(Vector3.UP,atan2(-ribs.x.z,ribs.x.x))
+		if china_carry!=null:
+			heading=Basis(Vector3.UP,china_carry_yaw)
 		var sway:=.08*sin(gait)*run
 		var upper:=heading*Vector3(-.69,-.72,.02+sway).normalized()
 		var lower:=heading*Vector3(-.14,.38+sway,-.91).normalized()
@@ -1047,6 +1059,19 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	var jump_legs:=launch_weight
 	if follow: jump_legs=1.-smoothstep(.42,.51,strike_age) if landing_span>0. and h>0 else 0.
 	var smash_air:=jump_legs if smash else 0.
+	var lateral_jump:=footwork.china_jump and footwork.active
+	var china:=lateral_jump and not footwork.straight_jump
+	var setting:=overhead and h>0 and t<0. and (approaching or not footwork.struck)
+	# Space retimes contact mid-stride. Carry both shoulders and the
+	# bent arm into the draw without returning to the neutral guard.
+	if not china or not setting:
+		china_carry=null
+	elif china_carry==null:
+		var thorax:int=bones.Thorax
+		var previous:=rig.get_bone_global_pose(thorax).basis*rest[thorax].transposed()
+		china_carry_yaw=previous.get_euler().y
+		china_carry=Stroke.Chain.new(elbow_position-shoulder_position,grip_position-elbow_position,sweet_spot-grip_position,last_twist)
+		china_carry_time=t-dt
 	if split_stance>0. and (strike_age>.43 or landing_span==0.) and (run>.02 or approaching):
 		split_stance=move_toward(split_stance,0.,dt*5.)
 	var weight:=1.0-smoothstep(.16,.46,t) if follow else readiness
@@ -1104,6 +1129,11 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if footwork.malay_jump:
 			pelvis_yaw=lerpf(hip_set,final_yaw*.64*weight,smoothstep(-.208,-.068,t))
 			uncoil=smoothstep(-.162,-.025,t)
+		elif china:
+			# Hold the side-on draw during the rise. The hips lead the
+			# hitting shoulder into the last part of the swing.
+			chest_set-=.24*smoothstep(-.52,-.30,t)
+			uncoil=smoothstep(-.175,-.037,t)
 		var turn:=smoothstep(-.02,.168,shoulder_time)
 		yaw=lerpf(chest_set,.266*weight,uncoil)+.50*turn*weight
 		var hip_turn:=.13*smoothstep(-.245,-.135,t)*(1.-smoothstep(-.126,-.048,t))
@@ -1313,7 +1343,6 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			knee_bend=0.
 	clear*=1.-smoothstep(.165,.39,stroke_time)
 	standing_smash*=1.-smoothstep(.165,.39,stroke_time)
-	var lateral_jump:=footwork.china_jump and footwork.active
 	# Use the planned apex, not the instantaneous height. Even a full
 	# jump passes through the low range twice. China jumps already push
 	# off one foot and keep their own lateral support anchors.
@@ -1380,6 +1409,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		var orient:=footwork.orientation*foot_mix*(1.-pivot)
 		pelvis_yaw=lerp_angle(pelvis_yaw,footwork.opening_pelvis,orient)
 		yaw=lerp_angle(yaw,footwork.opening_yaw,orient)
+		if china_carry!=null:
+			yaw=lerp_angle(china_carry_yaw,yaw,smoothstep(-.52,-.32,t))
 		if footwork.lateral_pass and not footwork.struck and not footwork.china_jump:
 			# Carry one small turn into the travel, through both footfalls.
 			var carry:=smoothstep(.0,.72,footwork.distance)*foot_mix*(1.-drive)
@@ -1625,6 +1656,12 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if footwork.malay_jump and (raising or follow):
 			var lengthen:=smoothstep(.014,.128,launch_time)*(1.-smoothstep(.032,.18,stroke_time))
 			hip.y=lerpf(hip.y,.902,lengthen)
+		if china:
+			# Keep the pelvis between the opening legs while the shoulder
+			# reaches out. Gather again before loading the right landing.
+			var extend:=smoothstep(.015,.18,launch_time)*(1.-smoothstep(-.135,.0,footwork.age-footwork.land_at))
+			var catch:=smoothstep(.055,.29,stroke_time)
+			hip=hip.lerp(Vector3(.063,.89,.012).lerp(Vector3(.096,.81,.054),catch),extend)
 		pelvis_yaw+=.18*bow
 		waist=Basis.from_euler(Vector3(-.085*bow,pelvis_yaw,.072*bow-.08*recoil))
 	if single_push>0.:
@@ -1742,13 +1779,21 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	# same four segments that deform the shirt and carry the neck.
 	# Successive spine segments release a few milliseconds apart.
 	var unwind:=smash_air*smoothstep(-.23,-.148,t)*(1.-smoothstep(-.148,-.104,t))
-	var spine:=Basis.from_euler(Vector3(lean*.39+.11*bow-.085*unwind,lerpf(pelvis_yaw,yaw,.17),roll*.30))
-	var lumbar:=Basis.from_euler(Vector3(lean*.75+.26*bow-.046*unwind,lerpf(pelvis_yaw,yaw,.43),roll*.62))
+	var local_bow:=0. if china else bow
+	var spine:=Basis.from_euler(Vector3(lean*.39+.11*local_bow-.085*unwind,lerpf(pelvis_yaw,yaw,.17),roll*.30))
+	var lumbar:=Basis.from_euler(Vector3(lean*.75+.26*local_bow-.046*unwind,lerpf(pelvis_yaw,yaw,.43),roll*.62))
 	# Let the clavicles retract a little without adding a second
 	# full turn on top of the torso during the overhead backswing.
 	var retract_scale:=.45 if half_side else 1.
-	var chest:=Basis.from_euler(Vector3(lean+.34*bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
-	var ribs:=Basis.from_euler(Vector3(lean+.42*bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*bow))
+	var chest:=Basis.from_euler(Vector3(lean+.34*local_bow-.06*recoil,yaw-.13*bow*retract_scale,roll))
+	var ribs:=Basis.from_euler(Vector3(lean+.42*local_bow+.058*unwind-.12*recoil,yaw-(.22*bow+.095*unwind)*retract_scale+.12*recoil,roll-.12*local_bow))
+	if china and bow>0.:
+		# Arch along the flight path even while the shoulders turn side-on.
+		var axis:=Vector3.UP.cross(Vector3.BACK+footwork.route).normalized()
+		spine=Basis(axis,.11*bow)*spine
+		lumbar=Basis(axis,.26*bow)*lumbar
+		chest=Basis(axis,.34*bow)*chest
+		ribs=Basis(axis,.42*bow)*ribs
 	# The rear foot comes under the body before the right shin folds.
 	# Keep the knees flexed as the distance constraint on the hip clears.
 	if footwork.struck and footwork.close_at_hit>=0. and not approaching:
@@ -1832,7 +1877,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		if standing_smash>0.:
 			shift.y=lerpf(shift.y,maxf(shift.y,-.011),standing_smash)
 			shift.z=lerpf(shift.z,maxf(shift.z,-.048),standing_smash)
-		if footwork.malay_jump:
+		if footwork.malay_jump or china:
 			# Keep the hips extended at contact and let the outside
 			# leg take the weight progressively during the follow-through.
 			shift.y=maxf(shift.y,-.022*transfer_weight)
@@ -1915,6 +1960,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if guiding and not follow:
 		guide_lift+=.34*stride_lift*(1.-guide_lift)
 	var guide_fold:=smoothstep(-.193,lerpf(-.042,-.074,smash_air),t)
+	if china:
+		guide_lift=smoothstep(-.51,-.295,t)
+		guide_fold=smoothstep(-.155,-.012,t)
 	if guiding:
 		var lead:=smoothstep(-.406,-.245,t)*(1.-smoothstep(-.195,-.085,t))
 		var raise_shoulder:=Basis(Vector3.UP.cross(free_collar.x).normalized(),.20*lead)
@@ -1943,7 +1991,9 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		# Track over the racket shoulder, without twisting the neck through 180°.
 		gaze=Basis.from_euler(Vector3(.65*pivot,lerpf(.29*weight,2.23,pivot),roll*.14))
 	if overhead and h>0:
-		gaze=Basis(Vector3.RIGHT,.30*bow+.23*drive)*gaze
+		# The neck compensates for the arch while the eyes stay on the feed.
+		var track:=.10*smoothstep(-.38,-.15,t)*(1.-smoothstep(.0,.14,t))
+		gaze=Basis(Vector3.RIGHT,track if china else .30*bow+.23*drive)*gaze
 	# Release the upward gaze after impact. Follow the outgoing line
 	# within a comfortable neck range as the upper body turns through.
 	if follow and not struck_direction.is_zero_approx():
@@ -2017,7 +2067,6 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if high_back:
 		frame=Basis(Vector3.UP,2.94*pivot)*Basis(Vector3.RIGHT,.26*pivot)
 	var wrist_roll:=lerpf(-.52 if service and t<0 else -.33,.64 if h<0 else -.55,load_weight)
-	var setting:=overhead and h>0 and t<0. and (approaching or not footwork.struck)
 	# Use the same arm clock for the lift, drop and release. The legs,
 	# trunk and shuttle stay on the real contact deadline.
 	var air_smash:=setting and smash and (jump_planned or taking_off)
@@ -2030,7 +2079,12 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if adjustment_weight>0.:
 		guard_frame=Basis.from_euler(Vector3(.065*step_swing,-.15*step_drive.x-.10*step_swing,-.06*step_drive.x))*guard_frame
 	var ready:=Stroke.guard(guard_frame,service and t<0,wrist_roll,carry_weight)
-	if setting:
+	if china_carry!=null:
+		var raised:=-Stroke.SMASH_GUARD if air_smash else -Stroke.GUARD_READY
+		var lift:=smoothstep(minf(raised-.01,maxf(china_carry_time,-.56)),raised,arm_time)
+		var draw:=smoothstep(china_carry_time,maxf(-.455,china_carry_time+.12),arm_time)
+		ready=Stroke.china_guard(china_carry,draw,lift*lift)
+	elif setting:
 		var carry:=load_weight
 		if footwork.active and footwork.rear_forehand:
 			carry=maxf(carry,.60*smoothstep(0.,footwork.split_time,footwork.age))
@@ -2080,16 +2134,16 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 			else:
 				progress=maxf(.45*stride_lift,smoothstep(-.37,-.19,t))
 		ready=Stroke.blend(relaxed,ready,progress,true)
-	if step_guard>0. and t<-Stroke.GUARD_READY:
+	if not china and step_guard>0. and t<-Stroke.GUARD_READY:
 		# Raise from the carrying pose only once, including when the
 		# shot is selected after the feet have already settled.
 		ready=Stroke.lift_guard(ready,Stroke.raised_guard(),step_guard)
-	if not follow and smash_air>0. and t<0. and not set_smash:
+	if not china and not follow and smash_air>0. and t<0. and not set_smash:
 		ready=Stroke.takeoff(ready,smash_air,launch_time,arm_time)
 	# A close pivot can turn the shoulders before a shot is selected.
 	# It has its own clock and never starts the full approach.
 	var guarding:=(h>0 and not service and not reaching_net) if approaching else not serving
-	if not follow and guarding and (adjusting or travelling):
+	if not china and not follow and guarding and (adjusting or travelling):
 		var carry_turn:=smoothstep(.22,.27,-arm_time) if overhead else smoothstep(.31,.43,-t)
 		if not adjusting: carry_turn*=stride_lift
 		Stroke.turn_guard(ready,guard_line,carry_turn)
@@ -2124,7 +2178,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 				if shot==F.SLICE: Stroke.slice_face(impact,h,power)
 				if follow: forehand_contact=impact
 			if air_smash:
-				key=Stroke.jump_smash(arm_time,arm_lead,ready,impact)
+				key=Stroke.jump_smash(arm_time,arm_lead,ready,impact,china)
 			else:
 				key=Stroke.forehand(arm_time,ready,impact,shot,power,jump_weight,clear)
 			elbow_hold=clear*smoothstep(-.16,-.10,arm_time)*(1.-smoothstep(.0,.06,arm_time))

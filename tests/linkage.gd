@@ -331,16 +331,36 @@ func practice_jump(dt:float,automatic:bool,feed:int,direction:int,space_first:=f
 	var left:=INF
 	var right:=INF
 	var height:=0.
+	var last_grip:Vector3=a.grip_position
+	var head:int=a.bones.Head
 	for i in ceili(2.5/dt):
 		g.tick(dt,dt)
+		if china and not space_first and g.rally==0:
+			var facing:Basis=a.rig.get_bone_global_pose(head).basis*a.rest[head].transposed()
+			check(-facing.z.y<sin(deg_to_rad(30.)),"China jump tipped head back with chest")
+			if a.time_to>.25:
+				check(a.grip_position.distance_to(last_grip)<.08,"China jump reset the racket arm")
+				var span:=bone("HandL").distance_to(a.to_global(a.grip_position))
+				check(span>.85,"China jump closed arms during draw")
+				last_grip=a.grip_position
+			if a.time_to>.23 and a.time_to<.30:
+				var width:=bone("ForearmL").distance_to(bone("ForearmR"))
+				check(width>.94 and a.grip_position.y>1.42,"China jump needs a wide high guard")
 		if g.rally==1:
+			if china and not space_first and height==0.:
+				var width:=shown("ShoeR").x-shown("ShoeL").x
+				var hip:float=shown("Hip").y-a.position.y
+				check(width>.86 and hip>.83,"China jump folded at contact")
+				check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"China jump missed the strings")
 			height=maxf(height,a.position.y)
 			if shown("ShoeL").y<.118: left=minf(left,a.strike_age)
 			if shown("ShoeR").y<.118: right=minf(right,a.strike_age)
 		if g.drill_done(): break
 	check(g.drill_done() and g.last_jump!=space_first and a.struck_kind==F.SMASH,"wrong practice shot")
 	if space_first: check(height<.001,"early Space queued a jump")
-	elif china: check(height>.17 and right<left,"China jump landing")
+	elif china:
+		check(height>.65 and height<.70,"China jump must meet the high feed at the apex")
+		check(right>.35 and right<.42 and right<left and left<INF,"China jump landing")
 	else:
 		check(a.around_head and height>.17,"missing airborne overhead smash")
 		check(left>=.17 and left<=.235 and left<right and right<INF,"Malay jump landing")
