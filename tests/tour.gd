@@ -132,6 +132,13 @@ func test_game():
 	tap(KEY_H)
 	tap(KEY_UP)
 	tap(KEY_ENTER)
+	check(m.visible and m.page==m.PRACTICE and m.focus==m.Drill.GUIDE,"practice submenu")
+	tap(KEY_ESCAPE)
+	check(m.page==m.HOME and m.focus==Tour.PRACTICE and m.saved==t,"practice back lost event")
+	tap(KEY_ENTER)
+	tap(KEY_UP)
+	check(m.focus==m.Drill.DUEL,"practice wrap")
+	tap(KEY_ENTER)
 	check(not m.visible and not g.tour and g.players[0].visible,"practice")
 	DirAccess.remove_absolute(t.file_path)
 

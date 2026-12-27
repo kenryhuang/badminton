@@ -3,7 +3,7 @@ extends RefCounted
 const CHAMP:=0
 const OPEN:=1
 const PRACTICE:=2
-const MODES:=["锦标赛","公开赛","练习赛"]
+const MODES:=["锦标赛","公开赛","练习"]
 const VENUES:=["杭州 · 云汀馆","东京 · 星湾馆","巴黎 · 暮光馆"]
 # Height, fingertip span and hip-to-floor length are measured in cm.
 # Speed is the fresh running limit in m/s. Other abilities are point ratings.

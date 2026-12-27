@@ -1,6 +1,10 @@
 extends "res://hud.gd"
 const Tour=preload("res://tour.gd")
-enum {HOME,PLAYER,VENUE,DRAW,REPLACE,TUTORIAL}
+enum {HOME,PLAYER,VENUE,DRAW,REPLACE,TUTORIAL,PRACTICE}
+enum Drill {GUIDE,MULTI,FOOTWORK,DUEL}
+const DRILLS:=["操作教学","多球练习","步伐练习","对战练习"]
+const DRILL_NOTES:=["跟随提示学习移动、击球和回中","连续接球，练习不同球路","选择来球落点，分解练习步伐","与电脑对手自由对打"]
+var practice_focus:=Drill.GUIDE
 const Guide=preload("res://tutorial.gd")
 var guide:=Guide.new()
 const Book=preload("res://player_profiles.gd")
@@ -18,7 +22,7 @@ func _process(dt):
 		guide.update_view(game,dt)
 		queue_redraw()
 		return
-	if page not in [HOME,PLAYER,VENUE]: return
+	if page not in [HOME,PRACTICE,PLAYER,VENUE]: return
 	for athlete in game.players:
 		if athlete.visible: athlete.pose(dt)
 
@@ -46,7 +50,7 @@ func _ready():
 	fade.width=1024
 	fade.height=2
 
-func open_home():
+func open_home(practice_index:=-1):
 	if saved==null:
 		var old=Tour.new()
 		if old.load_progress(): saved=old
@@ -60,11 +64,13 @@ func open_home():
 	game.reset()
 	game.hud.hide()
 	show()
-	transition(HOME,3 if saved and not saved.d.done else 0)
+	if practice_index>=0: transition(PRACTICE,practice_index)
+	else: transition(HOME,3 if saved and not saved.d.done else 0)
 
 func transition(next:int,index:=0):
 	draft={}
 	page=next
+	if page==PRACTICE: mode=Tour.PRACTICE
 	focus=index
 	areas.clear()
 	preview()
@@ -75,8 +81,9 @@ func preview():
 	var cam:Camera3D=a.cam
 	var p=game.players[0]
 	var q=game.players[1]
-	p.visible=page in [PLAYER,HOME,VENUE]
-	q.visible=page in [HOME,VENUE]
+	var overview:=page in [HOME,PRACTICE]
+	p.visible=overview or page in [PLAYER,VENUE]
+	q.visible=overview or page==VENUE
 	a.bird.hide()
 	a.ring.hide()
 	a.footprint.hide()
@@ -88,14 +95,14 @@ func preview():
 		athlete.serving=false
 		athlete.pose(0.)
 	var h:=book.player(focus if page==PLAYER else hero_id)
-	if page==HOME: h=book.player(book.practice_id) if book.practice_id>=0 else Tour.hero(0)
+	if overview: h=book.player(book.practice_id) if book.practice_id>=0 else Tour.hero(0)
 	if page==DRAW or page==REPLACE: h=Tour.hero(hero_id)
 	show_body(h)
 	q.shape.configure(1.80,72.,1.84,.95)
 	q.shape.follow()
 	p.uniform(h.kit,h.trim)
 	q.uniform("ff483d","ffcc56")
-	a.set_venue(focus if page==VENUE else (0 if page==HOME else venue))
+	a.set_venue(focus if page==VENUE else (0 if overview else venue))
 	cam.set_perspective(39.,.05,4000.)
 	a.end_stand.visible=false
 	for label in a.side_labels: label.visible=true
@@ -154,14 +161,26 @@ func accept():
 				show_draw(saved)
 				return
 			mode=focus
-			if mode==Tour.PRACTICE: start_game()
+			if mode==Tour.PRACTICE: transition(PRACTICE)
 			else: transition(PLAYER,hero_id)
+		PRACTICE:
+			if focus==Drill.GUIDE:
+				transition(TUTORIAL)
+				guide.open(game)
+				game.settings.hide()
+				return
+			start_game()
+			match focus:
+				Drill.MULTI:
+					game.start_multi()
+					game.multi.from_menu=true
+				Drill.FOOTWORK: game.split_feed(0,game.DrillFeed.LIVE)
 		PLAYER:
 			hero_id=focus
 			if mode==Tour.PRACTICE:
 				book.practice_id=focus
 				profile_saved=book.save_players()
-				transition(HOME,Tour.PRACTICE)
+				transition(PRACTICE,practice_focus)
 			else: transition(VENUE,venue)
 		VENUE:
 			venue=focus
@@ -174,7 +193,10 @@ func accept():
 
 func back():
 	match page:
-		PLAYER: transition(HOME,mode)
+		PRACTICE: transition(HOME,Tour.PRACTICE)
+		PLAYER:
+			if mode==Tour.PRACTICE: transition(PRACTICE,practice_focus)
+			else: transition(HOME,mode)
 		VENUE: transition(PLAYER,hero_id)
 		REPLACE: transition(VENUE,venue)
 		DRAW: open_home()
@@ -185,14 +207,8 @@ func select_option(i:int):
 	if page in [PLAYER,VENUE]: preview()
 	queue_redraw()
 
-func start_practice(technique:=false):
-	mode=Tour.PRACTICE
-	start_game()
-	if technique: game.split_feed(0,game.DrillFeed.LIVE)
-	else: game.start_multi()
-
 func choose_practice():
-	mode=Tour.PRACTICE
+	practice_focus=focus
 	transition(PLAYER,maxi(0,book.practice_id))
 
 func show_body(p:Dictionary):
@@ -253,12 +269,6 @@ func edit_input(e):
 			queue_redraw()
 			return
 
-func open_guide():
-	var previous:=focus
-	transition(TUTORIAL)
-	guide.open(game,previous)
-	game.settings.hide()
-
 func handle(e):
 	if page==TUTORIAL:
 		guide.handle(self,e)
@@ -274,29 +284,26 @@ func handle(e):
 			if e is InputEventMouseButton and e.pressed and e.button_index==MOUSE_BUTTON_LEFT:
 				if id==-2: back()
 				elif id==-3: cycle_draw()
-				elif id==-4: start_practice()
 				elif id==-5: choose_practice()
 				elif id==-6: begin_edit()
-				elif id==-7: open_guide()
 				else: accept()
 			return
 		return
 	if not e is InputEventKey or e.echo or not e.pressed: return
 	match e.keycode:
-		KEY_H:
-			if page==HOME: open_guide()
-		KEY_C:
-			if page==HOME: choose_practice()
 		KEY_E:
 			if page==PLAYER: begin_edit()
-		KEY_G:
-			if page==HOME: start_practice(e.shift_pressed)
 		KEY_ESCAPE,KEY_BACKSPACE: back()
 		KEY_ENTER,KEY_KP_ENTER,KEY_SPACE: accept()
 		KEY_TAB,KEY_UP,KEY_DOWN,KEY_LEFT,KEY_RIGHT,KEY_W,KEY_S,KEY_A,KEY_D:
 			if page==DRAW: cycle_draw()
+			elif page==PRACTICE and e.keycode==KEY_TAB: choose_practice()
 			elif page!=REPLACE:
-				var n:int=[4 if saved else 3,4,3][page]
+				var n:int=DRILLS.size()
+				match page:
+					HOME: n=Tour.MODES.size()+(1 if saved else 0)
+					PLAYER: n=Tour.HEROES.size()
+					VENUE: n=Tour.VENUES.size()
 				var delta:=-1 if e.keycode in [KEY_UP,KEY_LEFT,KEY_A,KEY_W] else 1
 				select_option(posmod(focus+delta,n))
 
@@ -326,11 +333,15 @@ func _draw():
 	line(220,29,220,60,Color("47617d"))
 	txt(246,54,"羽球巡回赛",21)
 	txt(1338,53,"v"+str(ProjectSettings.get_setting("application/config/version")),18,LIME,true)
-	if page!=HOME:
+	if page in [HOME,PRACTICE]:
+		txt(1076,54,"S I N G L E S    /    2 0 2 6",16,WHITE,true)
+	elif mode==Tour.PRACTICE:
+		txt(1080,54,"练习    /    球员设置",18,PAPER)
+	else:
 		txt(1042,54,Tour.MODES[mode]+"    /    单打    /    三局两胜",18,PAPER)
-	else: txt(1076,54,"S I N G L E S    /    2 0 2 6",16,WHITE,true)
 	match page:
 		HOME: home()
+		PRACTICE: practice()
 		PLAYER: selection()
 		VENUE: selection()
 		REPLACE:
@@ -347,15 +358,19 @@ func _draw():
 			action(794,733,252,"恢复预设   R",-6)
 			action(1086,733,286,"保存   Enter",-1,true)
 			return
-		if page==HOME:
-			var label:String=book.player(book.practice_id).name if book.practice_id>=0 else "默认"
-			action(386,733,198,"操作教学    H",-7)
-			action(600,733,232,"练习球员   "+label+"   C",-5)
-			action(848,733,218,"多球练习    G",-4)
 		if page==PLAYER: action(774,733,264,"调整属性    E",-6)
 		if page!=HOME: action(68,733,168,"返回   Esc",-2)
-		txt(270 if page!=HOME else 68,768,("方向键选择    /    回车确认" if page==HOME else "方向键选择    /    回车确认    /    支持鼠标点击") if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
-		action(1086,733,286,("继续赛事" if focus==3 else "进入练习" if focus==2 else "选择球员") + "     →" if page==HOME else (("设为练习球员" if mode==Tour.PRACTICE else "选择赛场     →") if page==PLAYER else "生成签表     →"),-1,true)
+		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击" if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
+		action(1086,733,286,confirm_label()+"     →",-1,true)
+
+func confirm_label()->String:
+	match page:
+		HOME:
+			if focus==3: return "赛事回顾" if saved.d.done else "继续赛事"
+			return "选择练习项目" if focus==Tour.PRACTICE else "选择球员"
+		PRACTICE: return ["开始教学","选择多球项目","开始步伐练习","开始对战"][focus]
+		PLAYER: return "设为练习球员" if mode==Tour.PRACTICE else "选择赛场"
+		_: return "生成签表"
 
 func icon(x:float,y:float,id:int,c:Color):
 	if id==0:
@@ -382,24 +397,67 @@ func icon(x:float,y:float,id:int,c:Color):
 			line(x,y,x+8,y+4,c,2.4)
 
 func home():
-	txt(68,151,"01    /    COMPETITION",17,CYAN,true)
-	txt(64,219,"选择赛制",52)
-	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","自由对打 · Shift + G 单球步伐"]
+	txt(68,151,"01    /    GAME MODE",17,CYAN,true)
+	txt(64,219,"选择模式",52)
+	var desc:=["8 人 · 小组循环赛 + 淘汰赛","16 人 · 单败淘汰赛","操作教学 · 多球 · 步伐 · 对战"]
 	var labels=Tour.MODES.duplicate()
 	if saved:
 		labels.append("赛事回顾" if saved.d.done else "继续赛事")
 		desc.append(Tour.MODES[saved.d.mode]+" · "+(saved.d.outcome if saved.d.done else saved.stage()))
+	mode_list(labels,desc)
+	if not saved: txt(70,620,"每局 21 分    /    三局两胜",19,PALE)
+
+func practice():
+	txt(68,151,"02    /    PRACTICE",17,CYAN,true)
+	txt(64,219,"练习",52)
+	var label:String=book.player(book.practice_id).name if book.practice_id>=0 else "默认"
+	areas.append([Rect2(317,174,224,50),-5])
+	panel(317,174,224,50,Color("173654"),8)
+	draw_arc(Vector2(344,193),5,0,TAU,24,CYAN,2,true)
+	draw_arc(Vector2(344,210),9,PI,TAU,24,CYAN,2,true)
+	txt(367,206,"球员",17,PALE)
+	txt(414,206,label,18)
+	key(479,185,"Tab",false,48)
+	mode_list(DRILLS,DRILL_NOTES)
+
+func drill_icon(x:float,y:float,id:int,c:Color):
+	match id:
+		Drill.GUIDE:
+			for side in [-1,1]:
+				var edge:float=x+side*17
+				line(x,y-10,edge,y-14,c,2.5)
+				line(edge,y-14,edge,y+10,c,2.5)
+				line(edge,y+10,x,y+14,c,2.5)
+			line(x,y-10,x,y+14,c,2.5)
+		Drill.MULTI:
+			for offset in [-10,0,10]:
+				var tip:float=x+offset*.6
+				line(tip,y+5,x+offset*1.6,y-14,c,2.5)
+				if offset!=0: line(x+offset*1.6,y-14,x,y-14,c,2.5)
+			line(x-9,y-1,x+9,y-1,c,2.5)
+			line(x-6,y+5,x+6,y+5,c,2.5)
+			draw_arc(Vector2(x,y+8),6,0,PI,24,c,2.5,true)
+		Drill.FOOTWORK:
+			for side in [-1,1]:
+				var foot:=Vector2(x+side*8,y-side*6)
+				draw_line(foot+Vector2(side*2,-8),foot,c,9,true)
+				draw_circle(foot+Vector2(side*2,-8),4.5,c)
+				draw_circle(foot+Vector2(0,8),4,c)
+		Drill.DUEL:
+			txt(x,y+9,"VS",26,c,true,true)
+
+func mode_list(labels:Array,desc:Array):
 	for j in labels.size():
 		var y:int=260+j*101
 		var on:=j==focus
 		var c:=INK if on else WHITE
 		areas.append([Rect2(68,y,473,89),j])
 		panel(68,y,473,89,LIME if on else Color("132b47ee"),9)
-		icon(115,y+45,j,c if on else CYAN)
+		if page==PRACTICE: drill_icon(115,y+45,j,c if on else CYAN)
+		else: icon(115,y+45,j,c if on else CYAN)
 		txt(159,y+38,labels[j],25,c)
 		txt(159,y+67,desc[j],17,Color("27431c") if on else PALE)
 		txt(491,y+55,"›",37,c,true)
-	if not saved: txt(70,620,"每局 21 分    /    三局两胜",19,PALE)
 
 func stats(x:int,y:int,p:Dictionary,w:int):
 	for i in Tour.ATTRIBUTES.size():
@@ -438,7 +496,7 @@ func player_stats():
 
 func selection():
 	var choose:=page==PLAYER
-	txt(68,151,"02    /    PLAYER" if choose else "03    /    VENUE",17,CYAN,true)
+	txt(68,151,("03    /    PLAYER" if mode==Tour.PRACTICE else "02    /    PLAYER") if choose else "03    /    VENUE",17,CYAN,true)
 	txt(64,219,("练习球员" if mode==Tour.PRACTICE else "选择球员") if choose else "选择赛场",52)
 	for j in (4 if choose else 3):
 		var y:int=262+j*95

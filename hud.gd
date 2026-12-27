@@ -110,6 +110,8 @@ func draw_diagnostics(live:bool):
 	txt(1190,566,"击球声提前  %d ms"%g.audio_lead_ms,16,CYAN)
 	txt(1190,587,"+ 更早    − 更晚    0 自动",14,PALE)
 
+const TRAINING_BACK:=Rect2(302,665,168,48)
+
 func training_rect(i:int)->Rect2:
 	return Rect2(302+(i%2)*426,188+floori(i/2.)*118,410,104)
 
@@ -135,7 +137,11 @@ func training_menu():
 		key(p.x+19,p.y+21,str(i+1),active,35)
 		txt(p.x+69,p.y+44,m.TITLES[i+1],23,LIME if active else WHITE)
 		txt(p.x+69,p.y+78,lines[i],16,PALE)
-	txt(304,697,"G   自由对打       Shift + G   单球步伐       M   "+("自动跑位" if game.assist else "手动跑位"),17,CYAN)
+	if m.from_menu:
+		var back:=TRAINING_BACK
+		panel(back.position.x,back.position.y,back.size.x,back.size.y,Color("1b3552"),7)
+		txt(back.get_center().x,697,"返回   Esc",19,WHITE,false,true)
+	txt(997,697,"M   "+("自动跑位" if game.assist else "手动跑位"),17,CYAN)
 
 func training_marker(target:Vector3):
 	var cam:Camera3D=game.arena.cam

@@ -825,9 +825,11 @@ func run():
 	a=game.players[0]
 	game.players[1].height_m=1.94
 	game.apply_stride(a,{"push_strength":.8})
-	key(KEY_G,true,true)
-	key(KEY_G,false)
-	check(game.inspecting_split() and not game.menu.visible,"home shortcut")
+	game.menu.transition(game.menu.HOME,game.Tour.PRACTICE)
+	for k in [KEY_ENTER,KEY_DOWN,KEY_DOWN,KEY_ENTER]:
+		key(k)
+		key(k,false)
+	check(game.inspecting_split() and not game.menu.visible,"footwork menu entry")
 	check(is_equal_approx(game.players[1].height_m,game.profiles[1].height*.01) and a.push_strength==game.push_strength,"profile leaked into practice")
 	var radius:float=a.reach_radius
 	direction_keys()

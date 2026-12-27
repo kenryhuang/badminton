@@ -1471,7 +1471,7 @@ func multi_input(key:int)->bool:
 		start_multi(key-KEY_1+1,multi.fixed_side)
 		return true
 	if key==KEY_R:
-		start_multi(multi.mode,multi.fixed_side)
+		if multi.mode!=MultiBall.MENU: start_multi(multi.mode,multi.fixed_side)
 		return true
 	if key==KEY_N and multi.fixed():
 		start_multi(multi.mode,-multi.fixed_side)
@@ -1502,10 +1502,19 @@ func _input(event):
 	if menu and menu.visible:
 		menu.handle(event)
 		return
-	if multi and multi.mode==MultiBall.MENU and not pause and event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
-		var pick:int=hud.training_pick(event.position)
-		if pick: start_multi(pick)
-		return
+	if multi and multi.mode==MultiBall.MENU and not pause:
+		if multi.from_menu and event is InputEventKey and event.pressed and not event.echo:
+			if event.keycode in [KEY_ESCAPE,KEY_BACKSPACE]:
+				menu.open_home(Menu.Drill.MULTI)
+				return
+			if event.keycode==KEY_G: return
+		if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
+			if multi.from_menu and hud.TRAINING_BACK.has_point(event.position):
+				menu.open_home(Menu.Drill.MULTI)
+				return
+			var pick:int=hud.training_pick(event.position)
+			if pick: start_multi(pick)
+			return
 	if not pause and arena.camera_input(self,event): return
 	court_input(event)
 

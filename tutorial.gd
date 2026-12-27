@@ -22,11 +22,9 @@ const CORNERS:=["左前","右前","左后","右后"]
 const AXES:=["A / W","D / W","A / S","D / S"]
 const JUMPS:=["右后中国跳","正后起跳","左后马来步"]
 const RETRY:=-1
-const HOME:=-2
-const PRACTICE:=-3
+const BACK:=-2
 const NEXT:=-4
 
-var home_focus:=0
 var saved:Dictionary
 var chapter:=0
 var part:=0
@@ -48,8 +46,7 @@ var frozen:=false
 var action_time:=0.
 var choice_time:=0.
 
-func open(g,index:int):
-	home_focus=index
+func open(g):
 	seen.clear()
 	saved={"assist":g.assist,"guide":g.guide,"player":g.player_guide,"camera":g.arena.match_view}
 	g.assist=false
@@ -62,7 +59,7 @@ func open(g,index:int):
 	for a in g.players: a.show()
 	start(g,MOVE)
 
-func leave(m,practice:bool):
+func leave(m):
 	var g=m.game
 	g.assist=saved.assist
 	g.guide=saved.guide
@@ -70,9 +67,7 @@ func leave(m,practice:bool):
 	g.arena.match_view=saved.camera
 	g.settings.show()
 	g.settings.queue_redraw()
-	m.open_home()
-	m.select_option(home_focus)
-	if practice: m.start_practice()
+	m.open_home(m.Drill.GUIDE)
 
 func start(g,index:int,number:=0):
 	chapter=index
@@ -324,9 +319,8 @@ func handle(m,e):
 	var key:int=e.physical_keycode if e.physical_keycode in g.STEER_KEYS or e.physical_keycode==KEY_E else e.keycode
 	if e.pressed:
 		match key:
-			KEY_ESCAPE: navigate(m,HOME); return
+			KEY_ESCAPE: navigate(m,BACK); return
 			KEY_R: navigate(m,RETRY); return
-			KEY_G: navigate(m,PRACTICE); return
 			KEY_ENTER,KEY_KP_ENTER: navigate(m,NEXT); return
 			KEY_BACKSPACE: navigate(m,maxi(0,chapter-1)); return
 	var direction:bool=key in g.STEER_KEYS or key in g.ARROW_AIM
@@ -345,7 +339,7 @@ func handle(m,e):
 	g.court_input(e)
 
 func navigate(m,id:int):
-	if id==HOME or id==PRACTICE or (id==NEXT and state==DONE): leave(m,id==PRACTICE)
+	if id==BACK or (id==NEXT and state==DONE): leave(m)
 	elif id==RETRY: start(m.game,chapter,part)
 	elif id==NEXT:
 		if state==RESULT: clock=3.
@@ -353,7 +347,7 @@ func navigate(m,id:int):
 
 func prompt(g)->Array:
 	var a=g.players[0]
-	if state==DONE: return ["Enter","完成教学，返回主菜单"]
+	if state==DONE: return ["Enter","完成教学，返回练习菜单"]
 	if state==RESULT: return ["通过" if success else "重试",message]
 	if state==SERVING or (state==INCOMING and g.ball.elapsed+g.delay<pause_at-.00001): return ["准备","看对手出球，等提示亮起"]
 	if state==OUTGOING:
@@ -435,7 +429,6 @@ func paint(m):
 		m.txt(1204,y+27,"%02d"%(i+1),17,m.LIME if i==chapter else m.DIM,true)
 		m.txt(1243,y+27,NAMES[i],17,m.WHITE if i==chapter else m.PALE)
 		if seen.has(i): m.draw_circle(Vector2(1386,y+21),4,m.LIME)
-	m.action(24,720,188,"主菜单   Esc",HOME)
-	m.action(1228,720,188,"多球练习   G",PRACTICE)
-	m.action(1228,651,188,"重试本球   R",RETRY)
-	if state==DONE: m.action(514,81,412,"完成教学     /     返回主菜单   Enter",NEXT,true)
+	m.action(24,720,188,"返回练习   Esc",BACK)
+	m.action(1228,720,188,"重试本球   R",RETRY)
+	if state==DONE: m.action(514,81,412,"完成教学     /     返回练习菜单   Enter",NEXT,true)

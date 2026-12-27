@@ -9,6 +9,7 @@ const HINTS:=["","J 平高 / Shift+J 高远","K 吊 / O 劈吊 · A / D 选边",
 const CHOICES:=["左前","右前","左后","右后","左腰","右腰"]
 const SMASH_LINES:=["左路直线","左路斜线","右路直线","右路斜线"]
 var mode:=MENU
+var from_menu:=false
 var energy:=1. # Separate from the suspended practice match.
 var coach_energy:=1.
 var fixed_side:=-1

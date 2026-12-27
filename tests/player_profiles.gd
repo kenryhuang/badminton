@@ -145,6 +145,8 @@ func practice_fast_returns():
 	g.random.seed=5
 	g.menu.transition(g.menu.HOME,Tour.PRACTICE)
 	g.menu.accept()
+	g.menu.select_option(g.menu.Drill.DUEL)
+	g.menu.accept()
 	check(not g.menu.visible and g.tour==null and g.multi==null,"practice menu entry")
 	g.speed=1.
 	for kind in [F.SMASH,F.DRIVE]:
@@ -224,7 +226,10 @@ func controls():
 	m.open_home()
 	var file:=OS.get_environment("TEMP").path_join("aero-players-%d.cfg"%OS.get_process_id())
 	m.book.path=file
-	tap(KEY_C)
+	m.transition(m.HOME,Tour.PRACTICE)
+	tap(KEY_ENTER)
+	tap(KEY_DOWN)
+	tap(KEY_TAB)
 	tap(KEY_RIGHT)
 	tap(KEY_E)
 	tap(KEY_DOWN)
@@ -244,7 +249,8 @@ func controls():
 	check(shape.girth>old_width,"cancel preview")
 	check(m.book.player(1).weight==85,"cancel reset")
 	tap(KEY_ENTER)
-	tap(KEY_G)
+	check(m.page==m.PRACTICE and m.focus==m.Drill.MULTI,"player selection restored practice focus")
+	tap(KEY_ENTER)
 	tap(KEY_5)
 	var a=g.players[0]
 	check(a.weight_kg==85 and a.height_m==1.92 and g.stamina_capacity(0)==76,"practice selection")
