@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
 var g
@@ -118,7 +119,9 @@ func follow_block(dt:float):
 	for i in ceili(1.6/dt):
 		g.tick(dt,dt)
 		if g.phase!=g.PLAY or g.rally>1: break
-		if not g.on_route(): continue
+		if not g.on_route():
+			before=[bone("ShoeL"),bone("ShoeR"),bone("Hip")]
+			continue
 		var w=a.footwork
 		split=w.split_time
 		if w.age<split+.016:
@@ -350,6 +353,7 @@ func practice_jump(dt:float,automatic:bool,feed:int,direction:int,space_first:=f
 # camera. Measure the skinned joints on both sides of the hand-off.
 func return_sequence(dt:float,manual:bool):
 	setup(not manual)
+	if not manual: g.random.seed=9
 	a.position=g.BASE_MARK
 	a.pose(0.)
 	g.players[1].position=Vector3(0,0,-3.35)
@@ -429,7 +433,7 @@ func front_return(dt:float,lane:int,code:int,z:float,move_back:=true):
 	a.position=Vector3(0.,0.,z)
 	g.players[1].position=Vector3(0,0,-3.35)
 	a.pose(0.)
-	g.ball=F.shot(Vector3(lane*1.42,1.13,-1.26),F.NET,-1,lane*.18,0.,.34)
+	g.ball=Receive.net_feed(lane)
 	g.plan(F.NET)
 	tap(KEY_W)
 	tap(code)

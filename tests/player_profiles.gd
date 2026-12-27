@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const Tour=preload("res://tour.gd")
 const Book=preload("res://player_profiles.gd")
 const F=preload("res://flight.gd")
@@ -35,6 +36,7 @@ func sample(p:Dictionary,fraction:=1.)->Dictionary:
 	a.pose(0.)
 	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
 	g.plan()
+	Receive.read_ball(g)
 	g.adjust_angle(KEY_D,0.)
 	var work=W.new()
 	work.last_span=1.25

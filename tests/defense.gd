@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT:=1./120.
 var g
@@ -23,7 +24,7 @@ func tap(code:int):
 	press(code)
 	press(code,false)
 
-func feed(kind:int,x:float,z:float,team:=0,auto:=false,preselect:=false):
+func feed(kind:int,x:float,z:float,team:=0,auto:=false,preselect:=false,read:=true):
 	g.reset()
 	g.assist=auto
 	g.phase=g.PLAY
@@ -40,10 +41,7 @@ func feed(kind:int,x:float,z:float,team:=0,auto:=false,preselect:=false):
 	var origin:=Vector3(0.,2.42 if kind==F.SMASH else 1.68,-4.5*a.side)
 	g.ball=F.shot(origin,kind,-a.side,0.,0.,.60)
 	g.plan(kind)
-	if team==1:
-		for tick in 60:
-			if not g.reading_return: break
-			g.tick(DT,DT)
+	if read: Receive.read_ball(g)
 
 func bone(key:String)->Vector3:
 	return a.rig.get_bone_global_pose(a.bones[key]).origin
@@ -75,7 +73,6 @@ func take(kind:int,x:float,z:float,code:=KEY_J,team:=0,auto:=false,dt:=DT):
 	var start:Vector3=a.reach_center()
 	var tag:="%s x%.2f z%.2f team%d"%[F.NAMES[kind],x,z,team]
 	if team==0:
-		for i in 5: g.tick(DT,DT)
 		if not auto:
 			check(not g.on_route() and start.distance_to(a.position)<.001,"moved before key "+tag)
 			tap(KEY_LEFT if x<0. else KEY_RIGHT)
@@ -298,7 +295,7 @@ func diagonal(number:int,code:int,practice:bool):
 		var origin:=Vector3(0.,2.6 if smash else 1.71,-5.45)
 		g.ball=F.shot(origin,F.SMASH if smash else F.DRIVE,-1,0.,0.,.30 if smash else .36)
 		g.plan(F.SMASH if smash else F.DRIVE)
-		for i in 8: g.tick(DT,DT)
+		Receive.read_ball(g)
 	tap(KEY_W)
 	var original=a.footwork
 	for i in 4: g.tick(DT,DT)
@@ -373,7 +370,6 @@ func manual_smash_keys():
 			for direction in [KEY_LEFT,KEY_D]:
 				feed(F.SMASH,gap,5.8)
 				var origin:Vector3=a.position
-				for i in 12: g.tick(DT,DT)
 				press(KEY_K if lag<0 else direction)
 				for i in absi(lag): g.tick(DT,DT)
 				press(direction if lag<0 else KEY_K)
@@ -406,7 +402,7 @@ func manual_smash_keys():
 	for direction in [KEY_A,KEY_D]:
 		feed(F.SMASH,2.3,5.8)
 		var origin:Vector3=a.position
-		for i in 48: g.tick(DT,DT)
+		while g.ball.elapsed<48*DT: g.tick(DT,DT)
 		press(KEY_K)
 		for i in 4: g.tick(DT,DT)
 		tap(direction)
@@ -428,8 +424,6 @@ func compare_speed():
 		feed(F.SMASH,2.3,5.8)
 		a.push_strength=.75 if tired else 1.
 		g.energy[0]=0. if tired else 1.
-		# The slower approach adds reaction time. Start late enough to separate both cases.
-		for i in 15: g.tick(DT,DT)
 		tap(KEY_D)
 		tap(KEY_K)
 		var w=a.footwork
@@ -453,7 +447,9 @@ func front_pickup(side:int,code:int,practice:bool):
 	else:
 		g.split_only=false
 		g.assist=false
+		g.ball=Receive.net_feed(-1 if side==0 else 1)
 		g.plan(F.NET)
+		Receive.read_ball(g)
 	tap(KEY_A if side==0 else KEY_D)
 	var route=a.footwork
 	for i in 3: g.tick(F.DT,F.DT)
@@ -492,7 +488,7 @@ func net_spacing(side:int,auto:bool,dt:float):
 	g.phase=g.PLAY
 	a=g.players[0]
 	a.serving=false
-	a.position=Vector3(-1.65*side,0.,2.65 if side==0 else 3.68)
+	a.position=Vector3(-1.65*side,0.,2.65 if side==0 else 2.60)
 	a.pose(0.)
 	var kind:=F.DROP if side==0 else F.SLICE
 	g.ball=F.shot(Vector3(0.,2.42,-4.5),kind,-1,0.,0.,.60)
@@ -699,13 +695,15 @@ func diving_saves():
 	tap(KEY_A)
 	tap(KEY_E)
 	check(a.dive==null and g.wrong_step!=null,"wrong key granted a dive")
-	# Four-line practice, straight smash to the right with the player off base.
+	# Feed from the rear court so a real read, push and airborne
+	# rescue still fit before the smash hits the floor.
 	g.start_multi(6)
 	g.multi.bag.assign([1])
 	g.multi.choose_feed()
 	a.position=Vector3(-1.6,0.,3.45)
-	g.ball.p=g.multi.source
+	g.ball.p=g.multi.source+Vector3.FORWARD*1.25
 	g.fire(1,F.SMASH,1,.6)
+	Receive.read_ball(g)
 	tap(KEY_RIGHT)
 	tap(KEY_L)
 	tap(KEY_E)
@@ -725,8 +723,9 @@ func diving_saves():
 		g.multi.choose_feed()
 		a.position=Vector3(1.6 if lane==0 else -1.6,0.,3.45)
 		a.pose(0.)
-		g.ball.p=g.multi.source
+		g.ball.p=g.multi.source+Vector3.FORWARD*1.25
 		g.fire(1,F.SMASH,1,.6)
+		Receive.read_ball(g)
 		tap(KEY_A if lane==0 else KEY_D)
 		tap(KEY_K)
 		for i in 36: g.tick(F.DT,F.DT)
@@ -864,7 +863,6 @@ func standing_blocks():
 			feed(F.SMASH,.6*side,3.5)
 			var start:Vector3=a.position
 			check(not a.covers(g.landing),"expected a deep smash outside the circle")
-			for j in 16: g.tick(F.DT,F.DT)
 			tap(key)
 			check(g.aiming() and not g.on_route(),"K/L ignored a reachable crossing")
 			var planned:Vector3=g.intercept
@@ -889,10 +887,11 @@ func standing_blocks():
 		# The diagonal crosses the body after the optimal contact. Its
 		# landing is to the right but the racket should be on the left.
 		for z in [3.5,4.8]:
-			feed(F.SMASH,0.,z)
+			feed(F.SMASH,0.,z,0,false,false,false)
 			a.position.x=tan(.17)*(4.5+z+.35)
 			g.ball=F.new(g.ball.p,g.ball.v.rotated(Vector3.UP,.17))
 			g.plan(F.SMASH)
+			Receive.read_ball(g)
 			check(g.landing.x>a.position.x,"bad diagonal setup")
 			tap(key)
 			for j in 180:
@@ -930,7 +929,7 @@ func run():
 	for x in [-2.3,2.3]:
 		take(F.DRIVE,x,3.5)
 		take(F.SMASH,x,3.5,KEY_K,0,false,F.DT)
-		take(F.DRIVE,signf(x)*1.8,.8,KEY_L)
+		take(F.DRIVE,signf(x)*1.8,1.4,KEY_L)
 		take(F.SMASH,x,5.8,KEY_K)
 	take(F.DRIVE,-2.,3.6,KEY_J,1)
 	# Too close to the net to read this smash in front. The low shuttle

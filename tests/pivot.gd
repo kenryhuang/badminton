@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT:=1./120
 var g
@@ -20,6 +21,7 @@ func feed(left:float,auto_move:bool):
 	g.plan()
 	a.position=Vector3(g.landing.x+left,0,g.landing.z)
 	g.plan()
+	Receive.read_ball(g)
 	g.begin_charge(1)
 	g.charging=false
 	g.power=.56

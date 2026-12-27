@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT=1.0/120
 var game
@@ -39,6 +40,7 @@ func close_adjustments():
 		player.position=Vector3(game.landing.x-gap,0.,game.landing.z)
 		player.pose(0.)
 		game.plan()
+		Receive.read_ball(game)
 		var origin:Vector3=player.position
 		key(KEY_D)
 		key(KEY_D,false)
@@ -72,6 +74,7 @@ func close_feed(gap:float,depth:=0.):
 	player.position=Vector3(game.landing.x-gap,0.,game.landing.z+depth)
 	player.pose(0.)
 	game.plan()
+	Receive.read_ball(game)
 
 func right_step_chord():
 	close_feed(.12)
@@ -168,7 +171,7 @@ func one_step():
 func moving_contact():
 	for gap in [.0,.35]:
 		close_feed(gap)
-		for i in 192: game.tick(DT,DT)
+		while game.ball.elapsed<192*DT: game.tick(DT,DT)
 		key(KEY_A)
 		key(KEY_J)
 		key(KEY_A,false)
@@ -187,7 +190,7 @@ func moving_contact():
 
 func lateral_plant():
 	close_feed(-1.98)
-	for i in 177: game.tick(DT,DT)
+	while game.ball.elapsed<177*DT: game.tick(DT,DT)
 	key(KEY_A)
 	key(KEY_A,false)
 	key(KEY_J)
@@ -217,6 +220,7 @@ func close_stances():
 			player.position=Vector3(game.landing.x,0.,game.landing.z+(1.1 if code==KEY_W else 0.))
 			player.pose(0.)
 			game.plan()
+			Receive.read_ball(game)
 			var origin:Vector3=player.position
 			key(code)
 			key(code,false)
@@ -274,6 +278,7 @@ func exercise():
 		incoming(h*1.32,h*1.32)
 		player.position.z=game.landing.z
 		game.plan()
+		Receive.read_ball(game)
 		game.assist=false
 		var towards=KEY_RIGHT if h==1 else KEY_LEFT
 		key(KEY_J)
@@ -307,6 +312,7 @@ func exercise():
 		player.position.x=game.landing.x-dx
 		player.position.z=game.landing.z
 		game.plan()
+		Receive.read_ball(game)
 		var at_press:float=player.position.x
 		key(KEY_L)
 		var h:=1 if dx>=-1. else -1
@@ -327,6 +333,7 @@ func exercise():
 	player.position.x=game.landing.x+.8
 	player.position.z=game.landing.z-.24
 	game.plan()
+	Receive.read_ball(game)
 	key(KEY_D)
 	for i in 80:
 		game.tick(DT)
@@ -341,6 +348,7 @@ func exercise():
 	check(game.locked_hand==0,"still locked after point")
 	# Diagonal shuttle still left of the body at interception but lands right.
 	incoming(.015,-2.35)
+	Receive.read_ball(game)
 	check(game.intercept.x<0 and game.landing.x>0,"invalid diagonal fixture")
 	key(KEY_O)
 	check(game.locked_hand==1,"used intercept instead of predicted landing")
@@ -388,6 +396,7 @@ func exercise():
 	for i in 480:
 		if game.receiver==0: break
 		game.tick(DT)
+	Receive.read_ball(game)
 	check(game.receiver==0 and game.locked_hand==game.stance_for(player),"early preparation failed")
 	key(KEY_J,false)
 	key(KEY_R)

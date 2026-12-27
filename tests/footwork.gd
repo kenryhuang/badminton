@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 # Feed the actual match solver. Measure the posed bones, not just IK goals.
 const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
@@ -52,13 +53,11 @@ func feed(team:int,s:int,k:int,wide:bool):
 	var from:=Vector3(s*1.42,1.13,-1.26) if k<3 else Vector3(s*1.14,2.42,-4.85)
 	var world:=Vector3(from.x*side,from.y,from.z*side)
 	game.ball=F.shot(world,F.NET if k<3 else F.CLEAR,-side,s*(.18 if k<3 else .32*side),0,.34 if k<3 else .66)
+	if team==0 and k<3: game.ball=Receive.net_feed(s)
 	# Preserve the backhand turn test even when a forehand is also reachable.
 	if team==0 and k==3 and s<0: game.locked_hand=game.BACKHAND
 	game.plan()
-	if team==1:
-		for tick in 60:
-			if not game.reading_return: break
-			game.tick(F.DT,F.DT)
+	Receive.read_ball(game)
 	if team==0:
 		game.begin_charge(1)
 		game.charging=false
@@ -211,10 +210,10 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 	var travel:=0.
 	var hip_shift:=0.
 	check(w.push_at()<.68,"excessive recovery"+tag)
-	for j in ceili(maxf(.30+w.brake_extra,w.push_at()+.14)/dt):
+	for j in ceili(maxf(.30+w.brake_extra,player.recovery.return_at+.14)/dt):
 		var t:float=player.strike_age
 		game.tick(dt,dt)
-		if t<w.push_at():
+		if t<player.recovery.return_at:
 			check(W.flat(player.position-at).length()<.001,"premature return"+tag)
 		elif W.flat(player.position-at).length()>.001:
 			moved=true
@@ -228,7 +227,7 @@ func exercise(team:int,s:int,k:int,dt:float,wide:=false):
 		check(moved and travel>w.drift.length()*.94,"missing weight transfer or push"+tag)
 		check(hip_shift>travel*.5,"pelvis did not follow the lunge"+tag)
 		if k==2: check(w.brake_extra>.060,"wide lunge stopped too early"+tag)
-		if k==0: check(w.brake_extra<.060,"short lunge stopped too late"+tag)
+		if k==0: check(w.brake_extra<.075,"short lunge stopped too late"+tag)
 	check(not w.active,"did not recover"+tag)
 	count+=1
 

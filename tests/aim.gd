@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT=1.0/120
 var g
@@ -32,6 +33,7 @@ func incoming():
 	var p:=Vector3(0,2.42,-4.5)
 	g.ball=F.shot(p,F.CLEAR,-1,.07,0,.5)
 	g.plan()
+	Receive.read_ball(g)
 
 func take_shot(direction:int,high:=false)->Vector3:
 	incoming()
@@ -135,6 +137,7 @@ func check_swing_time():
 		g.ball=feed
 		g.plan()
 		for i in roundi(wait/F.DT): g.tick(F.DT,F.DT)
+		Receive.read_ball(g)
 		key(KEY_J,true,true)
 		key(KEY_J,false,true)
 		g.power=.5
@@ -175,6 +178,7 @@ func jump_shot(side:int,mode:int,horizontal:int,vertical:=0,radius:=0.,charge:=.
 	a.position=g.landing.slide(Vector3.UP)-(gap.normalized()*radius if radius>0. else gap)
 	a.pose(0.)
 	g.plan(F.CLEAR)
+	Receive.read_ball(g)
 	var start:=KEY_A if side<0 else KEY_D
 	if side==0 and radius>0.:
 		key(KEY_S)
@@ -274,6 +278,7 @@ func check_short_j():
 				var v:=preload("res://multiball.gd").arc(source,Vector3(0.,.02,3.65),.14)
 				g.ball=F.new(source,v)
 			g.plan(feed)
+			Receive.read_ball(g)
 			if not g.close_ball: tap(KEY_W)
 			key(KEY_J)
 			for i in 14: g.tick(F.DT,F.DT)
@@ -308,6 +313,7 @@ func run():
 	# Isolate aim on a ball covered without a step.
 	g.players[0].position=g.landing.slide(Vector3.UP)
 	g.plan()
+	Receive.read_ball(g)
 	x=g.players[0].position.x
 	tap(KEY_J)
 	var hand:int=g.locked_hand
@@ -385,6 +391,7 @@ func run():
 	for i in 600:
 		g.tick(DT,DT)
 		if g.receiver==0: break
+	Receive.read_ball(g)
 	check(g.receiver==0 and g.slot==2 and g.aim<0 and g.locked_hand!=0,"preselection lost at AI hit")
 	g.reset()
 	for kind in F.DATA.size():

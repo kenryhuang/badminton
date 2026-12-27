@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT=1./120
 var g
@@ -36,6 +37,7 @@ func nearby(depth:float,x:=.45):
 	var player=g.players[0]
 	player.position=Vector3(g.landing.x-.47,0.,g.landing.z+.24)
 	g.plan()
+	Receive.read_ball(g)
 	check(g.close_ball and not g.on_route(),"standing shot started feet")
 
 func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
@@ -71,6 +73,7 @@ func take(depth:float,jump:bool,direction:int,x:=.45)->Vector3:
 func check_takeoff(code:int):
 	feed(6.12)
 	if code==KEY_J: nearby(6.12)
+	Receive.read_ball(g)
 	key(code)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
@@ -216,11 +219,12 @@ func check_vertical_smash():
 				g.reset()
 				g.phase=g.PLAY
 				g.receiver=0
-				g.ball=F.new(Vector3(.1,6.6,depth),Vector3(0.,-.01,.16))
+				g.ball=F.new(Vector3(.1,8.0,depth),Vector3(0.,-.01,.16))
 				g.plan(F.CLEAR)
 				a.position=g.landing.slide(Vector3.UP)
 				a.pose(0.)
 				g.plan(F.CLEAR)
+				Receive.read_ball(g)
 				if backhand:
 					key(KEY_D)
 					key(KEY_D,false)
@@ -266,11 +270,12 @@ func check_smash_window():
 		g.reset()
 		g.phase=g.PLAY
 		g.receiver=0
-		g.ball=F.new(Vector3(.47,2.4,-2.),Vector3(0,4.4 if low_feed else 6.25,8. if low_feed else 8.6))
+		g.ball=F.new(Vector3(.47,2.2 if low_feed else 2.4,-2.),Vector3(0,5.2 if low_feed else 6.25,8. if low_feed else 8.6))
 		g.plan()
 		a.position=Vector3(0,0,g.landing.z+.1)
 		g.plan()
 		for i in maxi(0,wait): g.tick(F.DT,F.DT)
+		Receive.read_ball(g)
 		key(KEY_I)
 		key(KEY_SPACE)
 		key(KEY_SPACE,false)
@@ -424,6 +429,7 @@ func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:
 	var a=g.players[0]
 	a.position.z=depth
 	g.plan()
+	Receive.read_ball(g)
 	key(KEY_I)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
@@ -516,6 +522,7 @@ func start_return_jump(depth:float,deep:=true):
 	if deep: a.position.x=g.landing.x-.35
 	g.players[1].position=Vector3(.5,0.,-3.8)
 	g.plan()
+	Receive.read_ball(g)
 	key(KEY_I)
 	key(KEY_SPACE)
 	key(KEY_SPACE,false)
@@ -567,6 +574,7 @@ func check_opposite_reply():
 	g.receiver=0
 	g.ball=F.shot(Vector3(.15,2.42,-4.5),F.CLEAR,-1,.11,0.,.81)
 	g.plan(F.CLEAR)
+	Receive.read_ball(g)
 	check(not g.close_ball and g.matches_landing(KEY_S),"expected a deep reply")
 	for i in 80: g.tick(DT,DT)
 	check(not g.on_route() and absf(a.position.z-z)<.001,"ran forward away from the reply")

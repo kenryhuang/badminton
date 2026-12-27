@@ -378,7 +378,7 @@ func update_view(game,dt:float):
 		var radius:float=game.players[0].reach_radius
 		reach_ring.scale=Vector3(radius,1.,radius)
 		reach_ring.position=ring.position
-	spot.visible=game.phase==1 and game.guide
+	spot.visible=game.phase==1 and game.guide and not (game.receiver==0 and game.reading_return)
 	spot.position=Vector3(game.landing.x,.028,game.landing.z)
 	footprint.visible=not game.split_only or game.guide
 	footprint.position=Vector3(p.x,.017,p.z)
@@ -389,7 +389,7 @@ func update_view(game,dt:float):
 			n.position=tail[j]
 			n.scale=Vector3.ONE*(1.43-.102*j)
 	for j in path.size():
-		path[j].visible=game.guide and game.phase==1 and j<game.prediction.size()
+		path[j].visible=spot.visible and j<game.prediction.size()
 		if path[j].visible: path[j].position=game.prediction[j]
 
 

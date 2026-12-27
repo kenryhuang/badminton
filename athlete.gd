@@ -1150,6 +1150,8 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 	if high_back and footwork.turn_step and (approaching or follow):
 		turn_in=footwork.rear_pivot
 	var turn_out:=smoothstep(.038,.375,t)
+	if follow and footwork.backhand_ready>0.:
+		turn_out=smoothstep(.038,footwork.backhand_ready,strike_age)
 	if back_takeoff:
 		# Complete the turn on the ground, before the final push. A
 		# retreat that already turned the hips need not turn them twice.
@@ -2004,7 +2006,7 @@ func standing_pose(dt:float,jump_planned:bool,receive:float):
 		support=smoothstep(.0,.58,weight)
 		# A long braking lunge can outlast the swing. Keep the free arm
 		# open with the legs until the torso is upright again.
-		if footwork.struck: support=maxf(support,smoothstep(.0,.60,foot_mix*footwork.lunge))
+		if footwork.struck: support=maxf(support,smoothstep(.0,.42,foot_mix*footwork.lunge))
 		if footwork.active and approaching:
 			support=maxf(support,smoothstep(0.,minf(.078,footwork.split_time*.73),footwork.age))
 		if high_back: support=maxf(support,smoothstep(.0,.4,pivot))

@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
 const DT:=1./240.
@@ -30,6 +31,7 @@ func feed(s:int,x:float,z:float,power:=.66):
 	a.position=Vector3(game.landing.x-s*x,0,game.landing.z-z)
 	a.pose(0.)
 	game.plan()
+	Receive.read_ball(game)
 
 func shoe(side:String)->Vector3:
 	return a.rig.get_bone_global_pose(a.bones["Shoe"+side]).origin
@@ -191,6 +193,7 @@ func manual_keys():
 	a.position.z=7.21
 	a.pose(0.)
 	game.plan()
+	Receive.read_ball(game)
 	key(KEY_S)
 	key(KEY_S,false)
 	advance(120)

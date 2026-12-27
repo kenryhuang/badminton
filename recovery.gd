@@ -8,6 +8,7 @@ const CLEAR_WALK_PAIR:=.66 # seconds for two unhurried footfalls
 
 var target:=Vector3.ZERO
 var available:=0.
+var return_at:=0.
 var fast:=false
 var quick_chasse:=false
 var continuing:=false
@@ -72,14 +73,15 @@ static func near_base(point:Vector3,centre:Vector3)->Vector3:
 	var d:=point-centre
 	return centre+Vector3(clampf(d.x,-HALF_STANCE,HALF_STANCE),0.,clampf(d.z,-DEPTH,DEPTH))
 
-func plan(a,centre:Vector3,eta:float):
+func plan(a,centre:Vector3,eta:float,exact:=false):
 	var plant:=W.flat(a.position+a.jump_velocity*a.landing_span)
-	target=near_base(plant,centre)
-	available=eta-a.footwork.push_at()
+	target=centre if exact else near_base(plant,centre)
+	return_at=a.footwork.ready_for((target-plant)*a.side)
+	available=eta-return_at
 	# A player coming forward after a high clear can defend from a
 	# slightly deeper base. Leave up to one ordinary step in reserve.
 	var back:=plant-target
-	short_clear_return=a.side>0 and a.struck_kind==F.CLEAR and available>=.98 and back.z>.5*back.length()
+	short_clear_return=not exact and a.side>0 and a.struck_kind==F.CLEAR and available>=.98 and back.z>.5*back.length()
 	if short_clear_return:
 		var stride:float=a.stride_scale()
 		var gap:=back.length()
@@ -87,8 +89,10 @@ func plan(a,centre:Vector3,eta:float):
 			target=plant
 		else:
 			target+=back.limit_length(clampf(gap-.48*stride,0.,.58*stride))
+		return_at=a.footwork.ready_for((target-plant)*a.side)
+		available=eta-return_at
 	if a.footwork.malay_jump and a.footwork.exchange:
-		caught_at=a.footwork.push_at()
+		caught_at=return_at
 	fast=a.struck_kind in [F.SMASH,F.SLICE,F.KILL,F.DRIVE]
 	relaxed=a.struck_kind in [F.CLEAR,F.FLAT_CLEAR,F.LIFT,F.SERVE]
 
@@ -120,11 +124,11 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	lead=1 if axis.dot(Vector3(HALF_STANCE,0.,.13))>=0. else -1
 	lane=Vector3(-axis.z,0.,axis.x)
 	if lane.x<0.: lane=-lane
-	var remaining:=available-maxf(0.,a.strike_age-a.footwork.push_at())
+	var remaining:=available-maxf(0.,a.strike_age-return_at)
 	if eta<INF: remaining=eta
 	# A return queued in flight is on time even if landing uses most
 	# of the rally. A genuinely late manual tap still gets its full step.
-	late_step=manual and remaining<.28 and a.strike_age>a.footwork.push_at()+.04
+	late_step=manual and remaining<.28 and a.strike_age>return_at+.04
 	# Wait for the previous support, then use the actual time left before
 	# the reply. A late return command can turn a clear into a chase.
 	var stride:float=a.stride_scale()
@@ -304,7 +308,7 @@ func return_speed(a,gap:float,eta:float,dt:float,carry:bool)->float:
 	# A loaded front knee pushes immediately. Spend surplus time
 	# gathering the trailing shoe instead of hovering on the lunge.
 	if a.footwork.lunge>.5:
-		desired=lerpf(speed,desired,smoothstep(.12,.42,a.strike_age-a.footwork.push_at()))
+		desired=lerpf(speed,desired,smoothstep(.12,.42,a.strike_age-return_at))
 	# A very short move on a towering lift can finish early. Don't
 	# stretch a single stride beyond a relaxed weight transfer.
 	var minimum:=minf(speed,span/(1.36 if walking else .84))

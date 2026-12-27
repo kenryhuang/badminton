@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const DT:=1./240.
 var game
 var a
@@ -530,10 +531,7 @@ func overhead(number:int,team:int,dt:float,auto:bool):
 		game.receiver=team
 		game.ball=game.F.new(Vector3(p.x*side,p.y,p.z*side),Vector3(v.x*side,v.y,v.z*side))
 		game.plan()
-		if team==1:
-			for frame in ceili(game.reaction/dt)+2:
-				if not game.reading_return: break
-				game.tick(dt,dt)
+		Receive.read_ball(game)
 	else:
 		check(game.drill_number==number,"wrong practice feed")
 		if not china: check(game.landing.x>-.99 and game.landing.z<5.2,"Malay feed too deep")
@@ -718,6 +716,7 @@ func attacking_clear(auto_move:bool,position:Vector3):
 	a.position=position
 	game.ball=game.F.shot(Vector3(1.14,2.42,-4.85),game.F.CLEAR,-1,.11,1.,.20)
 	game.plan(game.F.CLEAR)
+	Receive.read_ball(game)
 
 func check_jump_choice():
 	for auto_move in [false,true]:
@@ -787,7 +786,7 @@ func rally_clear(team:int):
 	var source:=Vector3(1.14*side,2.42,-4.85*side)
 	game.ball=game.F.shot(source,game.F.CLEAR,-side,.11*side,1.,.20)
 	game.plan()
-	if team==1: advance(ceili(game.reaction/DT)+1)
+	Receive.read_ball(game)
 	if team==0: key(KEY_RIGHT)
 	if team==0:
 		key(KEY_RIGHT,false)

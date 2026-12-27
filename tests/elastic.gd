@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
 var game
@@ -32,7 +33,9 @@ func receive(s:int,z:float,radius:float,dt:float)->float:
 	player.position=start
 	player.pose(0.)
 	game.ball=F.shot(Vector3(s*1.42,1.13,-1.26),F.NET,-1,s*.18,0,.35 if z==2.16 else .34)
+	if z==2.16: game.ball=Receive.net_feed(s,true)
 	game.plan()
+	Receive.read_ball(game)
 	game.begin_charge(1)
 	game.charging=false
 	var w=player.footwork

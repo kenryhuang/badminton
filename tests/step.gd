@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT:=1./120.
 var g
@@ -30,6 +31,7 @@ func feed(delta:Vector3,auto_move:=false):
 	g.plan()
 	a.position=Vector3(0,0,g.landing.z)-delta
 	g.plan()
+	Receive.read_ball(g)
 
 func play(track_load:=false):
 	var idle:=0.
@@ -71,6 +73,7 @@ func receive_high(practice:bool,nearby:bool,space:bool,reverse:bool)->Array:
 		a.position=g.landing.slide(Vector3.UP)-Vector3(.5,0.,0.)
 		g.plan(F.CLEAR)
 	a.pose(0.)
+	Receive.read_ball(g)
 	if space: tap(KEY_SPACE)
 	var key:=InputEventKey.new()
 	key.keycode=KEY_I
@@ -113,10 +116,11 @@ func rear_opening(practice:bool,side:int,direction:int,stroke:int,radius:=1.62,s
 	a.position=g.landing.slide(Vector3.UP)-Vector3(1.22*side,0,1.06).normalized()*radius
 	a.pose(0.)
 	g.plan(F.CLEAR)
+	Receive.read_ball(g)
 	# On this flatter match feed the high contact needs an earlier split
 	# than the control strokes, especially for the round-the-head turn.
 	var ticks:=18 if stroke==KEY_I and not practice else 36
-	for i in ticks: g.tick(DT,DT)
+	while g.ball.elapsed<ticks*DT: g.tick(DT,DT)
 	var close:bool=g.close_ball
 	tap(direction)
 	var w=a.footwork
@@ -293,6 +297,7 @@ func close_rear_limits():
 		a.position=g.landing.slide(Vector3.UP)-gap
 		a.pose(0.)
 		g.plan(F.CLEAR)
+		Receive.read_ball(g)
 		check(g.close_ball and not g.high_points.is_empty(),"invalid high feed "+scenario)
 		if scenario=="reverse":
 			var held:=InputEventKey.new()
@@ -325,6 +330,7 @@ func china_limits():
 			g.ball=F.new(source,g.MultiBall.arc(source,goal,.14,scenario!="low"))
 			a.position=goal-Vector3(1.87,0,.6)
 			g.plan()
+			Receive.read_ball(g)
 			if scenario=="low": check(g.high_points.is_empty(),"low feed was high")
 		if scenario!="assisted": tap(KEY_A if scenario=="wrong" else KEY_D)
 		if scenario=="late":

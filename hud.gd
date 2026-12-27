@@ -174,7 +174,9 @@ func draw_training(live:bool,incoming:bool):
 		if g.aiming() and incoming and g.aim_path.size()>1 and g.guide:
 			draw_aim_path(LIME if g.aim_result=="预计落点" else RED)
 		draw_diagnostics(live)
-	if live and g.slot>0:
+	if incoming and g.reading_return:
+		draw_reading()
+	elif live and g.slot>0:
 		charge_meter(F.NAMES[g.selected] if incoming else "预备","距触球 %.2f s"%g.seconds_to_contact() if incoming else "等回球")
 	else:
 		panel(494,26,452,62)
@@ -299,12 +301,19 @@ func dive_hint()->String:
 	if d.age<d.impact: return "鱼跃救球    K 挡网    L 平抽"
 	return "落地起身    %.1f 秒"%maxf(0.,d.impact+d.RECOVERY-d.age)
 
+func draw_reading():
+	if game.slot>0:
+		charge_meter("预备","读球中")
+	else:
+		panel(514,26,412,60)
+		txt(720,64,"读球中    ·    可提前按方向",18,PALE,false,true)
+
 func draw_match_panels(ready:bool,live:bool,incoming:bool):
 	var g=game
 	if g.split_only and ready and g.serve_clock<0:
 		panel(491,102,458,43)
 		txt(720,130,"步伐练习    1–8 选落点    G 自由对打",18,LIME,false,true)
-	corner_controls(incoming)
+	corner_controls(incoming and not g.reading_return)
 	view_button()
 	if ready and g.serve_clock<0:
 		if g.charging:
@@ -320,6 +329,8 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 	elif live and g.players[0].dive!=null:
 		panel(514,26,412,60)
 		txt(720,64,dive_hint(),20,LIME,false,true)
+	elif incoming and g.reading_return:
+		draw_reading()
 	elif live and g.slot>0:
 		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O","Shift+J"][g.slot]+"  预备"
 		charge_meter(shot,"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
@@ -397,6 +408,10 @@ func draw_footwork(incoming:bool,y:int):
 		if d.age>=d.impact:
 			stage="落地缓冲" if d.age-d.impact<.28 else "撑地起身"
 			detail="距站稳   %.2f s"%(d.impact+d.RECOVERY-d.age)
+	elif incoming and g.reading_return:
+		label="来球"
+		stage="读球反应"
+		detail="剩余   %.0f ms"%(maxf(0.,g.reaction-g.ball.elapsed-g.delay)*1000.)
 	elif incoming:
 		var waiting:bool=g.foot_phase in [g.FootPhase.WAIT,g.FootPhase.FREE]
 		var delta:Vector3=g.landing-(a.reach_center() if waiting else g.route_start)
@@ -478,6 +493,9 @@ func draw_footwork(incoming:bool,y:int):
 	elif w.struck and a.struck_kind<g.F.SERVE and a.position.y<.01 and a.strike_age<w.push_at() and (not w.exchange or a.strike_age>=w.support_at):
 		stage="落地缓冲" if w.landing_ready>0. else "重心回稳"
 		detail="距蹬地   %.0f ms"%((w.push_at()-a.strike_age)*1000.)
+	elif w.struck and a.strike_age>=w.push_at() and a.strike_age<a.recovery.return_at:
+		stage="转胯回中"
+		detail="距蹬地   %.0f ms"%((a.recovery.return_at-a.strike_age)*1000.)
 	elif w.exchange and a.strike_age<w.push_at()+.115:
 		if a.strike_age<w.support_at:
 			stage="空中换脚" if a.landing_span>0. else ("右脚蹬转" if a.strike_age<.046 else "转髋换脚")
@@ -809,6 +827,13 @@ func aim_overlay(y:int,valid:bool,tint:Color):
 func draw_jump(y:int):
 	var g=game
 	if g.players[0].dive!=null: return
+	if g.receiver==0 and g.reading_return:
+		panel(30,y,242,92)
+		key(47,y+7,"WASD",false,74)
+		txt(132,y+28,"等待判断",16,PALE)
+		txt(48,y+55,"击球高度  —",16,PALE)
+		txt(42,y+79,"方向键可提前输入",15,WHITE)
+		return
 	var incoming:bool=g.phase==g.PLAY and g.receiver==0
 	var block:bool=incoming and (g.standing_block or (g.unstarted_ball() and not g.standing_block_sample().is_empty()))
 	var title:="等待来球"
@@ -943,6 +968,10 @@ func side_view(waiting:bool):
 	if waiting:
 		txt(1291,294,"球路侧视图",17,PALE,false,true)
 		txt(1291,366,"等待发球",16,PALE,false,true)
+		return
+	if game.receiver==0 and game.reading_return:
+		draw_circle(profile(game.ball.p),4.8,LIME)
+		txt(1291,366,"读球中",16,PALE,false,true)
 		return
 	var last:=profile(game.start)
 	for p in game.prediction+[game.landing]:

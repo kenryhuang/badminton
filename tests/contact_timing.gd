@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const DT:=1./120.
 var g
@@ -17,7 +18,7 @@ func press(code:int,down:=true):
 	event.pressed=down
 	g._input(event)
 
-func feed(guided:=false,preselect:=false):
+func feed(guided:=false,preselect:=false,read:=true):
 	g.reset()
 	g.phase=g.PLAY
 	g.assist=guided
@@ -30,6 +31,7 @@ func feed(guided:=false,preselect:=false):
 	g.receiver=0
 	g.ball=F.shot(Vector3(.3,2.42,-4.5),F.CLEAR,-1,0.,0.,.5)
 	g.plan()
+	if read: Receive.read_ball(g)
 
 func play_to_contact():
 	for i in 420:
@@ -47,7 +49,9 @@ func exercise(index:int,guided:bool):
 	var hand:int=g.locked_hand
 	var route=g.players[0].footwork
 	var options:Array=g.timing_points.duplicate()
-	for i in 36: g.tick(DT,DT)
+	for i in 72:
+		if g.power>=.5-.00001: break
+		g.tick(F.DT,F.DT)
 	press(KEY_D)
 	press(KEY_D,false)
 	var aim:float=g.aim
@@ -75,9 +79,10 @@ func net_approach(depth:float):
 	g.phase=g.PLAY
 	g.receiver=0
 	g.assist=true
-	g.players[0].position=Vector3(-.57,0.,depth)
+	g.players[0].position=Vector3(0.,0.,depth)
 	g.ball=F.shot(Vector3(1.42,1.13,-1.26),F.NET,-1,.18,0.,.34)
 	g.plan()
+	Receive.read_ball(g)
 	press(KEY_K)
 	var early:Vector3=g.intercept
 	if depth>3.:
@@ -94,10 +99,11 @@ func net_approach(depth:float):
 	check(g.rally==1 and g.start==planned,"missed net contact")
 
 func change_during_step():
-	feed()
+	feed(false,false,false)
 	var a=g.players[0]
 	a.position=Vector3(-1.8,0.,g.landing.z)
 	g.plan()
+	Receive.read_ball(g)
 	press(KEY_RIGHT)
 	press(KEY_RIGHT,false)
 	press(KEY_J)
@@ -118,7 +124,7 @@ func drive_return(guided:bool,late:=false):
 	feed(guided)
 	var high:Vector3=g.intercept
 	if late:
-		for i in 252: g.tick(DT,DT)
+		while g.ball.elapsed<252*DT: g.tick(DT,DT)
 	press(KEY_L)
 	press(KEY_L,false)
 	g.power=.5
@@ -185,6 +191,7 @@ func switch_drive():
 	g.players[0].position=g.BASE_MARK
 	g.ball=F.shot(Vector3(1.14,2.42,-4.85),F.CLEAR,-1,.11,1.,.20)
 	g.plan()
+	Receive.read_ball(g)
 	var retreat=g.players[0].footwork
 	check(retreat.active and not retreat.china_jump and not g.jump_order,"automatic jump before selection")
 	for i in 6: g.tick(DT,DT)
@@ -201,6 +208,7 @@ func high_net_return(guided:bool,side:int):
 	g.players[0].position=Vector3(-.4*side,0.,3.95)
 	g.ball=F.new(Vector3(0.,2.4,-2.),Vector3(0.,6.,5.))
 	g.plan(F.LIFT)
+	Receive.read_ball(g)
 	if not guided:
 		press(KEY_W)
 		press(KEY_W,false)
@@ -255,7 +263,7 @@ func run():
 			check(firm_touch>short_touch,"holding a net shot did not increase depth")
 	change_during_step()
 	feed()
-	for i in 252: g.tick(DT,DT)
+	while g.ball.elapsed<252*DT: g.tick(DT,DT)
 	press(KEY_J)
 	var first:=[]
 	for sample in g.candidates:

@@ -180,8 +180,10 @@ func held_return(kind:int,code:int,reply:bool,practice:bool):
 		check(not g.return_requested and g.movement_keys().is_zero_approx(),"old direction carried into reply")
 	else: key(code,false)
 	for i in 72:
-		g.movement(DT)
-		a.pose(DT)
+		if reply: g.tick(DT,DT)
+		else:
+			g.movement(DT)
+			a.pose(DT)
 	var stop:Vector3=a.position
 	check(stop.distance_to(release)<.4,"extra stride after release or reply")
 	for i in 36:

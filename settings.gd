@@ -32,6 +32,7 @@ func apply_options(shuttle:bool,player:bool,assist:bool):
 		game.assist=assist
 		if game.phase==game.PLAY and game.receiver==0 and not game.inspecting_split() and not game.jump_order:
 			if assist and game.foot_phase==game.FootPhase.WAIT: game.start_approach()
+			elif not assist and game.reading_return: game.waiting_to_land=false
 			game.preview_wait=0.
 	if not in_menu() and not game.replay.active:
 		game.arena.update_view(game,0.)

@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 var game
 var errors:=0
 
@@ -66,6 +67,7 @@ func check_space_before_selection():
 		player.position=Vector3(0.,0.,3.65)
 		game.ball=game.F.shot(Vector3(.15,2.42,-4.5),game.F.CLEAR,-1,.11,0.,.81)
 		game.plan()
+		Receive.read_ball(game)
 		hold_space(true)
 		hold_space(false)
 		check(game.slot<0 and not game.aiming() and game.locked_hand==0,"early Space locked stance")
@@ -115,6 +117,7 @@ func check_cancel():
 		player.position=Vector3(0,0,4.9)
 		game.ball=game.F.shot(Vector3(.3,2.42,-4.5),game.F.CLEAR,-1,0.,0.,.5)
 		game.plan()
+		Receive.read_ball(game)
 		press(KEY_I)
 		press(KEY_2)
 		press(KEY_D)

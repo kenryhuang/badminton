@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
 const DT:=1./240.
@@ -32,7 +33,8 @@ func feed(auto_move:bool,wait:=0.,height:=1.80):
 	a.pose(0.)
 	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
 	g.plan()
-	for frame in roundi(wait/DT): g.tick(DT,DT)
+	Receive.read_ball(g)
+	while g.ball.elapsed<wait: g.tick(DT,DT)
 	if not auto_move:
 		check(g.foot_phase==g.FootPhase.WAIT and a.position==g.BASE_MARK,"manual wait")
 		tap(KEY_LEFT)
@@ -56,6 +58,7 @@ func lateral_cross(side:int,offset:float,dt:float):
 	a.position.z=g.landing.z
 	a.pose(0.)
 	g.plan()
+	Receive.read_ball(g)
 	var w=a.footwork
 	var tag:=" lateral %d %.2f"%[side,offset]
 	check(w.lateral_pass,"missing lateral pass"+tag)
@@ -95,6 +98,7 @@ func rear_pass(side:int,extra:float,dt:float):
 	a.pose(0.)
 	g.ball=F.shot(Vector3(1.14*side,2.42,-4.85),F.CLEAR,-1,.32*side,0.,.66)
 	g.plan()
+	Receive.read_ball(g)
 	tap(KEY_J)
 	var w=a.footwork
 	var label:=" side %d offset %.2f dt %.4f"%[side,extra,dt]
@@ -157,6 +161,7 @@ func straight_pass(z:float,manual:bool):
 	a.pose(0.)
 	g.ball=F.shot(Vector3(0.,2.42,-4.85),F.CLEAR,-1,0.,0.,.66)
 	g.plan()
+	Receive.read_ball(g)
 	if manual: tap(KEY_S)
 	tap(KEY_J)
 	var w=a.footwork
@@ -278,6 +283,7 @@ func attacking_clear(side:int,kind:=F.FLAT_CLEAR):
 	a.pose(0.)
 	g.ball=F.shot(Vector3(side*1.2,2.37,-5.25),kind,-1,.3*side,.91 if kind==F.FLAT_CLEAR else .40,.50)
 	g.plan(kind)
+	Receive.read_ball(g)
 	for i in 44: g.tick(DT,DT)
 	tap(KEY_S)
 	if kind==F.CLEAR:
@@ -351,16 +357,18 @@ func run():
 	g.plan()
 	check(g.waiting_to_land and previous==a.footwork,"early reply cut off the support leg")
 	for frame in 140:
-		if a.strike_age>=previous.restart_at: break
+		if g.ball.elapsed+g.delay>=g.reaction and a.strike_age>=previous.restart_at: break
 		g.tick(DT,DT)
-		check(a.footwork==previous and before.distance_to(a.position)<.001,"moved during landing")
+		if a.strike_age<previous.push_at(): check(a.footwork==previous and before.distance_to(a.position)<.001,"moved during landing")
+	before=a.position
 	left=ankle("L")
 	right=ankle("R")
-	g.tick(DT,DT)
+	g.update_start()
 	check(not g.waiting_to_land and a.footwork!=previous,"missing split after transfer")
 	check(a.to_global(a.footwork.initial[0]).distance_to(left)<.001 and a.to_global(a.footwork.initial[1]).distance_to(right)<.001,"lost landing pose")
 	g.tick(DT,DT)
-	check(before.distance_to(a.position)<.001 and ankle("L").distance_to(left)<.06 and ankle("R").distance_to(right)<.06,"interrupted landing snapped")
+	var carry:float=a.footwork.travel_at(maxf(0.,DT-a.footwork.drive_start))
+	check(absf(before.distance_to(a.position)-carry)<.001 and ankle("L").distance_to(left)<.06 and ankle("R").distance_to(right)<.06,"interrupted landing snapped")
 	feed(true)
 	var w=a.footwork
 	tap(KEY_J)
@@ -373,6 +381,7 @@ func run():
 	g.receiver=0
 	g.ball=F.shot(Vector3(1.14,2.42,-4.85),F.CLEAR,-1,.32,0.,.66)
 	g.plan()
+	Receive.read_ball(g)
 	g.settings.apply_options(true,true,true)
 	check(g.foot_phase==g.FootPhase.SPLIT,"mode change did not start")
 	g.reset()

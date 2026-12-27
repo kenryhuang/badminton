@@ -185,7 +185,7 @@ func run():
 	tap(KEY_SPACE)
 	for i in 2000:
 		if g.phase==g.OVER: break
-		if g.phase==g.PLAY and g.receiver==0 and g.slot<0:
+		if g.phase==g.PLAY and g.receiver==0 and not g.reading_return and g.slot<0:
 			g.begin_charge(4)
 			g.request_jump()
 			g.aim=.6

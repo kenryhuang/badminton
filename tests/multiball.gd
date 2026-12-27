@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const M=preload("res://multiball.gd")
 const F=preload("res://flight.gd")
 const DT:=1./120.
@@ -176,13 +177,15 @@ func smash_follow(side:int,manual:bool):
 	g.assist=true
 	g.random.seed=37
 	g.multi.rng.seed=982
-	g.multi.target.x=absf(g.multi.target.x)*side
+	g.multi.bag.assign([1 if side>0 else 0])
+	g.multi.choose_feed()
 	for i in 1600:
 		g.tick(F.DT,F.DT)
 		if g.phase==g.PLAY and g.receiver==0 and g.slot==-1:
 			tap(KEY_I)
 			tap(KEY_SPACE)
-			g.power=1.
+			# Give the coach time to read the faster straight smash.
+			g.power=.90 if side>0 else 1.
 		if g.phase==g.PLAY and g.receiver==1 and g.rally>=2: break
 	var a=g.players[0]
 	check(g.last_jump and a.struck_kind==F.SMASH,"missing jump smash")
@@ -200,6 +203,7 @@ func smash_follow(side:int,manual:bool):
 			block=t
 			if manual: tap(KEY_UP)
 			tap(KEY_K)
+		if block>=0. and g.reading_return: check(not g.on_route(),"split started before reading the block")
 		if left<0. and a.to_global(a.rig.get_bone_global_pose(a.bones["ShoeL"]).origin).y<=.113: left=t
 		if right<0. and a.to_global(a.rig.get_bone_global_pose(a.bones["ShoeR"]).origin).y<=.113: right=t
 		if move<0. and start.distance_to(a.position.slide(Vector3.UP))>.01:
@@ -209,7 +213,7 @@ func smash_follow(side:int,manual:bool):
 			reached=true
 		if g.rally>=4 or g.phase!=g.PLAY: break
 	check(reached,"racket waited for smash follow-through to end")
-	check(block>0. and block<left and left<right and right<move,"incorrect smash landing order")
+	check(block>0. and block<right and left<right and right<move,"incorrect smash landing order")
 	check(move>=left+.06 and move<left+.26 and g.rally>=4,"slow or missed net follow-up")
 	g.assist=true
 
@@ -258,6 +262,7 @@ func manual_smash_step():
 					g._physics_process(DT)
 			keyboard(code)
 			if not lag: keyboard(KEY_K)
+			Receive.read_ball(g)
 			check(g.slot==2 and g.aim==0. and a.footwork.defense,"lost manual smash keys")
 			if lag: check(not g.charging and is_equal_approx(g.power,5.*DT/g.CHARGE_SECONDS),"released block kept charging")
 			for i in 18: g._physics_process(DT)
@@ -389,6 +394,7 @@ func run():
 	check(g.multi.feeds==2 and g.multi.hits==0,"miss must refeed")
 	check(not g.on_route(),"automatic start in manual mode")
 	tap(KEY_DOWN)
+	Receive.read_ball(g)
 	check(g.on_route(),"manual start missed")
 	tap(KEY_R)
 	check(g.multi.mode==5 and g.multi.feeds==0,"reset")

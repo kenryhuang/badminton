@@ -1,4 +1,5 @@
 extends SceneTree
+const Receive=preload("support/receive.gd")
 const F=preload("res://flight.gd")
 const W=preload("res://footwork.gd")
 const DT:=1./240.
@@ -22,7 +23,7 @@ func key(code:int,down:=true):
 func advance(frames:int):
 	for i in frames: g.tick(DT,DT)
 
-func feed(auto_move:bool,s:int,front:bool):
+func feed(auto_move:bool,s:int,front:bool,read:=true):
 	g.reset()
 	g.phase=g.PLAY
 	g.receiver=0
@@ -32,6 +33,7 @@ func feed(auto_move:bool,s:int,front:bool):
 	player.pose(0.)
 	g.ball=F.shot(Vector3(s*1.42,1.13,-1.26),F.NET,-1,s*.18,0,.34) if front else F.shot(Vector3(s*1.14,2.42,-4.85),F.CLEAR,-1,s*.32,0,.66)
 	g.plan()
+	if read: Receive.read_ball(g)
 
 func route(auto_move:bool,s:int,front:bool,hold:bool,depth_key:=false)->Vector3:
 	feed(auto_move,s,front)
@@ -86,6 +88,7 @@ func live_start(server:int,seed_value:int,dt:float,auto_move:bool)->Dictionary:
 		var code:=KEY_W if delta.z<0. else KEY_S
 		key(code)
 		key(code,false)
+	Receive.read_ball(g)
 	var w=player.footwork
 	var origin:Vector3=player.position
 	check(g.foot_phase==g.FootPhase.SPLIT and w.active and w.age==0.,"split released on contact"+tag)
@@ -147,7 +150,7 @@ func recover(auto_move:bool,slot:=F.HIGH_CLEAR_SLOT):
 		# A reply can catch a walk or a quick chasse mid-stride.
 		# Allow only the planned brake before the next split.
 		if g.waiting_to_land:
-			for i in ceili(previous.coast_time/DT)+1:
+			for i in ceili((g.reaction+previous.coast_time)/DT)+2:
 				if g.on_route(): break
 				advance(1)
 		check(g.foot_phase==g.FootPhase.SPLIT and player.footwork!=previous,"auto missed incoming return")
@@ -161,7 +164,7 @@ func recover(auto_move:bool,slot:=F.HIGH_CLEAR_SLOT):
 	# The right tap now also returns forward. This reply goes behind
 	# the runner, so the existing reversal brake precedes the split.
 	check(previous.coast_time>0. and g.waiting_to_land,"missing diagonal return brake")
-	for i in ceili(previous.coast_time/DT)+1:
+	for i in ceili((g.reaction+previous.coast_time)/DT)+2:
 		if g.on_route(): break
 		advance(1)
 	check(g.on_route() and player.footwork!=previous and player.footwork.entry_speed==0.,"fresh reversal did not start from rest")
@@ -274,6 +277,7 @@ func auto_lunge(dt:float):
 	g.receiver=0
 	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
 	g.plan(F.CLEAR)
+	Receive.read_ball(g)
 	var deadline:float=old.restart_at
 	check(g.waiting_to_land and deadline>player.strike_age,"overwrote previous lunge")
 	key(KEY_LEFT)
@@ -321,6 +325,7 @@ func early_manual_reply(dt:float):
 			key(choice)
 			key(choice,false)
 			check(g.waiting_to_land,"early press lost")
+		Receive.read_ball(g)
 		var deadline:float=old.restart_at if choice else old.push_at()
 		while player.strike_age<deadline:
 			g.tick(dt,dt)
@@ -344,11 +349,13 @@ func manual_reversal(dt:float,early:bool):
 	player.position=g.BASE_MARK
 	player.strike(player.position+Vector3(.5,1.5,-.4),1,F.DRIVE,.45)
 	player.strike_age=.9
-	player.approach_velocity=Vector3.RIGHT*4.
 	key(KEY_D)
 	g.receiver=0
 	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
 	g.plan(F.CLEAR)
+	Receive.advance_to_read(g)
+	player.approach_velocity=Vector3.RIGHT*4.
+	g.update_start()
 	var old=player.footwork
 	var start:Vector3=player.position
 	var deadline:float=old.restart_at
@@ -388,11 +395,13 @@ func net_chord(side:int,code:int,order:int):
 	if order==2:
 		player.strike(start+Vector3(.4,2.35,-.55),1,F.CLEAR,.5)
 		player.strike_age=.9
-		player.approach_velocity=Vector3.FORWARD*4.
 		key(KEY_UP)
 	g.receiver=0
 	g.ball=F.shot(Vector3(side*1.42,1.13,-1.26),F.NET,-1,side*.18,0.,.34)
 	g.plan(F.NET)
+	Receive.advance_to_read(g)
+	if order==2: player.approach_velocity=Vector3.FORWARD*4.
+	g.update_start()
 	if order==2:
 		check(not g.on_route(),"held recovery auto-started")
 		key(KEY_UP,false)
@@ -434,11 +443,15 @@ func reverse_run(dt:float):
 	player.strike(player.position+Vector3(.5,1.5,-.4),1,F.DRIVE,.45)
 	player.strike_age=.9
 	player.approach_velocity=Vector3.RIGHT*4.
+	player.recovery.plan(player,g.BASE_MARK,1.)
 	var old=player.footwork
 	old.plan_restart(player,player.position+Vector3.RIGHT*2.)
 	check(not g.needs_support(0),"charged expired recovery on a slow reply")
 	g.ball=F.shot(Vector3(-1.14,2.42,-4.85),F.CLEAR,-1,-.32,0.,.66)
 	g.plan(F.CLEAR)
+	Receive.advance_to_read(g)
+	player.approach_velocity=Vector3.RIGHT*4.
+	g.update_start()
 	var start:Vector3=player.position
 	var speed:=4.
 	check(g.waiting_to_land and old.coast_time>.05,"instant reversal during return run")
@@ -579,6 +592,7 @@ func deep_to_net(side:int,dt:float):
 	player.pose(0.)
 	g.ball=F.shot(Vector3(side*1.42,1.13,-1.26),F.NET,-1,side*.18,0.,.34)
 	g.plan(F.NET)
+	Receive.read_ball(g)
 	key(KEY_UP)
 	key(KEY_UP,false)
 	var w=player.footwork
@@ -654,10 +668,12 @@ func wrong_step_balance():
 
 func second_start():
 	for keys in [[KEY_S],[KEY_D],[KEY_S,KEY_D]]:
-		feed(false,-1,true)
+		feed(false,-1,true,false)
+		g.ball=Receive.net_feed(-1)
 		player.position=Vector3(0.,0.,4.6)
 		player.pose(0.)
 		g.plan()
+		Receive.read_ball(g)
 		for code in keys: key(code)
 		var w=g.wrong_step
 		if w==null:
@@ -692,10 +708,11 @@ func second_start():
 	# Just outside reach in the central lane, only forward starts the run.
 	# A sideways misread can bring the ball inside before the correction.
 	for frames in [8,65]:
-		feed(false,-1,true)
+		feed(false,-1,true,false)
 		player.position=Vector3(g.landing.x+.34,0.,g.landing.z+1.47)
 		player.pose(0.)
 		g.plan()
+		Receive.read_ball(g)
 		key(KEY_A)
 		check(g.wrong_step!=null,"outside misread treated as a shuffle")
 		advance(frames)

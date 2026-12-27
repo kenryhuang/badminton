@@ -374,6 +374,8 @@ var smash_drive:=0.
 var entry_speed:=0.
 var load_axis:=Vector3.ZERO
 var turn_time:=0.
+var backhand_ready:=0.
+var impact_lunge:=0.
 var restart_at:=0.
 var coast_time:=0.
 var coast_velocity:=Vector3.ZERO
@@ -404,6 +406,7 @@ func track_plant(ankle:Vector3,dt:float):
 # planned stop. A settled stroke has no remaining horizontal impulse.
 func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	balance_rate=a.braking_strength
+	impact_lunge=lunge
 	if closing and not defense and not exchange: close_at_hit=elapsed_close
 	plant_delay=DEFENSE_PLANT if defense else 0.
 	if close_at_hit>=0.: plant_delay=maxf(0.,duration*.77-close_at_hit)
@@ -418,6 +421,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	smash_drive=0.
 	load_axis=Vector3.ZERO
 	turn_time=0.
+	backhand_ready=0.
 	restart_at=0.
 	coast_time=0.
 	coast_velocity=Vector3.ZERO
@@ -431,6 +435,8 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		# A retreating jump has to arrest the centre of mass even if the
 		# racket has caught up to the shuttle by the time of impact.
 		rear_load=smoothstep(0.,1.25,a.jump_velocity.z*a.side)
+		var lean:=smoothstep(.10,1.05,(contact.z-contact_offset.z)/a.stride_scale())
+		lean=maxf(lean,smoothstep(.05,.33,contact_offset.z/a.stride_scale()))
 		if malay_jump:
 			# Catch a lateral flight on the outside foot, then plant inside.
 			# The heel must take weight before a return can lift it again.
@@ -442,10 +448,12 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 			back_plant=flat(a.position+a.jump_velocity*a.landing_span)
 			var settle:=maxf(a.jump_brake,(.085+.055*rear_load)/a.braking_strength)
 			back_turn_at=a.landing_span+settle
-			landing_ready=back_turn_at+.30
+			landing_ready=back_turn_at+(.30+.065*lean)/sqrt(a.braking_strength)
 			return
 		if a.struck_kind!=a.F.SMASH:
-			balance_extra=.14*rear_load/a.braking_strength
+			balance_extra=(.14*rear_load+.12*lean)/a.braking_strength
+			load_axis=Vector3.BACK
+			turn_time=.48*balance_extra
 			landing_ready=a.landing_span+maxf(a.jump_brake,clampf((.055+.08*a.landing_span)/a.braking_strength,.06,.095))+balance_extra
 			if malay_jump: landing_ready=maxf(landing_ready,a.landing_span+scissor_delay+.012)
 			return
@@ -468,6 +476,10 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		smash_drive=1.-stress
 		return
 	if a.position.y>.01: return
+	if a.struck_hand<0 and a.Stroke.family(contact,a.struck_kind)==a.Stroke.OVERHEAD:
+		# The pelvis faces the baseline at impact. Finish the actual
+		# unwind even if the contact itself was comfortably in reach.
+		backhand_ready=.038+.337/sqrt(a.braking_strength)
 	# Either player can be wrong-footed even at zero running speed.
 	# +Z is behind the player on both ends. Measure the racket's extension
 	# from the transferred centre and the load already over the back foot.
@@ -501,6 +513,11 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	if speed>=.075:
 		brake_extra=.119*stress
 		drift=velocity.normalized()*(.142*stress)
+		# In local coordinates the baseline is +Z at either end. Only
+		# speed carried away from base adds to the stop in the corners.
+		var outward:Vector3=flat(a.position)*a.side-F.Court.BASE_MARK
+		var away:=maxf(0.,velocity.dot(outward.normalized()))
+		brake_extra+=.065*smoothstep(.4,2.6,outward.length())*smoothstep(.3,5.5,away)/a.braking_strength
 	# Braking starts at the heel. A hard approach and a rapid succession
 	# of supports both need recovery, even if the last root sample is zero.
 	var rush:=smoothstep(3.1,5.8,plant_speed)
@@ -508,6 +525,15 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 	brake_extra+=(.055*rush+.054*tempo)/a.braking_strength
 	load_axis=(load_axis+drift).normalized()
 	turn_time=minf(.18,.45*balance_extra+.8*brake_extra)
+	if defense:
+		turn_time=maxf(turn_time,(.105+.045*float(a.struck_hand<0))/a.braking_strength)
+
+# Both the return to base and the next approach start on the loaded
+# support. Staying on the same line costs less than reversing the hips.
+func ready_for(next:Vector3)->float:
+	var travel:=smoothstep(.35,1.4,next.length())
+	var opposition:=.5*(1.-load_axis.dot(next.normalized()))
+	return push_at()+turn_time*opposition*travel
 
 # Freeze the deadline when committing to the next direction.
 # Reading the shuttle and braking overlap. If already returning, only
@@ -517,14 +543,13 @@ func plan_restart(a,landing:Vector3):
 	var next:Vector3=flat(landing-a.reach_center())*a.side
 	var direction:=next.normalized()
 	var travel:=smoothstep(.35,1.4,next.length())
-	var opposition:=.5*(1.-load_axis.dot(direction))
-	restart_at=push_at()+turn_time*opposition*travel
+	restart_at=ready_for(next)
 	if a.strike_age>push_at() and not (china_jump and active):
 		var speed:float=a.approach_velocity.length()
 		if speed<.6: return
 		# The return run has taken over from the original support leg.
-		var reverse:=maxf(0.,-a.approach_velocity.normalized().dot(direction))
-		coast_time=.142*smoothstep(.6,4.,speed)*reverse*travel/a.braking_strength
+		var turn:=1.-smoothstep(-1.,.8,a.approach_velocity.normalized().dot(direction))
+		coast_time=.156*smoothstep(.6,4.,speed)*turn*travel/a.braking_strength
 		coast_velocity=a.approach_velocity*a.side
 		restart_at=a.strike_age+coast_time
 
@@ -546,11 +571,11 @@ func braking_offset(t:float)->Vector3:
 # The centre follows the stroke, then crosses back over the planted feet.
 # Keep the original momentum ramp separate from the slower body transfer.
 func transfer_end()->float:
-	return push_at() if balance_extra>0. else .065+brake_extra+plant_delay
+	return push_at() if balance_extra>0. or brake_extra>0. else .065+plant_delay
 
 func recovery_offset(t:float)->Vector3:
 	var offset:=braking_offset(t)
-	if balance_extra<=0.: return offset
+	if balance_extra<=0. and brake_extra<=0.: return offset
 	var peak:=.06+brake_extra+.24*balance_extra+plant_delay
 	if rear_load>0.: peak=minf(push_at()-.01,support_at+.025)
 	var transfer:=smoothstep(0.,peak,t)
@@ -561,12 +586,13 @@ func push_at()->float:
 	# A balanced drive can leave on the follow-through. A late plant,
 	# loaded knee or hard stop must still finish taking the weight.
 	var plant:=lerpf(.068,.22,smoothstep(.01,.09,balance_extra+.5*brake_extra))
-	if defense or lunge>.9: plant=.145
+	plant=lerpf(plant,.145,1. if defense else smoothstep(.38,.96,impact_lunge))
 	if exchange: plant=support_at+.014
-	return plant/clampf(balance_rate,.75,1.25)+brake_extra+balance_extra+(0. if defense else plant_delay)
+	var balanced:=plant/clampf(balance_rate,.75,1.25)+brake_extra+balance_extra+(0. if defense else plant_delay)
+	return maxf(balanced,backhand_ready)
 
-func return_gain(t:float)->float:
-	var start:=push_at()
+func return_gain(t:float,ready:=0.)->float:
+	var start:=maxf(push_at(),ready)
 	return smoothstep(start,start+lerpf(.115,.083,smash_drive)+.52*brake_extra+.23*balance_extra,t)
 
 
