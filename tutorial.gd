@@ -436,6 +436,8 @@ func prompt(g)->Array:
 		return [first,"向"+["右后","正后","左后"][part]+"启动",order]
 	if chapter==DIVE:
 		if not started and g.players[0].dive==null: return ["W","向右前启动","朝低球轻按一次"]
+		if g.controller.in_use and g.slot<0 and g.players[0].dive==null:
+			return ["LB+X","鱼跃挡网","按住 LB 再按 X，也可用 LB+RT 平抽"]
 		if not g.dive_requested and g.players[0].dive==null: return ["E","鱼跃扑救","跑动中按下"]
 		if g.slot<0: return ["K","伸拍挡网","也可按 L 平抽"]
 	if g.slot>0:
@@ -478,7 +480,7 @@ func draw_pointer(m,center:Vector2,head:Vector2,pulse:float):
 	m.draw_set_transform(Vector2.ZERO)
 
 func draw_key_label(m,center:Vector2,label:String,size:int):
-	var font:Font=m.cn if label=="空格" or label.contains("→") or label.contains("←") else key_font
+	var font:Font=m.cn if label=="空格" or label.contains("→") or label.contains("←") or label.contains("↑") or label.contains("↓") else key_font
 	var width:=font.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,size).x
 	var pos:=Vector2(-width*.5,size*.34)
 	m.draw_set_transform(center,-.075,Vector2(minf(1.,64./width),1.))
@@ -508,8 +510,10 @@ func draw_key(m,label:String):
 
 func draw_prompt(m):
 	var cue:=prompt(m.game)
+	if m.game.controller.in_use:
+		for i in cue.size(): cue[i]=m.court_hint(cue[i])
 	var warning:=hint!="" and state==INCOMING
-	var note:String=hint if warning else cue[2]
+	var note:String=m.court_hint(hint) if warning else cue[2]
 	var show_key:=frozen or needs_aim(m.game)
 	var tint:Color=m.LIME if show_key or state==DONE or state==RESULT and success else m.CYAN
 	if state==RESULT and not success or m.game.wrong_step!=null: tint=m.RED
@@ -551,8 +555,8 @@ func paint(m):
 			var x:=33+i*73
 			if i==stage: m.panel(x,145,64,32,m.LIME,7)
 			m.txt(x+32,167,AIM_STEPS[i],17,m.INK if i==stage else m.WHITE,false,true)
-	m.action(1076,142,164,"重试   R",RETRY)
-	m.action(1252,142,164,"退出   Esc",BACK)
+	m.action(1076,142,164,m.input_label("重试   R","重试   View"),RETRY)
+	m.action(1252,142,164,m.input_label("退出   Esc","退出   Menu"),BACK)
 	m.panel(149,732,1142,60)
 	for i in NAMES.size():
 		var x:=157+i*125
@@ -560,4 +564,4 @@ func paint(m):
 		if i==chapter: m.panel(x,740,122,44,m.LIME,7)
 		m.txt(x+15,769,"%02d"%(i+1),16,m.INK if i==chapter else (m.LIME if seen.has(i) else m.DIM),true)
 		m.txt(x+46,769,NAMES[i],18,m.INK if i==chapter else m.WHITE)
-	if state==DONE: m.action(574,24,292,"完成教学    Enter",NEXT,true)
+	if state==DONE: m.action(574,24,292,m.input_label("完成教学    Enter","完成教学    A"),NEXT,true)

@@ -293,6 +293,12 @@ func handle(e):
 		return
 	if not e is InputEventKey or e.echo or not e.pressed: return
 	match e.keycode:
+		KEY_G:
+			if page==HOME and game.controller.in_use:
+				mode=Tour.PRACTICE
+				start_game()
+				game.start_multi()
+				game.multi.from_menu=true
 		KEY_E:
 			if page==PLAYER: begin_edit()
 		KEY_ESCAPE,KEY_BACKSPACE: back()
@@ -349,20 +355,22 @@ func _draw():
 		REPLACE:
 			txt(720,335,"已有未结束的赛事",40,WHITE,false,true)
 			txt(720,397,"开始新赛事会替换「%s · %s」的进度。"%[Tour.MODES[saved.d.mode],saved.stage()],22,PALE,false,true)
-			action(482,450,220,"返回选场   Esc",-2)
-			action(729,450,230,"替换并抽签   Enter",-1,true)
+			action(482,450,220,input_label("返回选场   Esc","返回选场   B"),-2)
+			action(729,450,230,input_label("替换并抽签   Enter","替换并抽签   A"),-1,true)
 		DRAW: draw_event()
 	if page not in [DRAW,REPLACE]:
 		draw_rect(Rect2(0,710,1440,100),Color("061327ee"))
 		if not draft.is_empty():
-			action(68,733,168,"取消   Esc",-2)
-			txt(265,767,"↑ ↓ 选属性    ← → 调整    Shift 加速",18,PALE)
+			action(68,733,168,input_label("取消   Esc","取消   B"),-2)
+			txt(265,767,"↑ ↓ 选属性    ← → 调整    "+input_label("Shift","LB")+" 加速",18,PALE)
 			action(794,733,252,"恢复预设   R",-6)
-			action(1086,733,286,"保存   Enter",-1,true)
+			action(1086,733,286,input_label("保存   Enter","保存   A"),-1,true)
 			return
-		if page==PLAYER: action(774,733,264,"调整属性    E",-6)
-		if page!=HOME: action(68,733,168,"返回   Esc",-2)
-		txt(270 if page!=HOME else 68,768,"方向键选择    /    回车确认    /    支持鼠标点击" if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
+		if page==PLAYER: action(774,733,264,input_label("调整属性    E","调整属性    Y"),-6)
+		if page!=HOME: action(68,733,168,input_label("返回   Esc","返回   B"),-2)
+		var hint:=input_label("方向键选择    /    回车确认    /    支持鼠标点击","左摇杆选择    /    A 确认    /    B 返回")
+		if page==HOME and game.controller.in_use: hint="手柄已连接    /    "+hint+"    /    View 多球练习"
+		txt(270 if page!=HOME else 68,768,hint if profile_saved else "属性未能保存到磁盘，仅本次有效",17,PALE)
 		action(1086,733,286,confirm_label()+"     →",-1,true)
 
 func confirm_label()->String:
@@ -419,7 +427,7 @@ func practice():
 	draw_arc(Vector2(344,210),9,PI,TAU,24,CYAN,2,true)
 	txt(367,206,"球员",17,PALE)
 	txt(414,206,label,18)
-	key(479,185,"Tab",false,48)
+	key(479,185,input_label("Tab","X"),false,48)
 	mode_list(DRILLS,DRILL_NOTES)
 
 func drill_icon(x:float,y:float,id:int,c:Color):
@@ -528,7 +536,7 @@ func draw_event():
 	var show_groups:bool=group or panel_id>=2
 	var group_index:int=panel_id if group else panel_id-2
 	txt(98,292,"我的战绩" if history else (["A 组排名","B 组排名"][group_index] if show_groups else "本轮对阵"),24)
-	action(598,256,177,"切换视图   Tab",-3)
+	action(598,256,177,input_label("切换视图   Tab","切换视图   X"),-3)
 	line(98,322,773,322)
 	if history:
 		if d.history.is_empty(): txt(100,396,"首场比赛尚未结束",20,PALE)
@@ -573,7 +581,7 @@ func draw_event():
 		txt(865,396,"%d 胜    %d 负"%[wins,d.history.size()-wins],41,LIME)
 		txt(865,462,"最后一场    "+d.roster[0].name+"  vs  "+d.history.back().name,20)
 		txt(865,515,score_line(d.sets),27,WHITE,true)
-		txt(865,627,"按 Tab 查看每场比分",19,PALE)
+		txt(865,627,"按 "+input_label("Tab","X")+" 查看每场比分",19,PALE)
 	else:
 		var p=event.profile(event.rival())
 		txt(860,296,"本场对手",20,PALE)
@@ -583,7 +591,7 @@ func draw_event():
 		line(860,374,1336,374)
 		stats(861,417,p,474)
 		txt(861,654,"我方    "+d.roster[0].name+"    /    "+d.roster[0].style,18,PALE)
-	action(68,721,180,"主菜单   Esc",-2)
+	action(68,721,180,input_label("主菜单   Esc","主菜单   B"),-2)
 	var bottom:="已保存赛事进度" if game.save_ok else "进度仅在本次运行中保留"
 	if d.active and not done: bottom+="     ·     局数 %d – %d      比分 %d – %d"%(d.games+d.score)
 	elif not d.history.is_empty(): bottom+="     ·     上场 "+score_line(d.history.back().sets)

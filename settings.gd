@@ -116,14 +116,14 @@ func _draw():
 			draw_line(Vector2(p.x+15,y),Vector2(p.x+35,y),CYAN,2,true)
 			draw_circle(Vector2(p.x+[21,29,23][i],y),3,CYAN)
 		txt(p.x+45,p.y+29,"设置",18)
-		small_key(p.x+89,p.y+12,"Q",false,36)
+		small_key(p.x+89,p.y+12,input_label("Q","LT"),false,36)
 		return
 	draw_rect(Rect2(0,0,1440,810),Color("020a19b8"))
 	panel(412,178,616,476,INK,18)
 	stripe(449,241,LIME)
 	txt(490,242,"游戏设置",30)
 	if game.split_only: txt(641,240,"轨迹仅本次练习生效",16,CYAN)
-	txt(974,238,"Esc  返回",17,PALE,false,true)
+	txt(974,238,input_label("Esc  返回","B  返回"),17,PALE,false,true)
 	var states:=[game.guide,game.player_guide,game.assist]
 	for i in 3:
 		var y:=row_rect(i).position.y
@@ -140,6 +140,6 @@ func _draw():
 		txt(862,y+48,("开启" if on else "关闭") if i==2 else ("显示" if on else "隐藏"),17,LIME if on else PALE)
 		panel(912,y+26,57,30,LIME if on else Color("405773"),15)
 		draw_circle(Vector2(954 if on else 927,y+41),11,INK if on else WHITE,true,-1,true)
-	txt(448,604,"上下选择    回车切换" if saved else "无法保存，仅本次生效",17,PALE if saved else RED)
+	txt(448,604,input_label("上下选择    回车切换","左摇杆选择    A 切换") if saved else "无法保存，仅本次生效",17,PALE if saved else RED)
 	panel(DONE.position.x,DONE.position.y,DONE.size.x,DONE.size.y,LIME,8)
 	txt(DONE.get_center().x,604,"完成",19,INK,false,true)

@@ -70,6 +70,11 @@ func view_button_rect(g)->Rect2:
 	# Leave the far player's feet visible in the sideline replay.
 	return Rect2(1274,551,136,44) if g.replay.active else VIEW_BUTTON
 
+func rotate_view(g,delta:Vector2):
+	var v:=current_view(g)
+	v.yaw=wrapf(v.yaw-delta.x*.006,-PI,PI)
+	v.tilt+=delta.y*.005
+
 func camera_input(g,e:InputEvent)->bool:
 	var v:=current_view(g)
 	var press:bool=e is InputEventKey and e.pressed and not e.echo
@@ -84,8 +89,7 @@ func camera_input(g,e:InputEvent)->bool:
 		else:
 			v.select(posmod(v.mode+(-1 if e.shift_pressed else 1),VIEW_NAMES.size()))
 	elif e is InputEventMouseMotion and (e.button_mask&MOUSE_BUTTON_MASK_RIGHT)!=0:
-		v.yaw=wrapf(v.yaw-e.relative.x*.006,-PI,PI)
-		v.tilt+=e.relative.y*.005
+		rotate_view(g,e.relative)
 	elif click and e.button_index in [MOUSE_BUTTON_WHEEL_UP,MOUSE_BUTTON_WHEEL_DOWN]:
 		var steps:float=e.factor if e.factor>0. else 1.
 		v.zoom=clampf(v.zoom*pow(1.12,steps if e.button_index==MOUSE_BUTTON_WHEEL_UP else -steps),.68,3.2)

@@ -12,6 +12,8 @@ const Replay=preload("res://replay.gd")
 const Tour=preload("res://tour.gd")
 const Menu=preload("res://menu.gd")
 const Settings=preload("res://settings.gd")
+const Controller=preload("res://controller.gd")
+var controller:=Controller.new()
 @export var launch_tour:=false
 var menu
 var settings:=Settings.new()
@@ -286,6 +288,8 @@ func _ready():
 		menu.open_home()
 		menu.visibility_changed.connect(settings.queue_redraw)
 	layer.add_child(settings)
+	controller.in_use=not Input.get_connected_joypads().is_empty()
+	Input.joy_connection_changed.connect(controller_connection)
 
 func apply_stride(a,p:Dictionary):
 	a.chasse_frequency=clampf(p.get("chasse_frequency",chasse_frequency),.8,1.2)
@@ -775,8 +779,27 @@ func begin_charge(which:int):
 		selected=player_shot(intercept,expected_velocity)
 		resolve_jump()
 
+func controller_connection(id:int,connected:bool):
+	if not connected and controller.device==id:
+		# A normal button-up would launch a serve on disconnect.
+		for key in controller.held:
+			steer_keys.erase(key)
+			if key==(start_key & ~KEY_MASK_SHIFT): start_key=0
+		if controller.held.has(KEY_E): dive_requested=false
+		if charging and controller.held.has(charge_key()): clear_choice()
+		controller.reset()
+	show_controller(connected or not Input.get_connected_joypads().is_empty())
+
+func show_controller(enabled:bool):
+	if controller.in_use==enabled: return
+	controller.in_use=enabled
+	if menu: menu.queue_redraw()
+	settings.queue_redraw()
+	hud.queue_redraw()
+
 func _notification(what):
 	if what==NOTIFICATION_APPLICATION_FOCUS_OUT:
+		controller.reset()
 		replay.scrubbing=false
 		dive_requested=false
 		start_key=0
@@ -1480,6 +1503,20 @@ func start_multi(mode:=0,side:=-1):
 
 func multi_input(key:int)->bool:
 	if not multi: return false
+	if multi.mode==MultiBall.MENU and controller.in_use:
+		if key==KEY_ENTER:
+			start_multi(multi.menu_pick)
+			return true
+		if key==KEY_BACKSPACE:
+			split_only=false
+			reset(true)
+			return true
+		if key in STEER_KEYS:
+			var move:Vector3=MOVE_AXIS[key]
+			if move.x!=0.: multi.menu_pick+=1 if multi.menu_pick%2 else -1
+			else: multi.menu_pick=1+posmod(multi.menu_pick-1+int(move.z)*2,8)
+			hud.queue_redraw()
+			return true
 	if key>=KEY_1 and key<=KEY_8:
 		start_multi(key-KEY_1+1,multi.fixed_side)
 		return true
@@ -1502,6 +1539,17 @@ func multi_input(key:int)->bool:
 	return key in SLOTS
 
 func _input(event):
+	if event is InputEventJoypadButton or event is InputEventJoypadMotion:
+		var events:=controller.translate(event,self)
+		if not events.is_empty() or controller.stick.length()>Controller.DEAD_ZONE:
+			show_controller(true)
+		for press in events: handle_input(press)
+		return
+	if event is InputEventKey or event is InputEventMouseButton:
+		show_controller(false)
+	handle_input(event)
+
+func handle_input(event):
 	if replay.scrubbing and event is InputEventKey and event.pressed:
 		replay.scrubbing=false
 	if event is InputEventKey and event.pressed and not event.echo and event.alt_pressed and event.keycode in [KEY_ENTER,KEY_KP_ENTER]:
@@ -1518,12 +1566,12 @@ func _input(event):
 	if multi and multi.mode==MultiBall.MENU and not pause:
 		if multi.from_menu and event is InputEventKey and event.pressed and not event.echo:
 			if event.keycode in [KEY_ESCAPE,KEY_BACKSPACE]:
-				menu.open_home(Menu.Drill.MULTI)
+				menu.open_home(-1 if menu.page==Menu.HOME else Menu.Drill.MULTI)
 				return
 			if event.keycode==KEY_G: return
 		if event is InputEventMouseButton and event.pressed and event.button_index==MOUSE_BUTTON_LEFT:
 			if multi.from_menu and hud.TRAINING_BACK.has_point(event.position):
-				menu.open_home(Menu.Drill.MULTI)
+				menu.open_home(-1 if menu.page==Menu.HOME else Menu.Drill.MULTI)
 				return
 			var pick:int=hud.training_pick(event.position)
 			if pick: start_multi(pick)
@@ -1582,6 +1630,9 @@ func court_input(event):
 	if key in [KEY_EQUAL,KEY_PLUS,KEY_MINUS,KEY_0] and not event.alt_pressed:
 		change_audio_lead(key)
 		return
+	if not pause and split_only and controller.in_use and key in [KEY_PAGEUP,KEY_PAGEDOWN]:
+		var current:=multi.mode if multi else drill_number
+		key=KEY_1+posmod(current-1+(-1 if key==KEY_PAGEUP else 1),8)
 	if not pause and multi_input(key): return
 	if key==KEY_R:
 		if tour or multi: return
@@ -1601,14 +1652,17 @@ func court_input(event):
 		return
 	if phase==PLAY and key==KEY_J and event.shift_pressed: key=HIGH_CLEAR_KEY
 	if split_input(key,event.shift_pressed,event.ctrl_pressed): return
-	if key==KEY_E:
+	# A pad dive needs a launched step and a legal low stroke. Request it
+	# before selecting that stroke so the new intercept is used for aiming.
+	var pad_dive:bool=controller.in_use and event.shift_pressed and key in [KEY_K,KEY_L] and (on_route() or waiting_to_land)
+	if key==KEY_E or pad_dive:
 		# E can overlap the direction key but cannot start the feet. Once
 		# moving, remember a tap until a loaded foot can make the push.
 		if not assist and phase==PLAY and receiver==0 and low_rescue and not close_ball \
 				and not inspecting_split() and wrong_step==null and players[0].dive==null:
 			dive_requested=true
 			if foot_phase==FootPhase.SPLIT: try_dive()
-		return
+		if key==KEY_E: return
 	if key in [KEY_1,KEY_2,KEY_3]:
 		start_key=0
 		choose_timing(key-KEY_1)
@@ -3682,6 +3736,9 @@ func _physics_process(delta):
 
 func _process(dt):
 	if settings.opened or (menu and menu.visible): return
+	if not pause:
+		var motion:=controller.camera_motion(dt)
+		if motion!=Vector2.ZERO: arena.rotate_view(self,motion)
 	if replay.active:
 		replay.advance(self,dt)
 		return

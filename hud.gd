@@ -14,6 +14,24 @@ var game
 var cn:=SystemFont.new()
 var num:=SystemFont.new()
 
+const PAD_LABELS:={
+	"W":"↑","A":"←","S":"↓","D":"→","WASD":"左摇杆",
+	"J":"B","K":"X","L":"RT","I":"Y","O":"A","Shift+J":"LB+B",
+	"SPACE":"RB","E":"LB","Enter":"A"
+}
+
+# Only translate court instructions. A and B mean different things in menus.
+func court_hint(hint:String)->String:
+	if not game.controller.in_use: return hint
+	hint=hint.replace("按住 Shift 再按 J","按住 LB 再按 B").replace("D 或 →","→").replace("A 或 ←","←")
+	var words:=hint.split(" ")
+	for i in words.size():
+		words[i]=PAD_LABELS.get(words[i],words[i])
+	return " ".join(words).replace("空格","RB").replace("左 Shift","LB").replace("方向键","左摇杆").replace("数字键换球","十字键右换球")
+
+func input_label(keyboard:String,pad:String)->String:
+	return pad if game.controller.in_use else keyboard
+
 func _ready():
 	cn.font_names=["Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC","PingFang SC","SimHei"]
 	cn.font_weight=650
@@ -53,7 +71,7 @@ func view_button():
 	var rect:Rect2=game.arena.view_button_rect(game)
 	var p:=rect.position
 	panel(p.x,p.y,rect.size.x,rect.size.y,Color("133250"),8)
-	small_key(p.x+12,p.y+12,"C",true)
+	small_key(p.x+12,p.y+12,input_label("C","RS"),true)
 	txt(p.x+48,p.y+29,game.arena.view_label(game),17)
 
 func draw_trails(live:bool):
@@ -126,9 +144,9 @@ func training_menu():
 	panel(268,74,904,660,Color("071529fc"),20)
 	txt(304,132,"多球练习",35)
 	txt(304,164,"选择项目后连续喂球，失误自动补球",17,PALE)
-	txt(854,133,"按 1 – 8 或点击选择",19,CYAN)
+	txt(854,133,input_label("按 1 – 8 或点击选择","左摇杆选择    A 确认    B 返回"),19,CYAN)
 	var lines:=["左右后场随机来球，回平高或高远","两侧后场起球，吊球或劈吊选边","控回固定网前点，跑动接四角","四角加左右腰部，控回同一点","左右后场连续喂高球，跑动下压","左右两侧直线、斜线随机来球","两侧快速对抽，可变换抽挡","后场杀球，跟进处理网前挡球"]
-	var focus:=training_pick(get_local_mouse_position())
+	var focus:int=m.menu_pick if game.controller.in_use else training_pick(get_local_mouse_position())
 	for i in 8:
 		var cell:=training_rect(i)
 		var p:=cell.position
@@ -140,8 +158,8 @@ func training_menu():
 	if m.from_menu:
 		var back:=TRAINING_BACK
 		panel(back.position.x,back.position.y,back.size.x,back.size.y,Color("1b3552"),7)
-		txt(back.get_center().x,697,"返回   Esc",19,WHITE,false,true)
-	txt(997,697,"M   "+("自动跑位" if game.assist else "手动跑位"),17,CYAN)
+		txt(back.get_center().x,697,input_label("返回   Esc","返回   B"),19,WHITE,false,true)
+	txt(997,697,input_label("M","↑")+"   "+("自动跑位" if game.assist else "手动跑位"),17,CYAN)
 
 func training_marker(target:Vector3):
 	var cam:Camera3D=game.arena.cam
@@ -184,10 +202,16 @@ func draw_training(live:bool,incoming:bool):
 		if g.players[0].dive!=null: top="鱼跃救球" if incoming else g.last
 		elif not live: top=(m.feedback+"    " if m.feedback!="" else "")+"下球  %.1f s"%m.delay
 		elif not incoming: top=g.last+"    "+(m.feedback if not m.valid else "回动准备")
-		txt(720,65,top,22,LIME if live or m.feedback in ["","回球成功"] else RED,false,true)
+		txt(720,65,court_hint(top),22,LIME if live or m.feedback in ["","回球成功"] else RED,false,true)
 	panel(494,96,452,40)
-	txt(720,123,dive_hint() if g.players[0].dive!=null else m.hint(),18,CYAN,false,true)
+	txt(720,123,court_hint(dive_hint() if g.players[0].dive!=null else m.hint()),18,CYAN,false,true)
 	panel(30,680,294,100)
+	if g.controller.in_use:
+		txt(47,708,"→ 下一项    LB + → 上一项",16)
+		txt(47,735,"↑ "+("自动跑位" if g.assist else "手动跑位")+"    ↓ 骨骼    ← 面板",16,PALE)
+		txt(47,762,"View 自由对打    Menu 暂停",16,PALE)
+		view_button()
+		return
 	txt(47,708,"1–8 切换项目     R 重新开始",16)
 	txt(47,735,("N 左右换点     " if m.fixed() else "V 慢放     ")+"M "+("自动跑位" if g.assist else "手动跑位"),16,PALE)
 	txt(47,762,"G 自由对打     P 暂停",16,PALE)
@@ -258,6 +282,7 @@ func compact_heading()->bool:
 	elif g.tour and g.tour.d.pause_kind!="":
 		label="休息 %d 秒"%ceili(g.rest_clock)
 	if not g.replay.active and g.replay.available(): hint="R回放  "+hint
+	if g.controller.in_use: hint=hint.replace("R回放","X回放").replace("空格","A ").replace("回车","A ")
 	txt(82,57,label,15 if label.length()>4 else 17)
 	txt(170 if g.tour else 158,57,hint,14,CYAN)
 	return true
@@ -320,20 +345,20 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 			charge_meter("高发球" if g.slot==1 else "短发球","松开发球")
 		else:
 			panel(514,26,412,60)
-			key(530,42,"SPACE",true,70)
+			key(530,42,input_label("SPACE","RB"),true,70)
 			txt(614,63,"发高远球" if g.server==0 else "对手发球",20)
-			txt(710,62,"J 高球 / K 短球 · 松开发球" if g.server==0 else "接球时先跑位，再选招",16,PALE)
+			txt(710,62,court_hint("J 高球 / K 短球 · 松开发球") if g.server==0 else "接球时先跑位，再选招",16,PALE)
 	elif ready:
 		panel(514,26,412,60)
 		txt(720,64,"我方发球中" if g.server==0 else "对手发球中",20,CYAN,false,true)
 	elif live and g.players[0].dive!=null:
 		panel(514,26,412,60)
-		txt(720,64,dive_hint(),20,LIME,false,true)
+		txt(720,64,court_hint(dive_hint()),20,LIME,false,true)
 	elif incoming and g.reading_return:
 		draw_reading()
 	elif live and g.slot>0:
 		var shot:String=F.NAMES[g.selected] if incoming else ["","J","K","L","I","O","Shift+J"][g.slot]+"  预备"
-		charge_meter(shot,"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
+		charge_meter(court_hint(shot),"距触球 %.2f s"%g.seconds_to_contact() if incoming else "等待对手回球")
 		if incoming: draw_timing()
 	elif incoming:
 		panel(514,26,412,60)
@@ -354,9 +379,9 @@ func draw_match_panels(ready:bool,live:bool,incoming:bool):
 		panel(520,250,400,177 if can_watch else 129,INK,16)
 		txt(720,303,("玩家得分" if g.winner==0 else "对手得分")+"  ·  "+g.result,29,LIME if g.winner==0 else RED,false,true)
 		if can_watch:
-			key(597,327,"R",true,38)
+			key(597,327,input_label("R","X"),true,38)
 			txt(649,349,"完整回放  ·  %d 拍"%g.replay.markers.size(),21,WHITE)
-		txt(720,399 if can_watch else 351,"按空格准备下一球",19,PALE,false,true)
+		txt(720,399 if can_watch else 351,input_label("按空格准备下一球","按 A 准备下一球"),19,PALE,false,true)
 
 func cadence_text(w)->String:
 	if w.cadence>=1.08: return "高步频"
@@ -375,7 +400,7 @@ const START_HINT={Vector3.LEFT:"← / A",Vector3.RIGHT:"→ / D",Vector3.FORWARD
 func start_keys(cue:Vector3)->String:
 	var keys:=PackedStringArray()
 	for axis in START_HINT:
-		if cue.dot(axis)>0.: keys.append(START_HINT[axis])
+		if cue.dot(axis)>0.: keys.append(START_HINT[axis].left(1) if game.controller.in_use else START_HINT[axis])
 	return " 或 ".join(keys)
 
 func draw_footwork(incoming:bool,y:int):
@@ -389,6 +414,7 @@ func draw_footwork(incoming:bool,y:int):
 		label=("我方" if g.server==0 else "对手")+("右区发球" if g.scores[g.server]%2==0 else "左区发球")
 		stage="准备发球" if g.serve_clock<0 else "发球中"
 		detail="Z   "+["查看持拍近景","切到侧面","返回比赛视角"][g.pose_view]
+		if g.controller.in_use: detail="右摇杆旋转 · 按下换视角"
 		if g.tour:
 			var d=g.tour.d
 			label+="  ·  场地 "+("A" if d.end==0 else "B")
@@ -446,7 +472,7 @@ func draw_footwork(incoming:bool,y:int):
 			if w.left_cross: pattern="交叉接并步" if w.gather_finish else "大步交叉"
 			detail=pattern+"   %.2f m"%w.length
 			if w.cadence>0. and not w.china_jump: detail=pattern+" · "+cadence_text(w)+"  %.2f m"%w.length
-			if g.route_name!="": label+=" · "+g.route_name
+			if g.route_name!="": label+=" · "+court_hint(g.route_name)
 			stage="开合 · "+("右脚蹬地" if w.push>0 else "左脚蹬地")
 			if g.foot_phase==g.FootPhase.TRAVEL: stage="右脚跨步" if w.closing else "移动"
 			if w.left_pivot and g.foot_phase==g.FootPhase.TRAVEL: stage=overhead_step(w)
@@ -465,7 +491,7 @@ func draw_footwork(incoming:bool,y:int):
 				stage="开合 · 架拍" if w.age<w.drive_start else "蹬地 · 伸拍"
 				detail="一步接球   %.2f m"%w.length
 			if not g.assist and g.low_rescue and not g.close_ball and not g.jump_order and g.foot_phase!=g.FootPhase.PLANTED:
-				label+=" · 已按 E" if g.dive_requested else " · E 鱼跃"
+				label+=input_label(" · 已按 E" if g.dive_requested else " · E 鱼跃"," · 已请求鱼跃" if g.dive_requested else " · LB + X/RT 鱼跃")
 		if waiting and g.standing_block:
 			label="接杀"
 			stage="原地伸拍"
@@ -516,7 +542,7 @@ func draw_footwork(incoming:bool,y:int):
 	if g.phase==g.READY and not g.tour:
 		txt(182,y+24,"v"+str(ProjectSettings.get_setting("application/config/version")),16,LIME,true)
 	txt(48,y+53,stage,20,LIME)
-	txt(48,y+79,detail,16,WHITE)
+	txt(48,y+79,court_hint(detail),16,WHITE)
 
 func draw_options(y:int,incoming:bool):
 	var rows:Array=game.approach_options
@@ -666,17 +692,22 @@ func draw_split():
 	if (g.drill_charge_key!=0 or (g.overhead_drill() and g.slot==g.SLOTS.find(KEY_I))) and not returning:
 		prompt+="    蓄力 %d%%"%roundi(g.power*100.)
 	if moving and w.cadence>0. and not w.china_jump: action+=" · "+cadence_text(w)
-	txt(172,330,action+"    %.2f 米"%w.distance,18,WHITE,false,true)
+	txt(172,330,court_hint(action)+"    %.2f 米"%w.distance,18,WHITE,false,true)
 	var range_label:="距击球点" if returning or quick else "距落点"
 	txt(172,361,range_label+" %.2f 米   半径 %.2f 米"%[a.Footwork.flat(delta).length(),a.reach_radius],15,PALE,false,true)
 	panel(412,26,616,60)
-	txt(720,64,prompt,23,LIME,false,true)
+	txt(720,64,court_hint(prompt),23,LIME,false,true)
 	panel(30,638,285,143)
 	for i in 8:
 		var name:String=["左前","右前","左后","右后","左侧","右侧","马来步","中国跳"][i]
 		if i>=4 and g.drill_feed in [g.DrillFeed.LIVE,g.DrillFeed.DIAGONAL]:
 			name=["左接抽","右接抽","左接杀","右接杀"][i-4]
 		txt(48+(i/2)*63,668+(i%2)*30,"%d %s"%[i+1,name],15,LIME if g.drill_number==i+1 else WHITE)
+	if g.controller.in_use:
+		txt(48,731,"→ 下一球    LB + → 上一球    RB 重试",15,PALE)
+		txt(48,753,"按住 LB 推左摇杆    仅看启动",15,PALE)
+		txt(48,774,"View 自由对打    Menu 暂停",15,PALE)
+		return
 	txt(48,731,"Shift + 方向键  仅看启动",15,PALE)
 	txt(48,753,"Shift + 5–8  斜前接球（7 按 W）",15,PALE)
 	txt(48,774,"Ctrl + 5–8  原步伐 · Shift+7 马来步",15,PALE)
@@ -710,26 +741,31 @@ func corner_controls(incoming:bool):
 	txt(42,683,label,15,CYAN)
 	txt(96,683,hand_label,14,LIME if locked else PALE)
 	if g.phase==g.PLAY and g.slot>0 and not diving:
-		txt(200,683,"原地接杀" if g.standing_block else "近球 空格跳",14,LIME if g.jump_order or g.close_jump else PALE)
+		txt(200,683,"原地接杀" if g.standing_block else court_hint("近球 空格跳"),14,LIME if g.jump_order or g.close_jump else PALE)
 	for j in names.size():
 		if names[j]=="": continue
 		var cell:=j-1 if diving else j
 		var x:=42+113*(cell%2)
 		var y:=693+26*floori(cell/2.0)
 		var active:bool=(incoming or g.charging) and g.slot==j+1
-		small_key(x,y,["J","K","L","I","O"][j],active)
+		small_key(x,y,court_hint(["J","K","L","I","O"][j]),active)
 		txt(x+30,y+16,names[j],14,LIME if active else WHITE)
 	if diving:
-		txt(42,761,"WASD 瞄准" if g.aiming() else "伸拍救球" if g.players[0].dive.age<g.players[0].dive.impact else "起身后可再次移动",14,PALE)
+		txt(42,761,court_hint("WASD 瞄准") if g.aiming() else "伸拍救球" if g.players[0].dive.age<g.players[0].dive.impact else "起身后可再次移动",14,PALE)
 	elif g.phase==g.PLAY and (g.slot<0 or g.slot==F.HIGH_CLEAR_SLOT):
 		var high:bool=g.slot==F.HIGH_CLEAR_SLOT
-		small_key(155,745,"Shift+J",high,59)
+		small_key(155,745,court_hint("Shift+J"),high,59)
 		txt(220,761,F.NAMES[F.choose(F.HIGH_CLEAR_SLOT,g.intercept,g.expected_velocity)] if incoming else "高球",14,LIME if high else WHITE)
 	elif g.slot>=0 and g.serve_clock<0.:
-		txt(155,761,"左 Shift 取消",14,LIME)
+		txt(155,761,court_hint("左 Shift 取消"),14,LIME)
 	else:
-		txt(155,761,"WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位",14,PALE)
+		txt(155,761,court_hint("WASD 瞄准" if g.aiming() else "选招后瞄准" if g.phase==g.READY else "WASD 跑位"),14,PALE)
 	panel(1172,661,238,120)
+	if g.controller.in_use:
+		txt(1186,688,"方向 + LB + X / RT 鱼跃",16)
+		txt(1186,726,("手动锁定" if g.tour else "↑ "+("自动步伐" if g.assist else "手动步伐"))+"    ↓ 骨骼    ← 面板",15,CYAN)
+		txt(1186,760,"RB 发球 / 起跳    Menu 帮助",15,LIME)
+		return
 	small_key(1186,672,"V",g.review_swing)
 	txt(1219,688,"0.25× 慢放" if g.review_swing else "全程慢放",15,LIME if g.review_swing else WHITE)
 	small_key(1313,672,"U",true,32)
@@ -824,7 +860,7 @@ func aim_overlay(y:int,valid:bool,tint:Color):
 	draw_line(Vector2(49,y+89),Vector2(253,y+89),Color("476583"),3)
 	draw_line(Vector2(151,y+84),Vector2(151,y+94),PALE,2)
 	draw_circle(Vector2(151+g.aim*100,y+89),5,LIME)
-	txt(48,y+114,"A 左   D 右   W 深   S 浅",16,WHITE)
+	txt(48,y+114,court_hint("A 左   D 右   W 深   S 浅"),16,WHITE)
 	draw_jump(y+132)
 
 func draw_jump(y:int):
@@ -832,10 +868,10 @@ func draw_jump(y:int):
 	if g.players[0].dive!=null: return
 	if g.receiver==0 and g.reading_return:
 		panel(30,y,242,92)
-		key(47,y+7,"WASD",false,74)
+		key(47,y+7,input_label("WASD","LS"),false,74)
 		txt(132,y+28,"等待判断",16,PALE)
 		txt(48,y+55,"击球高度  —",16,PALE)
-		txt(42,y+79,"方向键可提前输入",15,WHITE)
+		txt(42,y+79,court_hint("方向键可提前输入"),15,WHITE)
 		return
 	var incoming:bool=g.phase==g.PLAY and g.receiver==0
 	var block:bool=incoming and (g.standing_block or (g.unstarted_ball() and not g.standing_block_sample().is_empty()))
@@ -862,8 +898,8 @@ func draw_jump(y:int):
 	var active:bool=block or available or g.jump_order or g.close_jump
 	var button:="SPACE" if g.close_ball or g.rear_chord else "WASD"
 	if g.rear_direction: button="I / J / K"
-	key(47,y+7,"K / L" if block else button,active,74)
-	txt(132,y+28,title,16,LIME if active else PALE)
+	key(47,y+7,court_hint("K / L" if block else button).replace("左摇杆","LS"),active,74)
+	txt(132,y+28,court_hint(title),16,LIME if active else PALE)
 	if incoming and g.meet<9. and g.meet>=g.ball.elapsed:
 		var depth:float=g.contact_offset(0,g.intercept,true).y
 		var location:="前后齐平" if absf(depth)<.005 else ("身后" if depth>0. else "身前")+" %.2f m"%absf(depth)
@@ -879,7 +915,7 @@ func draw_jump(y:int):
 	if block: tip="方向键调整球路" if g.standing_block else "身前可及 · 轻点挡网"
 	if incoming and g.jump_order: tip="默认直线 · 方向键调整球路"
 	if not incoming: tip="自动回中" if g.assist else "朝回位点轻按一次 · 长按续步"
-	txt(42,y+79,tip,15,WHITE)
+	txt(42,y+79,court_hint(tip),15,WHITE)
 
 func draw_aim_path(tint:Color):
 	var g=game
@@ -944,22 +980,37 @@ func help_screen():
 	panel(304,68,832,675,INK,22)
 	stripe(358,135,LIME)
 	txt(406,137,"单打  /  操作指南",32)
-	txt(840,133,"P / Esc   继续     H   返回主菜单",19,LIME)
+	txt(840,133,input_label("P / Esc   继续     H   返回主菜单","B   继续     View   返回主菜单"),19,LIME)
 	txt(356,166,"手动步伐    对手出球后，朝落点轻按方向启动。自己击球后，朝回位点轻按一次回中。",17,PALE)
-	txt(356,193,"按下击球键后，方向键只瞄准，不再移动。A / D 调左右，W / S 调深浅。",18,WHITE)
+	txt(356,193,input_label("按下击球键后，方向键只瞄准，不再移动。A / D 调左右，W / S 调深浅。","选招后左摇杆只瞄准，左右调方向，上下调深浅。按住击球键蓄力，松开锁定。"),18,WHITE)
 	panel(353,214,732,53,Color("183452"),6)
 	for j in 4: txt([372,491,647,816][j],248,["选招","中后场","前场","击球特点"][j],19,CYAN)
 	for i in 5:
 		var y:=297+i*36
-		key(373,y-21,["J","K","L","I","O"][i])
+		key(373,y-21,court_hint(["J","K","L","I","O"][i]))
 		txt(491,y,"平高 / 推球" if i==0 else MID[i],19)
 		txt(647,y,FRONT[i],19)
 		txt(816,y,["低球挑起，中前场轻按快推","轻放网前","等球降至网带上方再平抽","高点下压，低点改抽挡","劈吊越用力，越贴网、下坠越快"][i],18,PALE)
-	key(373,456,"Shift+J",false,88)
+	key(373,456,court_hint("Shift+J"),false,88)
 	txt(491,477,"高球",19)
 	txt(647,477,"高球",19)
 	txt(816,477,"高点上手高远，低点挑高远",18,PALE)
 	draw_line(Vector2(353,501),Vector2(1085,501),Color("284662"),1)
+	if game.controller.in_use:
+		var labels:=["B  /  X","LB  /  RB","鱼跃救球","十字键 ↑ ↓ ←","LT  /  RS"]
+		var notes:=[
+			"发高球 / 发短球。按住蓄力，松开发球。",
+			"取消选招 / 起跳。按住 LB 再按 B 打高远球。",
+			"手动步伐朝低球启动，按住 LB，再按 X 挡网或 RT 平抽。",
+			"正式比赛锁定手动步伐。↓ 骨骼，← 面板。" if game.tour else "↑ 切换自动步伐，↓ 显示或隐藏骨骼，← 显示或隐藏面板。",
+			"LT 打开设置。右摇杆转动镜头，按下切换机位。"
+		]
+		for j in labels.size():
+			txt(356,534+j*32,labels[j],18,CYAN)
+			txt(528,534+j*32,notes[j],18)
+		txt(356,695,"左摇杆向左后、正后或右后启动    →    击球键    →    RB 起跳",19,LIME)
+		txt(356,723,"→ 下一项，LB + → 上一项，View 返回对战练习" if game.split_only else "得分后按 A 继续，X 回放。回放中 A 暂停，→ 下一帧，LB + → 上一帧，B 返回。",16,PALE)
+		return
 	for j in 5:
 		txt(356,534+j*32,["1  /  2  /  3","左 Shift  /  E","TAB  /  T" if game.tour else "M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
 		txt(528,534+j*32,["选招后从高到低选击球点。按住击球键蓄力，松开锁定。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","轨迹、对打速度。正式比赛仅限手动步伐。" if game.tour else "切换自动步伐、轨迹、对打速度。","回放 / 清零。回车暂停，左右逐帧，拖动进度条定位。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
@@ -1046,7 +1097,7 @@ func replay_pointer(event:InputEvent)->bool:
 func draw_replay_controls():
 	var r=game.replay
 	var mouse:=get_local_mouse_position()
-	var labels:=["←  上一帧","播放" if r.paused else "暂停","下一帧  →","重播","返回比分"]
+	var labels:=[input_label("←  上一帧","LB+→ 上一帧"),"播放" if r.paused else "暂停","下一帧  →","重播","返回比分"]
 	for i in REPLAY_BUTTONS.size():
 		var rect:Rect2=REPLAY_BUTTONS[i]
 		var x:=rect.position.x
@@ -1061,10 +1112,10 @@ func draw_replay_controls():
 				else:
 					for dx in [16,24]: draw_rect(Rect2(x+dx,704,5,16),INK)
 				txt(x+39,719,labels[i],19,INK)
-				small_key(x+87,702,"ENTER",false,56)
+				small_key(x+87,702,input_label("ENTER","A"),false,56)
 			RESTART,EXIT_REPLAY:
 				var w:=28. if i==RESTART else 60.
-				small_key(x+14,702,"R" if i==RESTART else "SPACE",false,w)
+				small_key(x+14,702,input_label("R","X") if i==RESTART else input_label("SPACE","B"),false,w)
 				txt(x+26+w,719,labels[i],18)
 			_: txt(rect.get_center().x,719,labels[i],18,WHITE,false,true)
 	var a:=Vector2(REPLAY_TRACK.position.x,REPLAY_TRACK.get_center().y)
@@ -1196,6 +1247,6 @@ func event_break():
 	if not done:
 		var change:bool=not rest or d.sets.size()==2
 		hint=("交换场地   ·   " if change else "")+"休息 %d 秒   ·   空格继续"%ceili(g.rest_clock)
-	txt(720,437,hint,21,WHITE,false,true)
-	if g.replay.available(): txt(720,495,"R   完整回放  ·  %d 拍"%g.replay.markers.size(),18,PALE,false,true)
+	txt(720,437,input_label(hint,hint.replace("空格","A ")),21,WHITE,false,true)
+	if g.replay.available(): txt(720,495,input_label("R","X")+"   完整回放  ·  %d 拍"%g.replay.markers.size(),18,PALE,false,true)
 	else: txt(720,495,g.result,18,PALE,false,true)
