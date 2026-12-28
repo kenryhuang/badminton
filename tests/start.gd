@@ -184,6 +184,11 @@ func manual_keys():
 			key(lateral)
 			advance(4)
 			key(lateral,false)
+			if dz>0.:
+				# A high shuttle just off the centre line still accepts the
+				# matching side of the rear jump chord.
+				check(game.on_route() and game.rear_direction and game.wrong_step==null,"narrow rear diagonal")
+				continue
 			check(not game.on_route() and a.footwork.direction.x*side>0.,"near-centre lateral split")
 			key(depth)
 			key(depth,false)

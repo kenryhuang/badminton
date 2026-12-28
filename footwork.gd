@@ -274,6 +274,8 @@ var china_jump:=false
 var straight_jump:=false
 var rear_smash:=false
 var gather_distance:=0.
+var china_step_start:=0.
+var china_step_end:=0.
 var china_entry:=-1.
 var china_speed:=0.
 var china_brake:=0.
@@ -1831,12 +1833,16 @@ func plan_malay_jump(a,mark:Vector3,lift:float,velocity:Vector3,rate:float):
 	entry_speed=maxf(0.,a.approach_velocity.dot(route))
 	cruise=(path.length()-.5*ramp*entry_speed)/(lead_time-.5*(ramp+brake))
 
-static func china_gather(span:float,spare:float)->float:
-	return minf(.17,span*.34)*smoothstep(0.,.24,spare)
+static func china_step(span:float,limit:float,spare:float)->float:
+	# A short shift stays over the split. On a long diagonal, place the
+	# outside foot farther back before pushing off instead of flying farther.
+	var shift:=minf(.17,span*.34)*smoothstep(0.,.24,spare)
+	var step:=minf(.50*limit,.42*span)*smoothstep(.62*limit,1.25*limit,span)
+	return maxf(shift,step*smoothstep(.18,.48,spare))
 
-func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO,manual:=false):
+func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO,gather:=0.):
 	china_jump=true
-	if straight_jump:
+	if straight_jump or not rear_forehand:
 		# The ground route can have been a left pivot even for a small
 		# negative X offset. Keep its live split but drop that next turn.
 		rear_forehand=true
@@ -1865,17 +1871,23 @@ func plan_china(eta:float,rise:float,path:Vector3,velocity:=Vector3.ZERO,manual:
 		china_brake=minf(.09/braking,(lift_at-age)*.6)
 		china_speed=clampf(velocity.dot(route),0.,length/china_brake)
 	var remaining:=length-.5*china_speed*china_brake
-	# Keep the shoes anchored while loading the takeoff leg on a high
-	# clear. Only the final push sets the horizontal velocity in flight.
-	var spare:=lift_at-maxf(age,split_time)-push_time
-	gather_distance=china_gather(remaining,spare) if manual else 0.
+	gather_distance=minf(gather,remaining*.5)
+	china_step_start=maxf(split_time,china_entry)
+	china_step_end=lift_at
+	if gather_distance>.17:
+		china_step_end-=push_time
+		china_step_start=maxf(china_step_start,china_step_end-.32-.25*gather_distance)
 	air_speed=(remaining-gather_distance)/(rise+push_time*.5)
 	air_brake=landing_brake(air_speed,braking)
 	lead_time=land_at+air_brake-split_time
 
 func china_distance(time:float)->float:
 	var t:=time-lift_at
-	var carry:=gather_distance*smoothstep(maxf(split_time,china_entry),lift_at,time)
+	# Keep shifting weight over the split while waiting for a tall clear.
+	# The shoes only move during the last approach to the push.
+	var shift:=minf(.17,gather_distance)
+	var carry:=shift*smoothstep(maxf(split_time,china_entry),lift_at,time)
+	carry+=(gather_distance-shift)*smoothstep(china_step_start,china_step_end,time)
 	if china_brake>0.:
 		var elapsed:=clampf(time-china_entry,0.,china_brake)
 		carry+=china_speed*elapsed*(1.-.5*elapsed/china_brake)
@@ -1889,6 +1901,8 @@ func china_feet():
 	var through:=age-lift_at
 	var land:=age-land_at
 	var flight:=clampf(through/(land_at-lift_at),0.,1.)
+	# A close hop lands under the hips. Reach out to catch a wider jump.
+	var width:=smoothstep(.15,1.15,length)
 	var press:=smoothstep(-push_time,.0,through)
 	var drift:=china_distance(land_at)-distance
 	var start_time:=maxf(split_time,china_entry)
@@ -1902,20 +1916,25 @@ func china_feet():
 			start=anchors[i]-route*distance
 			start.y=lerpf(start.y,FLOOR,smoothstep(china_entry,china_entry+.085,age))
 			angles[i]=base_angle[i]
+		if gather_distance>.17:
+			var travel:=inverse_lerp(china_step_start,china_step_end,age)
+			var stride:=smoothstep(.0,.58,travel) if right else smoothstep(.55,1.,travel)
+			start+=route*(gather_distance*stride)
+			start.y+=.085*sin(PI*stride)
 		# The left shoe unloads first. The right stays on its split mark
 		# until takeoff, then leads the jump and takes the landing.
 		var air:=Vector3(.25,.235,.18) if right else Vector3(-.29,.305,-.072)
 		if not straight_jump:
 			# Open from the tucked takeoff into a lateral split. The racket
 			# leg reaches out to catch the body, the free leg trails higher.
-			var open:=smoothstep(.08,.51,flight)
+			var open:=smoothstep(.08,.51,flight)*lerpf(.40,1.,width)
 			var reach:=Vector3(.51,.195,.29) if right else Vector3(-.44,.27,-.22)
 			air=air.lerp(reach,open)
 			if right: air+=Vector3(.055,-.043,.015)*smoothstep(.5,.8,flight)
 			else: air+=Vector3(.12,.052,.045)*smoothstep(.5,.9,flight)
 		var lift:=smoothstep(.0,.175,through) if right else smoothstep(-push_time*.87,.11,through)
 		var foot:=start.lerp(air,lift)
-		var plant:=Vector3(.416,FLOOR,.22)+route*drift if right else Vector3(-.244,FLOOR,-.16)
+		var plant:=Vector3(lerpf(.28,.416,width),FLOOR,lerpf(.13,.22,width))+route*drift if right else Vector3(-.244,FLOOR,-.16)
 		var settle:=smoothstep(-.195,0.,land) if right else smoothstep(-.085,.105,land)
 		shoes[i]=foot.lerp(plant,settle)
 		var heading:=-1.31 if right else -.46

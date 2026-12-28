@@ -475,7 +475,7 @@ func draw_footwork(incoming:bool,y:int):
 			detail="直接选招 · 空格请求起跳"
 			if not g.assist and not g.aiming() and not g.jump_order:
 				detail="直接选招 · 方向键调整站位"
-				if g.rear_opening_key(): detail="直接选招 · 方向＋击球蹬跳"
+				if g.rear_opening_key(): detail="方向 → 击球 → 空格起跳"
 				if a.adjustment!=null and a.adjustment.age<a.adjustment.duration:
 					stage=["收短步幅","并步","交叉步"][a.adjustment.pattern]
 					if a.adjustment.overhead_hand<0: stage="反手转身"
@@ -963,7 +963,7 @@ func help_screen():
 	for j in 5:
 		txt(356,534+j*32,["1  /  2  /  3","左 Shift  /  E","TAB  /  T" if game.tour else "M  /  TAB  /  T","R  /  Shift + R","C  /  Home"][j],18,CYAN)
 		txt(528,534+j*32,["选招后从高到低选击球点。按住击球键蓄力，松开锁定。","取消选招 / 手动跑位赶不上低球时按 E 鱼跃，K 或 L 出拍。","轨迹、对打速度。正式比赛仅限手动步伐。" if game.tour else "切换自动步伐、轨迹、对打速度。","回放 / 清零。回车暂停，左右逐帧，拖动进度条定位。","换机位 / 复位。Z 近景，右键拖动旋转，滚轮缩放。"][j],18)
-	txt(356,695,"马来步    A → 击球键 → 空格          中国跳    D → 击球键 → 空格",19,LIME)
+	txt(356,695,"马来步 A  /  正后起跳 S  /  中国跳 D    →    击球键    →    空格",19,LIME)
 	txt(356,723,"多球练习    1–8 换项目    R 重练    N 换固定点    G 返回对打" if game.multi else "U 面板    B 骨骼    V 慢放    空格发高球    Q 设置    Alt + Enter 全屏",16,PALE)
 
 func profile(p:Vector3)->Vector2:

@@ -276,7 +276,7 @@ static func jump_smash(t:float,lead:float,ready:Chain,hit:Chain,china:=false)->C
 		# between guards would straighten the arm before the drop.
 		var f:=ready.fore.slerp(drop_f,fold)
 		var tuck:=sin(PI*fold)
-		f=(f-Vector3(.23 if china else .40,0.,.17)*tuck*tuck).normalized()
+		f=(f-Vector3(.26 if china else .40,0.,.17)*tuck*tuck).normalized()
 		var back:=ready.hand_back().slerp(Vector3.RIGHT,smoothstep(.06,1.,u))
 		return held(upper,f,back,lerpf(ready.fore.angle_to(ready.shaft),cock,fold),0.)
 

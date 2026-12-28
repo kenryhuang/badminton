@@ -730,7 +730,8 @@ func check_jump_choice():
 			high=maxf(high,a.position.y)
 			if game.rally: break
 		check(game.rally==1 and not game.last_jump and high==0. and a.position.z>4.,"ground retreat missed attacking clear")
-	# Same position and shuttle. Only the approach direction changes.
+	# During the split the feet may still carry the previous movement.
+	# With enough time to brake, the landing decides which jump to use.
 	for velocity in [Vector3(1,0,1),Vector3.LEFT,Vector3.FORWARD,Vector3.BACK]:
 		attacking_clear(false,game.BASE_MARK)
 		key(KEY_D)
@@ -741,7 +742,7 @@ func check_jump_choice():
 		var power:float=game.power
 		key(KEY_SPACE)
 		key(KEY_SPACE,false)
-		check(a.footwork.china_jump==(velocity.x>0.) and game.on_route(),"jump direction "+str(velocity))
+		check(a.footwork.china_jump and not a.footwork.straight_jump and game.on_route(),"jump direction "+str(velocity))
 		check(game.charging and game.power==power and game.slot==4,"Space changed charge")
 		key(KEY_I,false)
 		for frame in 360:

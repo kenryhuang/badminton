@@ -207,6 +207,7 @@ var waiting_to_land:=false
 const MALAY_DRILL:=7
 const CHINA_DRILL:=8
 const CHINA_DRILL_HEIGHT:=.69
+const REAR_CENTER_TOLERANCE:=.03
 const BASE_MARK:=Court.BASE_MARK
 var aim_path:=PackedVector3Array()
 var aim_velocity:=Vector3.ZERO
@@ -880,15 +881,11 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 	var moving:bool=player_jump and on_route() and a.footwork.active and not a.footwork.struck
 	var heading:=Vector3.ZERO
 	var straight:=opening_jump and rear_straight
-	if player_jump and close_split==null and not straight:
+	if player_jump and not opening_jump:
 		# Prefer actual motion once the feet have started. During the
 		# split, the chosen approach already determines the push direction.
 		if a.approach_velocity.length()>.35:
 			heading=a.approach_velocity.normalized()
-		elif opening_jump:
-			# Before the first push the split faces the landing. The route
-			# to a later, lower grounded contact can point elsewhere.
-			heading=a.footwork.direction
 		elif moving and not a.footwork.planted and a.footwork.age<a.footwork.drive_start+a.footwork.lead_time:
 			heading=a.footwork.route
 		if not heading.is_zero_approx() and (heading.x<.18 or heading.z<.05): return []
@@ -898,8 +895,9 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 	if attack:
 		samples=smash_points
 		target_height=jump_base(0)+.54
-	if close_split!=null or straight: samples=rear_points
-	if opening_jump: target_height=rear_jump_height(a)
+	if opening_jump:
+		samples=rear_points
+		target_height=rear_jump_height(a)
 	var practice:=player_jump and china_drill()
 	if practice:
 		# Intercept the descending feed earlier. Keep lower samples available
@@ -922,33 +920,28 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 		if straight:
 			# Move along the centre lane. Leave room for the second half of
 			# the flight and the landing brake, even on a very deep clear.
-			var room:=minf(a.step_limit(),(7.14-a.position.z)*.5)
-			if attack:
-				# The approach to the push covers part of the distance on
-				# the floor. Only the remaining drift repeats on descent.
-				var lift:float=sample[2]-ball.elapsed-delay-sqrt(2.*(p.y-jump_base(index))/JUMP_G)
-				var wait:float=close_split.split_time if close_split!=null else maxf(0.,a.footwork.split_time-a.footwork.age)
-				var gather:=Athlete.Footwork.china_gather(room,lift-wait-.174)
-				room=minf(a.step_limit(),room+gather*.5)
-			var back:=minf(room,maxf(.16,local.z+(.24 if attack else .12)))
+			var back:=maxf(.10,local.z+(.24 if attack else .12))
 			spacing=local-Vector3.BACK*back
-			if back<.10 or spacing.z>.44 or not a.inside_radius(spacing): continue
-		elif close_split!=null:
+		elif opening_jump and (close_split!=null or local.x<.75):
 			spacing=close_rear_spacing(local,1)
-			if not a.inside_radius(spacing): continue
 		elif opening_jump:
 			# A flat clear can still be in front of the shoulder at the
 			# apex. Keep a real rearward push and a reachable forehand.
 			spacing.z=minf(spacing.z,local.z-.16)
 			spacing.x=minf(spacing.x,local.x-.41)
 			spacing=rear_jump_spacing(local,spacing)
-			if spacing.x<.28 or spacing.z<-.68 or not a.inside_radius(spacing): continue
 		elif local.z<.09 or (local.x<.82 if jumping else local.x>-.20): continue
+		if opening_jump:
+			# On a long retreat meet the shuttle closer to overhead. This
+			# preserves space to brake behind the contact on landing.
+			spacing.z=lerpf(spacing.z,-.045,smoothstep(1.05,1.75,local.z))
+			if not a.inside_radius(spacing): continue
 		var path:=local-spacing
 		var span:=path.length()
 		var eta:float=sample[2]-ball.elapsed-delay
 		var split:float=Athlete.Footwork.remaining_split(a,Athlete.Footwork.split_duration(eta,span/speed)*a.reaction_scale())
 		var remaining:=0.
+		var gather:=0.
 		if jumping:
 			# One push must reach the apex and still leave room to land.
 			if not heading.is_zero_approx() and heading.dot(path.normalized())<.65: continue
@@ -957,19 +950,22 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 			var height:=p.y-jump_base(index)
 			var rise:=sqrt(2.*height/JUMP_G)
 			var push:=eta-split-rise
-			var limit:float=a.step_limit() if opening_jump else 1.62
-			if (not attack and push<.115) or (push>1.18 and not opening_jump) or span>limit: continue
+			if (not attack and push<.115) or (not opening_jump and (push>1.18 or span>1.62)): continue
 			if attack and sample[2]-rise<descent_at-F.DT: continue
-			if close_split==null and not straight and path.x<.40: continue
+			if not opening_jump and path.x<.40: continue
 			var window:=rise+clampf(push,.115,.174)*.5
-			if span/window>minf(speed*1.25,5.25): continue
-			var load:=maxf(.115,2.*(span/minf(speed*1.25,5.25)-rise))
+			if opening_jump:
+				# Use the spare time before push-off for a short approach.
+				# Only the airborne part of the distance repeats on descent.
+				gather=Athlete.Footwork.china_step(span,a.step_limit(),push-.174)
+				if span-gather>a.step_limit()+.001: continue
+			var drift:=span-gather
+			if drift/window>minf(speed*1.25,5.25): continue
+			var load:=maxf(.115,2.*(drift/minf(speed*1.25,5.25)-rise))
 			remaining=eta-rise-load
 			if attack:
 				remaining=smash_margin(index,p,sample[2],a.position+path,split,load,rear_chord)
-				if practice and remaining<0.: continue
-			var drift:=span
-			if straight and attack: drift-=Athlete.Footwork.china_gather(span,push-.174)
+				if (practice or opening_jump) and remaining<0.: continue
 			var air_speed:=drift/window
 			var end:Vector3=Athlete.Footwork.flat(a.position)*a.side+path+path.normalized()*air_speed*(rise+Athlete.Footwork.landing_brake(air_speed,a.braking_strength)*.5)
 			if absf(end.x)>3.17 or end.z>7.15: continue
@@ -977,6 +973,7 @@ func rear_sample(a,jumping:bool,opening_jump:=false,close_split=null)->Array:
 			if span<.76 or span>2.52 or eta<split+span/speed+.14: continue
 		best_error=absf(p.y-target_height)
 		best=[p,sample[1],sample[2],Athlete.Footwork.flat(p)-spacing*a.side,remaining]
+		if opening_jump: best.append(gather)
 	# Rank by contact geometry even when the preferred push is late.
 	if attack and not best.is_empty() and best[4]<0.: return []
 	return best
@@ -1615,11 +1612,12 @@ func court_input(event):
 		return
 	if key in STEER_KEYS or ARROW_AIM.has(key):
 		if phase==PLAY or (phase==READY and server==0):
-			if phase==PLAY and receiver==0 and slot<0 and wrong_step==null and not inspecting_split():
+			if phase==PLAY and receiver==0 and slot<0 and wrong_step==null and not inspecting_split() and not rear_direction:
 				rear_direction=rear_opening_key(key)
 				if rear_direction:
 					rear_gap=Athlete.Footwork.flat(landing-players[0].reach_center())
-					rear_straight=ARROW_AIM.get(key,key)==KEY_S and absf(rear_gap.x)<=minf(Athlete.Footwork.CENTRAL_HALF_WIDTH,rear_gap.z*.30)
+					# Choose the jump from the feed, even when S starts a diagonal.
+					rear_straight=absf(rear_gap.x)<=REAR_CENTER_TOLERANCE
 			if phase==PLAY and receiver==0 and foot_phase==FootPhase.WAIT and not aiming():
 				if (wrong_step!=null or queued_wrong_key!=0 or waiting_stationary) and matches_landing(key):
 					start_key=0
@@ -1703,7 +1701,7 @@ func court_input(event):
 		elif receiver==0 and rear_chord and slot>0 and not overhead_drill():
 			rear_takeoff=true
 			resolve_jump()
-		elif receiver==0 and close_ball and wrong_step==null and (slot>0 or not rear_opening_key()):
+		elif receiver==0 and close_ball and wrong_step==null and (slot>0 or not rear_direction):
 			close_jump=true
 			resolve_jump()
 		elif overhead_drill() and receiver==0 and not jump_order:
@@ -1930,16 +1928,16 @@ func wants_round_head(a,h:int)->bool:
 # A diagonal feed accepts either correct component, just like a single press.
 func matches_landing(key:int)->bool:
 	var delta:Vector3=landing-players[0].reach_center()
+	if rear_opening_key(key): return true
 	return Athlete.Footwork.start_axes(delta).dot(MOVE_AXIS[ARROW_AIM.get(key,key)])>0.
 
 func rear_opening_key(key:=0)->bool:
-	if high_points.is_empty() or landing.z<Court.HALF_LENGTH*2./3.: return false
+	if rear_points.is_empty(): return false
 	var gap:=Athlete.Footwork.flat(landing-players[0].reach_center())
-	if gap.z<=.001 or gap.length()<=Athlete.INNER_RADIUS+.0001: return false
-	if close_ball:
-		return key==0 or gap.dot(MOVE_AXIS[ARROW_AIM.get(key,key)])>.001
-	# Outside reach the original approach must already be a rear split.
-	return gap.z>.30 and not Athlete.Footwork.is_lateral(gap.x,gap.z) and (key==0 or matches_landing(key))
+	if gap.z<=.001: return false
+	if key==0: return true
+	var axis:Vector3=MOVE_AXIS[ARROW_AIM.get(key,key)]
+	return axis.z>0. or axis.x*gap.x>REAR_CENTER_TOLERANCE
 
 func read_direction(key:int,hold:=false):
 	return_requested=false
@@ -2323,7 +2321,7 @@ func plan(incoming_kind:=-1):
 			var gap:float=clear_ceiling-ghost.p.y
 			if gap>=0. and gap<.10: clear_samples.append([ghost.p,ghost.v,ghost.elapsed])
 		# Preserve the full resolution for short rear jumps.
-		if receiver==0 and ghost.v.y<0. and ghost.p.z>=2.18 and ghost.p.y>=jump_base(0)+.17 and ghost.p.y<=jump_ceiling:
+		if receiver==0 and ghost.v.y<0. and ghost.p.z>=.32 and ghost.p.y>=jump_base(0)+.17 and ghost.p.y<=jump_ceiling:
 			rear_points.append([ghost.p,ghost.v,ghost.elapsed])
 		# A descending clear can lose several centimetres between 60 Hz
 		# samples. Keep every reachable tick for either hand.
@@ -2444,12 +2442,10 @@ func manual_rear_start()->bool:
 	if split_only and not multi and not malay_drill(): return false
 	var a=players[0]
 	var w=a.footwork
-	if not w.active or w.struck or w.direction.z<=0.: return false
-	# A left rear approach may need a crossover before the final plant.
-	# Its actual footprints and time budget are checked at selection.
-	if slot==4 and not rear_straight and rear_gap.x<-.001: return true
-	var gap:=Athlete.Footwork.flat(landing-route_start)
-	return gap.length()<=a.reach_radius+minf(a.step_limit(),Athlete.Footwork.DIRECT_RANGE*w.stride_scale)
+	# After a full retreat past the shuttle, jump from the new stance.
+	# Do not add another backward step to a completed run.
+	if w.distance>a.step_limit() and landing.z<=a.position.z: return false
+	return w.active and not w.struck and rear_gap.z>.001
 
 # At the outer edge, use the racket's lateral reach rather than extending
 # the stride past the landing limit. Keep contact ahead of the shoulder.
@@ -2547,18 +2543,15 @@ func malay_jump_sample(a,w)->Array:
 		if height>.25 or sample[2]<earliest_hit or absf(height-target)>=error: continue
 		var rise:=sqrt(2.*height/JUMP_G)
 		var local:=Athlete.Footwork.flat(a.to_local(p))
-		if p.z<2.18: continue
 		var spacing:Vector3
-		if close_ball:
+		if close_ball or local.x>-.32 or local.z<-.54:
 			spacing=close_rear_spacing(local,-1)
 		else:
-			if local.x>-.32 or local.z<-.54: continue
 			# A crossover can get under a deep clear. Save lateral reach
 			# for the final scissor and keep the shuttle ahead of the hip.
 			spacing=Vector3(clampf(local.x*.29,-.32,-.22),0.,minf(-.24,local.z-.14))
 		var path:=local-spacing
 		if not a.inside_radius(spacing): continue
-		if not close_ball and a.approach_velocity.length()>.35 and a.approach_velocity.normalized().dot(path.normalized())<.5: continue
 		var flight:=Vector3(path.x*.35,0.,path.z*.12).limit_length(2.15*rise)
 		# A few extra centimetres of drift can save a whole crossover.
 		var extra:float=(path-flight).length()+w.distance-a.step_limit()
@@ -2583,10 +2576,9 @@ func malay_jump_sample(a,w)->Array:
 			if sample[2]-rise<descent_at-F.DT: continue
 			var load:=Athlete.Footwork.MALAY_LOAD
 			remaining=smash_margin(0,p,sample[2],mark+flight,plant-load,load,true,true)
-		elif remaining<0.: continue
+		if remaining<0.: continue
 		error=absf(height-target)
 		best=[p,sample[1],sample[2],mark,remaining,velocity]
-	if not best.is_empty() and best[4]<0.: return []
 	return best
 
 # Select a real earlier point on the incoming shuttle's descending path.
@@ -2597,7 +2589,7 @@ func jump_window()->Dictionary:
 	var a=players[0]
 	var attack:=slot==4
 	var points:=smash_points if attack else high_points
-	if points.is_empty(): return window
+	if points.is_empty() and (not rear_chord or rear_points.is_empty()): return window
 	if unstarted_ball() or wrong_step!=null or waiting_to_land:
 		window.reason="等待启动"
 		return window
@@ -2608,8 +2600,9 @@ func jump_window()->Dictionary:
 	window.reason="起跳过晚"
 	var w=a.footwork
 	var delta:Vector3=landing-a.reach_center()
+	var split:Athlete.Footwork
 	if close_ball and rear_chord:
-		var split:=Athlete.Footwork.new()
+		split=Athlete.Footwork.new()
 		split.begin_split(a,a.reach_center()+rear_gap)
 		split.rear=true
 		split.rear_forehand=true
@@ -2619,22 +2612,16 @@ func jump_window()->Dictionary:
 			split.replant_split()
 			split.split_time=maxf(.055,split.split_time-a.adjustment.age)
 			split.drive_start=split.split_time
-		var left:=not rear_straight and rear_gap.x<-.001
-		var pick:=malay_jump_sample(a,split) if left else rear_sample(a,true,true,split)
+	if split!=null or manual_rear_start():
+		var left:=not rear_straight and rear_gap.x<0.
+		var support=split if split!=null else w
+		var pick:=malay_jump_sample(a,support) if left else rear_sample(a,true,true,split)
 		if not pick.is_empty():
-			return {"sample":pick,"remaining":pick[4],"reason":"","china":not left,"malay":left,"split":split}
-	var opening:=manual_rear_start()
-	if opening and rear_straight:
-		var back:=rear_sample(a,true,true)
-		if not back.is_empty():
-			return {"sample":back,"remaining":back[4],"reason":"","china":true}
-	elif opening and rear_gap.x<-.001:
-		var malay:=malay_jump_sample(a,w)
-		if not malay.is_empty():
-			return {"sample":malay,"remaining":malay[4],"reason":"","china":false,"malay":true}
-	var allow_china:=rear_chord or china_drill()
-	if on_route() and allow_china and locked_hand==FOREHAND and delta.x>0. and delta.z>.30 and not Athlete.Footwork.is_lateral(delta.x,delta.z):
-		var china:=rear_sample(a,true,opening)
+			window={"sample":pick,"remaining":pick[4],"reason":"","china":not left,"malay":left}
+			if split!=null: window.split=split
+			return window
+	if on_route() and china_drill() and locked_hand==FOREHAND and delta.x>0.:
+		var china:=rear_sample(a,true)
 		if not china.is_empty():
 			return {"sample":china,"remaining":china[4],"reason":"","china":true}
 	var fixed:bool=on_route() and w.rear_forehand
@@ -2743,7 +2730,7 @@ func request_jump(rear_only:=false):
 		route_start=a.position
 		foot_phase=FootPhase.SPLIT
 		close_ball=false
-	if window.has("split") or window.get("malay",false) or (window.china and rear_chord and rear_straight):
+	if window.get("malay",false) or window.china:
 		planned_hand=FOREHAND
 		locked_hand=FOREHAND
 		a.hand=FOREHAND
@@ -2753,7 +2740,8 @@ func request_jump(rear_only:=false):
 		destination=sample[3]
 		var eta:float=meet-ball.elapsed-delay
 		a.footwork.straight_jump=rear_chord and rear_straight
-		a.footwork.plan_china(eta,sqrt(2.*jump_height/JUMP_G),Athlete.Footwork.flat(a.to_local(destination)),a.approach_velocity,rear_chord)
+		var gather:float=sample[5] if rear_chord else 0.
+		a.footwork.plan_china(eta,sqrt(2.*jump_height/JUMP_G),Athlete.Footwork.flat(a.to_local(destination)),a.approach_velocity,gather)
 		route_name="后跳击球" if a.footwork.straight_jump else "中国跳"
 		approach_options.clear()
 		jump_time=2. # advance_china owns both axes through touchdown.

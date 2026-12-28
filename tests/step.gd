@@ -324,6 +324,44 @@ func close_rear_limits():
 			check(g.aim==0. and g.depth_aim==0.,"opening key changed shot direction")
 			play()
 
+# Exercise the live input path at both sides of the two coverage circles.
+# The opening key can be released well before the player asks to jump.
+func rear_match(gap:Vector3,direction:int,stroke:int,depth:float):
+	g.split_only=false
+	g.multi=null
+	g.reset()
+	g.assist=false
+	g.phase=g.PLAY
+	g.receiver=0
+	a.serving=false
+	var src:=Vector3(.15,2.48,-4.95)
+	var goal:=Vector3(gap.x,0.,depth)
+	g.ball=F.new(src,g.MultiBall.arc(src,goal,.14,true))
+	g.plan(F.CLEAR)
+	a.position=g.landing.slide(Vector3.UP)-gap
+	a.pose(0.)
+	g.plan(F.CLEAR)
+	Receive.read_ball(g)
+	tap(direction)
+	var label:=str([gap,direction,stroke])
+	check(g.rear_direction,"unrecognized rear start "+label)
+	tap(KEY_SPACE)
+	for i in 14: g.tick(DT,DT)
+	tap(stroke)
+	for i in 12: g.tick(DT,DT)
+	check(g.rear_chord and not g.jump_order,"early Space queued a jump "+label)
+	var before:Vector3=a.position
+	tap(KEY_SPACE)
+	var w=a.footwork
+	check(g.jump_order and a.position==before,"missed jump or moved at selection "+label)
+	check(w.malay_jump==(gap.x<0.) and w.china_jump==(gap.x>=0.) and w.straight_jump==(gap.x==0.),"wrong jump "+label)
+	check(g.slot==g.SLOTS.find(stroke) and g.aim==0. and g.depth_aim==0.,"lost shot "+label)
+	if w.china_jump:
+		var end:Vector3=w.origin+w.route*w.china_distance(w.land_at+w.air_brake)
+		check(absf(end.x)<=3.17 and end.z<=7.15,"jump could not brake "+label)
+	play()
+	check(g.last_jump and a.struck_hand==1,"missed airborne forehand "+label)
+
 func china_limits():
 	var gap:=Vector3(1.22,0,1.06)
 	for scenario in ["inside","distant","assisted","late","wrong","sideline","low"]:
@@ -380,6 +418,13 @@ func run():
 	check_smash_support()
 	check_deep_smash()
 	close_rear_limits()
+	for side in [-1,0,1]:
+		var key:=KEY_A if side<0 else (KEY_D if side>0 else KEY_S)
+		rear_match(Vector3(.16*side,0.,.15),key,KEY_I,4.)
+		rear_match(Vector3(.62*side,0.,.46),KEY_DOWN,KEY_K,4.)
+		rear_match(Vector3(1.46*side,0.,2.29),KEY_S,KEY_I,5.48)
+		if side!=0: rear_match(Vector3(1.65*side,0.,.12),key,KEY_I,4.)
+	rear_match(Vector3.BACK*2.7,KEY_S,KEY_I,5.89)
 	china_limits()
 	for nearby in [false,true]:
 		for space in [false,true]:
