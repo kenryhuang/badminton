@@ -16,6 +16,8 @@ var held_time:=0.
 var relaxed:=false
 var active:=false
 var walking:=false
+var side_walk:=false
+var side_pad:=false
 var clear_walk_speed:=0.
 var short_clear_return:=false
 var rear_walk:=false
@@ -98,13 +100,13 @@ func plan(a,centre:Vector3,eta:float,exact:=false):
 
 func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var carry:=extend and span>0.
-	var previous_speed:=speed
+	var previous_hz:=speed*walk_steps/(span*pairs) if carry and walking else 0.
 	# A held return crosses the recommended mark without changing
 	# support. The foot that just landed stays down on the next stride.
 	var next_lead:=0
 	if carry and walking:
 		next_lead=lead if walk_steps>0 and walk_steps%2==0 else -lead
-		if walk_steps==0 and pairs==1 and span<.72: next_lead=lead
+		if side_walk: next_lead=-lead
 	walk_entry=walk_blend() if carry else 0.
 	walk_from_yaw=walk_yaw if through_walk else 0.
 	through_walk=false
@@ -134,7 +136,8 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	var stride:float=a.stride_scale()
 	# Count single contacts on the way in from either rear corner.
 	# Rounding up to whole pairs can turn a five-step walk into a chasse.
-	rear_walk=not manual and not carry and a.side>0 and not from_net and eta<INF \
+	var lateral:=manual and absf(delta.x)>1.55*absf(delta.z)
+	rear_walk=not carry and a.side>0 and not from_net and eta<INF and not lateral \
 			and a.struck_kind in [F.CLEAR,F.FLAT_CLEAR] and delta.z<-.30 and distance>.72
 	var contacts_needed:=ceili(distance/(.62*stride))
 	if rear_walk:
@@ -158,8 +161,20 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 			var walk_min:=.74 if from_net and relaxed and distance>.72 else .98
 			walking=remaining>=maxf(walk_min,walk_time+.13) and need<=.45*limit
 			quick_chasse=not walking and (need>.60*limit or remaining<.39)
+			if manual and relaxed and remaining>=.74 and need<=.55*limit:
+				walking=true
+				quick_chasse=false
+	side_walk=walking and lateral
 	if axis.x>.28 and (delta.z<=.001 or W.is_lateral(delta.x,delta.z)): lead=1
-	if walking:
+	if side_walk:
+		# Remain square to the net. A short return is a single chasse,
+		# with a second gather only if the distance demands it.
+		lead=1 if axis.x>0. else -1
+		side_pad=next_lead==0 or next_lead==lead
+		lane=Vector3.BACK
+		walk_yaw=0.
+		pairs=maxi(1,ceili(distance/minf(1.12*stride,a.step_limit())))
+	elif walking:
 		# Face along the lane, keeping sight of the net on a backward walk.
 		walk_yaw=clampf(W.yaw(axis if axis.z<=0. else -axis),-1.22,1.22)
 		lane=Vector3.RIGHT.rotated(Vector3.UP,walk_yaw)
@@ -172,17 +187,15 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	else: pairs=maxi(1,roundi(distance/(1.04*stride)))
 	span=distance/pairs
 	var rate:=distance/maxf(remaining-.18,.15)
-	if carry: speed=previous_speed
-	elif walking: speed=clampf(rate,.30*limit,.45*limit)
-	elif quick_chasse: speed=clampf(rate,.72*limit,.82*limit)
-	else: speed=clampf(rate,.48*limit,.60*limit)
+	if not carry:
+		if walking: speed=clampf(rate,.30*limit,.45*limit)
+		elif quick_chasse: speed=clampf(rate,.72*limit,.82*limit)
+		else: speed=clampf(rate,.48*limit,.60*limit)
 	var hz:float=minf(a.max_step_hz,3.45) if walking else a.max_step_hz*a.chasse_frequency
 	if not carry and not walking and not quick_chasse and span>.66: hz*=.82
 	speed=minf(speed,maxf(.52,span)*hz*.5)
 	# Keep a relaxed cadence over short distances. If the walk needs
 	# a quicker tempo, retain the required rate within the player's limits.
-	# A held direction carries the normal travel speed into the next
-	# stride, even if the walk to base was only a few centimetres.
 	clear_walk_speed=0.
 	if walking and not extend and eta<INF and a.struck_kind in [F.CLEAR,F.FLAT_CLEAR]:
 		clear_walk_speed=minf(speed,maxf(rate,span/CLEAR_WALK_PAIR))
@@ -195,7 +208,7 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 		shoes[i]=pose.origin
 		yaw_from[i]=W.yaw(-(pose.basis*a.rest[bone].transposed()).z)
 		headings[i]=yaw_from[i]
-	if walking:
+	if walking and not side_walk:
 		# After a lunge free the trailing or airborne leg first. Otherwise
 		# a long opening stride pulls the pelvis down over a fixed heel.
 		var trailing:Vector3=start[0 if lead==1 else 1]
@@ -214,7 +227,15 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 	# Keep the supporting shoe where it landed. If it is too far
 	# behind the new base, let both feet walk through instead.
 	walk_steps=0
-	if rear_walk or (short_clear_return and clear_walk_speed>0. and not finish_exchange and axis.z<-.5):
+	if side_walk:
+		walk_steps=2*pairs
+		if not carry:
+			# A short gather still takes two beats. Avoid carrying a
+			# doubled cadence into the next full stride on a held key.
+			var rhythm:=maxf(span/CLEAR_WALK_PAIR,minf(1.55*stride,hz*.5*span))
+			speed=minf(.50*limit,maxf(rate,rhythm))
+		clear_walk_speed=speed
+	elif rear_walk or (short_clear_return and clear_walk_speed>0. and not finish_exchange and axis.z<-.5):
 		if clear_landing!=Vector3.ZERO:
 			# Continue the racket foot forward only while still in flight.
 			lead=-1
@@ -239,36 +260,32 @@ func begin(a,limit:float,mark:Vector3,manual:=false,extend:=false,eta:=INF):
 			if reach.length()>.43: walk_steps=maxi(2,walk_steps)
 			var pace_limit:=minf(3.15,a.max_step_hz)*distance/walk_steps
 			clear_walk_speed=minf(.39*limit,pace_limit)
-	if next_lead!=0: lead=next_lead
+	if manual and walking and not side_walk and walk_steps==0:
+		# Decide the footfalls at push-off, including for a tap. Waiting
+		# for the hold timer used to change the gait halfway through a step.
+		walk_steps=maxi(1,ceili(distance/(.65*stride)))
+		if next_lead!=0: lead=next_lead
+		elif clear_landing!=Vector3.ZERO: lead=-1
+		else: lead=-1 if (start[1]-start[0]).dot(axis)>.0 else 1
+		if not carry:
+			var length:=distance/walk_steps
+			speed=minf(.50*limit,minf(a.max_step_hz*length,maxf(rate,3.10*length)))
+		clear_walk_speed=speed
+		set_transfer()
+	# Carry the beat, even if the last step to the mark was very short.
+	if previous_hz>0. and walk_steps>0:
+		clear_walk_speed=minf(.50*limit,minf(previous_hz,a.max_step_hz)*distance/walk_steps)
+	if manual and clear_walk_speed>0.: speed=clear_walk_speed
 	settle=0.
 	interrupted=false
 	active=true
 
-# Use individual contacts on a sustained manual walk. A complete
-# left/right cycle fits the usual 1.04 m extension, with a shorter
-# final stride at the court boundary.
-func walk_on(a,limit:float):
+# A held key carries the gait through the mark without replacing the
+# footfalls or changing speed in the middle of the approach.
+func walk_on():
 	if not walking or through_walk or interrupted or closing or settle>0.: return
 	if not continuing and progress>.23: return
-	var length:=span*pairs
-	if walk_steps==0:
-		walk_steps=maxi(1,ceili(length/(.61*a.stride_scale())))
-		# Take over a lift already in progress without moving the support.
-		if clear_landing!=Vector3.ZERO: lead=-1
-		if not continuing and clear_landing==Vector3.ZERO and not finish_exchange:
-			for i in 2:
-				start[i]=shoes[i]+axis*(progress*span)
-				yaw_from[i]=headings[i]
-			# Free the trailing leg first when the shot has left the
-			# feet wide apart. The forward shoe can support the turn.
-			var trail:Vector3=start[0 if lead>0 else 1]
-			if trail.dot(axis)<-.16: lead=-lead
-			first_lift=progress
 	through_walk=true
-	var step_length:=length/walk_steps
-	set_transfer()
-	speed=minf(.37*limit,minf(3.10,a.max_step_hz)*step_length)
-	clear_walk_speed=speed
 
 func set_transfer():
 	# When turning away from a wide plant, let the second foot
@@ -374,7 +391,35 @@ func toe_off(i:int,shoe:Vector3,weight:float)->Vector3:
 	var toe:=W.BALL_OF_FOOT
 	return shoe+(toe-toe.rotated(Vector3.RIGHT,-heel_lift[i])).rotated(Vector3.UP,headings[i])
 
+# The outside shoe sets a pad, the other shoe gathers, then the outside
+# shoe opens again. All planted marks stay fixed in court space.
+func side_foot(i:int,s:int)->Vector3:
+	var pair:=mini(floori(progress),pairs-1)
+	var phase:=progress-pair
+	var base:=Vector3(.32*s,W.FLOOR,.075*s)
+	var from:Vector3=start[i] if pair==0 else axis*(span*pair)+base
+	var to:=axis*(span*(pair+1))+base
+	var first:=s==lead
+	var lift:=.34 if first else .22
+	var land:=.785 if first else .665
+	if pair==0 and side_pad:
+		lift=.52 if first else .27
+		land=.91 if first else .81
+		if first:
+			var pad:=axis*(span*.43)+Vector3(.16*s,W.FLOOR,.075*s)
+			if phase<lift:
+				to=pad
+				lift=first_lift
+				land=.31
+			else: from=pad
+	var u:=clampf(inverse_lerp(lift,land,phase),0.,1.)
+	headings[i]=lerp_angle(yaw_from[i],0.,smoothstep(.0,.30,progress))
+	var foot:=swing(from,to,u,minf(.056,.22*from.distance_to(to)))
+	var roll:=0. if first else .46*smoothstep(.03,lift,phase)*(1.-smoothstep(.0,.35,u))
+	return toe_off(i,foot,roll)
+
 func walk_foot(i:int,s:int)->Vector3:
+	if side_walk: return side_foot(i,s)
 	if walk_steps>0:
 		var beat:=progress*walk_steps/pairs
 		var release:=.05 if through_walk else .11

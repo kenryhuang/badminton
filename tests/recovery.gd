@@ -46,7 +46,8 @@ func walk_return(side:int,manual:bool):
 		key(code,false)
 	var last:=0
 	var swings:=0
-	var both:=0
+	var air:=0.
+	var peak_air:=0.
 	var min_gap:=INF
 	var slip:=0.
 	var prev_heel:=Vector2.ZERO
@@ -64,7 +65,11 @@ func walk_return(side:int,manual:bool):
 		var pair:=[shoe("ShoeL"),shoe("ShoeR")]
 		min_gap=minf(min_gap,pair[0].distance_to(pair[1]))
 		if r.progress>.25:
-			if minf(pair[0].y,pair[1].y)>.117: both+=1
+			air=air+DT if minf(pair[0].y,pair[1].y)>.117 else 0.
+			peak_air=maxf(peak_air,air)
+			if manual:
+				var width:float=pair[1].x-pair[0].x
+				check(r.side_walk and width>.17 and width<.90,"crossed or overextended side step")
 			for j in 2:
 				if maxf(pair[j].y,prev[j].y)<.111: slip=maxf(slip,pair[j].distance_to(prev[j]))
 		var moving:=-1 if pair[0].y>.134 else (1 if pair[1].y>.134 else 0)
@@ -72,7 +77,7 @@ func walk_return(side:int,manual:bool):
 			last=moving
 			swings+=1
 		prev=pair
-	check(swings>=4 and both==0,"missing alternating support "+str([swings,both]))
+	check(swings>=4 and peak_air<=(.21 if manual else 0.),"missing alternating support "+str([swings,peak_air]))
 	check(peak_heel>.04,"no push through forefoot on long walk")
 	check(slip<.004 and min_gap>.19,"walking slip or overlap "+str([slip,min_gap]))
 	check(a.position.distance_to(g.return_mark)<.005,"walk missed the original mark")
@@ -129,7 +134,11 @@ func compare_return(from:Vector3,kind:int,code:int):
 			check(Geometry3D.get_closest_point_to_segment(a.position,from,goal).distance_to(a.position)<.001,"changed return route")
 			if a.recovery.active and kind!=F.CLEAR: check(a.recovery.quick_chasse,"expected quick chasse")
 		check(a.position.distance_to(g.return_mark)<.005,"missed ideal return "+str(from))
-	check(arrived[1]>=0 and absi(arrived[1]-arrived[0])<=1,"different return tempo "+F.NAMES[kind])
+	if kind==F.CLEAR:
+		var pace:=from.distance_to(goal)/maxf(DT,arrived[1]*DT)
+		check(arrived[1]>0 and arrived[1]<=arrived[0]+1 and pace>1.18 and pace<2.1,"manual clear pace "+str(pace))
+	else:
+		check(arrived[1]>=0 and absi(arrived[1]-arrived[0])<=1,"different return tempo "+F.NAMES[kind])
 
 func check_tempo():
 	var pace:=[]
@@ -500,12 +509,53 @@ func clear_walk_and_wait(kind:int,manual:bool,dt:float):
 	check(not planted.is_empty() and slip<.01,"shuffled while waiting at base"+tag)
 	check(g.rally==2 and ready>0. and a.position.distance_to(r.target)<.005,"lost the next split"+tag)
 
-func clear_footfalls():
+func manual_side_return(side:int,hold:bool,dt:float,x:=1.30):
+	send(g.BASE_MARK+Vector3(x*side,0.,0.),F.CLEAR,false)
+	var code:=KEY_A if side>0 else KEY_D
+	key(code)
+	if not hold: key(code,false)
+	var r=a.recovery
+	var target:Vector3=r.target
+	var beat:=0.
+	var arrived:=-1.
+	var planted:=[]
+	for frame in roundi(1.90/dt):
+		g.tick(dt,dt)
+		if r.closing or g.rally!=1: break
+		if not r.active: continue
+		check(r.side_walk and r.pairs==1,"expected one compact chasse")
+		var hz:float=r.speed*r.walk_steps/(r.span*r.pairs)
+		if beat==0.:
+			beat=hz
+			check(beat<=3.46,"rushed the first chasse")
+		var feet:=[visible_bone("ShoeL"),visible_bone("ShoeR")]
+		var width:float=feet[1].x-feet[0].x
+		check(width>.17 and width<.89,"lateral foot spacing "+str(width))
+		if arrived<0. and a.position.distance_to(target)<.001:
+			arrived=g.ball.elapsed
+			planted=feet
+		if arrived<0.: continue
+		if hold:
+			check(absf(hz-beat)<.01,"cadence changed at mark")
+			if g.ball.elapsed>arrived+.04: check((target.x-a.position.x)*side>.02,"paused at mark")
+		else:
+			for j in 2: check(feet[j].distance_to(planted[j])<.005,"shuffled while waiting")
+	check(arrived>0. and arrived<1.2 and g.return_mark==target,"missed tactical mark")
+	if hold:
+		check(r.continuing and (target.x-a.position.x)*side>1.,"held direction did not continue")
+		key(code,false)
+	else: check(a.position.distance_to(target)<.001,"drifted after tap")
+
+func clear_footfalls(manual:bool):
 	# Count actual swings on the display skeleton after the right shoe
 	# has landed. A closing shuffle would add a lift even at zero speed.
 	for sample in [[3.60,0],[5.10,2],[5.75,3]]:
-		send(Vector3(0.,0.,sample[0]),F.CLEAR)
+		send(Vector3(0.,0.,sample[0]),F.CLEAR,not manual)
+		if manual:
+			key(KEY_W)
+			key(KEY_W,false)
 		var up:=[false,false]
+		var last:=-1
 		var swings:=0
 		var lowest:=INF
 		for frame in 275:
@@ -515,7 +565,10 @@ func clear_footfalls():
 			lowest=minf(lowest,visible_bone("Hip").y)
 			for i in 2:
 				var raised:=visible_bone("ShoeL" if i==0 else "ShoeR").y>.13
-				if raised and not up[i]: swings+=1
+				if raised and not up[i]:
+					check(last!=i,"same foot lifted twice on clear return")
+					last=i
+					swings+=1
 				up[i]=raised
 		check(swings==sample[1] and lowest>.80,"fragmented clear return "+str(sample))
 		check(a.position.distance_to(g.return_mark)<.005,"missed waiting position "+str(sample))
@@ -567,10 +620,12 @@ func run():
 	for kind in [F.CLEAR,F.FLAT_CLEAR]:
 		for manual in [true,false]:
 			for dt in [DT,2.*DT]: clear_walk_and_wait(kind,manual,dt)
-	clear_footfalls()
+	for manual in [false,true]: clear_footfalls(manual)
 	walk_past_base()
 	for side in [-1,1]:
 		for dt in [DT,2.*DT,4.*DT]:
+			for hold in [false,true]: manual_side_return(side,hold,dt)
+			manual_side_return(side,true,dt,.34)
 			for shot in [F.CLEAR,F.FLAT_CLEAR]: auto_rear_walk(side,shot,dt)
 			continuous_walk(side,5.60,true,dt)
 			continuous_walk(side,4.55,false,dt)
