@@ -383,6 +383,12 @@ static func contact_pitch(angle:float,kind:int,offset:Vector2)->float:
 		DRIVE: return angle+.4*open_face
 		_: return minf(84.,angle+8.*open_face)
 
+# Beyond a controlled cut the face closes faster than the extra
+# launch speed can compensate. A high, early contact has more margin.
+static func slice_clearance(origin:Vector3,cut:float,controlled:float)->float:
+	var full:=-.075-.035*smoothstep(4.5,6.5,absf(origin.z))+.04*smoothstep(2.25,3.,origin.y)
+	return lerpf(controlled,full,smoothstep(.60,1.,cut))
+
 static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,jump:=false,offset:=Vector2.ZERO,speed:=0.,one_step:=false,charge:=.5,rear_jump:=false,player_j:=false)->Vector3:
 	var yaw:=deg_to_rad(bearing(origin,kind,steer,jump))
 	var angle:float
@@ -403,7 +409,7 @@ static func direction(origin:Vector3,kind:int,side:int,steer:float,depth:float,j
 		# Aim relative to the actual crossing point. A late or wide
 		# contact opens the face slightly, making the shot less tight.
 		var open:=maxf(rear_reach(offset.y),.4*smoothstep(.7,1.4,absf(offset.x)))
-		var gap:=lerpf(.185,.09,cut)+.14*open+.115*clampf(depth,-1.,1.)
+		var gap:=slice_clearance(origin,cut,lerpf(.185,.09,cut)+.14*open)+.115*clampf(depth,-1.,1.)
 		angle=net_pitch(origin,yaw,speed,gap,cut)
 	elif one_step and kind in [DRIVE,BLOCK] and speed>0.:
 		angle=defense_pitch(origin,kind,yaw,speed,depth)

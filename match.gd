@@ -1115,6 +1115,11 @@ func defense_opening(index:int)->float:
 	# of this step runs before the manual key press.
 	return lerpf(opening,maxf(.060,opening-.018),defense_urgency(index))
 
+func defense_speed(index:int)->float:
+	var speed:float=Athlete.STEP_SPEED*run_speed(index)/Athlete.PRACTICE_SPEED*players[index].push_strength
+	# Keep the low stance until the direction is committed.
+	return speed*.67 if fast_return else speed
+
 # Scan the incoming path, not the eventual floor mark. The arm may
 # prepare during the push, so their time requirements overlap.
 func try_defense(index:int)->bool:
@@ -1129,10 +1134,7 @@ func try_defense(index:int)->bool:
 	var center:Vector3=a.reach_center()
 	var radius:float=a.reach_radius
 	var opening:=Athlete.Footwork.remaining_split(a,defense_opening(index))
-	var speed:float=Athlete.STEP_SPEED*run_speed(index)/Athlete.PRACTICE_SPEED*a.push_strength
-	# While reading a live attack the AI keeps a low, wide block stance.
-	# Reserve the full explosive lunge for a committed direction.
-	if fast_return: speed*=.67
+	var speed:=defense_speed(index)
 	var now:float=ball.elapsed+delay
 	var best:=INF
 	var pick:=[]
@@ -1204,7 +1206,7 @@ func try_defense(index:int)->bool:
 	planned_hand=BACKHAND if (intercept.x-center.x)*a.side<0. else FOREHAND
 	a.hand=planned_hand
 	a.footwork=Athlete.Footwork.new()
-	a.footwork.begin_defense(a,intercept,goal,meet-now,opening,speed,min_drive)
+	a.footwork.begin_defense(a,intercept,goal,meet-now,opening,speed,min_drive,incoming_smash)
 	meet=maxf(meet,now+a.footwork.impact_at)
 	a.approaching=true
 	a.target=a.to_local(intercept)
@@ -1830,6 +1832,11 @@ func shot_direction(index:int,p:Vector3,kind:int,steer:float,depth:float,preview
 	var defensive:=one_step_return(index) or (index==0 and kind in [F.BLOCK,F.DRIVE])
 	var player_j:=index==0 and (kind==F.LIFT or slot==F.HIGH_CLEAR_SLOT)
 	var axis:=F.direction(p,kind,a.side,steer,depth,jump and (preview or a.position.y>.12),offset,speed,defensive,strength,manual_jump_attack(index),player_j)
+	if index==1 and incoming_smash and fast_return and kind==F.BLOCK:
+		# Under pressure the face opens beyond a deliberate depth input.
+		# Rotate along the flight plane without adding rebound energy.
+		var room:=maxf(0.,deg_to_rad(65.)-asin(clampf(axis.y,-1.,1.)))
+		axis=axis.rotated(axis.cross(Vector3.UP).normalized(),minf(room,.38*depth*depth))
 	if kind==F.SERVE:
 		# Keep the pre-existing target lane at the rear service line
 		# even though the high serve now leaves farther to the right.
@@ -2367,6 +2374,14 @@ func plan(incoming_kind:=-1):
 	fast_return=receiver==1 and fast and not multi
 	var read:=FAST_READ if fast else RALLY_READ
 	reaction=read*players[receiver].reaction_scale()
+	if fast_return and incoming_smash:
+		# Perception overlaps recovery. A loaded leg or a running return
+		# slows the read, but the full plant is still waited for only once.
+		var defender=players[1]
+		if defender.footwork.struck:
+			var loading:=smoothstep(0.,.24,defender.footwork.push_at()-defender.strike_age)
+			var running:=smoothstep(1.,5.,defender.approach_velocity.length())
+			reaction+=(.055*loading+.030*running)*defender.reaction_scale()
 	drive_samples.clear()
 	high_points.clear()
 	smash_points.clear()
@@ -3229,14 +3244,45 @@ func advance_china(a,dt:float):
 	w.update(a,dt,intercept,a.position,0.,0.)
 	if a.side==1 and not w.struck and w.age>=w.split_time and foot_phase!=FootPhase.FREE: foot_phase=FootPhase.TRAVEL
 
+# Time to move the racket from the central guard to the interception.
+# The feet can move concurrently, but reach alone cannot skip this sweep.
+func smash_ready_at(p:Vector3,now:float)->float:
+	var a=players[1]
+	var gap:=Athlete.Footwork.flat(p-a.reach_center())
+	var across:float=absf(gap.x)/a.reach_radius
+	var low:=1.-smoothstep(.35,1.10,p.y)
+	var sweep:float=(.068*smoothstep(.32,1.,across)+.025*low)*a.reaction_scale()
+	var ready:=now+FORWARD_SWING+sweep
+	var travel:float=gap.length()-a.reach_radius
+	if travel<=0.: return ready
+	var opening:=Athlete.Footwork.remaining_split(a,defense_opening(1))
+	return maxf(ready,now+opening+Athlete.Footwork.DRIVE_LOSS+travel/defense_speed(1))
+
+func plan_smash_defense(now:float):
+	# Reject samples behind the original stance even if the planner
+	# could place a new mark behind the passing shuttle.
+	var center:Vector3=players[1].reach_center()
+	var ahead:=func(sample): return sample[2]>=earliest_hit and return_in_front(sample[0],center)
+	var in_time:=func(sample): return sample[2]>=smash_ready_at(sample[0],now)
+	var front:=candidates.filter(ahead)
+	candidates=front.filter(in_time)
+	defense_samples=defense_samples.filter(ahead).filter(in_time)
+	# Still attempt a wide save. The physical deadline stays later than
+	# the last sample, so this step cannot turn into a second-chance hit.
+	if candidates.is_empty() and defense_samples.is_empty() and not front.is_empty():
+		candidates.append(front.back())
+
 func commit_return():
 	# Count the swing from the actual end of the read / landing. If the
 	# shuttle passes first, do not turn the old sample into a later hit.
 	var now:float=ball.elapsed+delay
 	earliest_hit=maxf(earliest_hit,now+FORWARD_SWING)
+	if fast_return and incoming_smash: plan_smash_defense(now)
 	plan_stance(stance_for(players[1]))
 	begin_route(1)
 	if meet>=9.: return
+	if fast_return and incoming_smash:
+		earliest_hit=maxf(earliest_hit,smash_ready_at(intercept,now))
 	# Keep preparation, impact and sound on the same decision. A drive
 	# may refine the height but never re-roll the stroke.
 	ai_choice=ai_stroke(intercept,expected_velocity)
@@ -3450,7 +3496,7 @@ func return_ball():
 	var a=players[receiver]
 	var p:Vector3=ball.p
 	if receiver==1 and (ai_choice.is_empty() or ball.elapsed<earliest_hit-.000001): return
-	if fast_return and ball.elapsed>meet+F.DT: return
+	if fast_return and (meet<earliest_hit or ball.elapsed>meet+F.DT): return
 	if standing_block and (ball.elapsed>meet+.000001 or p.z>a.position.z): return
 	# Even a reachable smash can pass a player who has not reacted yet.
 	if waiting_to_land or a.recovering_backhand() or wrong_step!=null or unstarted_ball() or ball.elapsed<reaction+.05: return
@@ -3466,6 +3512,25 @@ func return_ball():
 
 func ai_stroke(p:Vector3,v:Vector3)->Array:
 	if multi: return [multi.kind,.6,0.,0.]
+	if fast_return and incoming_smash:
+		var a=players[1]
+		var spare:float=meet-earliest_hit
+		var rush:=1.-smoothstep(.0,.12,spare)
+		var pace:=smoothstep(8.,15.,v.length())
+		var line:=v.normalized()
+		var steep:=smoothstep(.18,.42,-line.y)
+		var low:=1.-smoothstep(.45,1.25,p.y)
+		var lateral:float=p.x-a.reach_center().x
+		var wide:=smoothstep(.35,1.,absf(lateral)/a.reach_radius)
+		var escaping:=smoothstep(.06,.30,line.x*signf(lateral))
+		var step:=one_step_return(1)
+		var pressure:=.30*rush+.20*pace+.14*steep+.10*low+.22*wide+.09*escaping
+		if step: pressure+=.18
+		# A hurried racket opens and takes pace off the shuttle. Leave the
+		# tactical choice (including a cross-court reply) to settled players.
+		if step or spare<.075 or pressure>.35:
+			pressure=clampf(pressure,0.,1.)
+			return [F.BLOCK,lerpf(.48,.20,pressure),0.,pressure]
 	# With only a short forward swing left there is no backswing for a
 	# full clear or drive. Use the existing compact defensive block.
 	if fast_return and (one_step_return(1) or meet-ball.elapsed-delay<Athlete.SWING_LEAD):

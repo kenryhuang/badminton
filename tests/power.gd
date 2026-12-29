@@ -53,7 +53,7 @@ func check_slice():
 				var previous_launch:=0.
 				var last_time:=INF
 				var last_speed:=0.
-				for q in [0.,.25,.5,.75,1.]:
+				for q in [0.,.25,.5,.6,.75,1.]:
 					var f=F.shot(origin,F.SLICE,1,steer,0.,q)
 					check(f.v.length()>previous_launch,"stronger cut lost launch speed")
 					previous_launch=f.v.length()
@@ -64,6 +64,9 @@ func check_slice():
 					var crossing:float=Vector2(f.v.x,f.v.z).length()
 					finish(f)
 					var tag:=" y %.2f z %.1f aim %.2f charge %.2f"%[y,z,steer,q]
+					if q==1.:
+						check(f.hit_net,"overhit slice auto-cleared"+tag)
+						continue
 					check(f.landed and f.net_height>1.55 and f.net_height<1.8,"slice clearance"+tag)
 					check(-f.p.z<last_depth and -f.p.z>.35,"slice depth"+tag)
 					check(f.elapsed-at<last_time and -f.v.y>last_speed,"slice drop rate"+tag)
@@ -76,6 +79,11 @@ func check_slice():
 					last_speed=-f.v.y
 					if z==5.2 and y==2.45 and steer==0.:
 						print("Slice %.0f%% depth %.2f m, after tape %.3f s, down %.2f m/s"%[q*100,last_depth,last_time,last_speed])
+	var controlled=finish(F.shot(high,F.SLICE,1,0.,0.,.6))
+	var forced=finish(F.shot(high,F.SLICE,1,0.,0.,.9))
+	var lifted=finish(F.shot(high,F.SLICE,1,0.,1.,.9))
+	check(controlled.landed and -controlled.p.z<1.5,"medium slice lost its short finish")
+	check(forced.hit_net and lifted.landed,"overhit slice ignored the racket angle")
 
 func _init():
 	check_net_touch()

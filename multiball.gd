@@ -176,7 +176,7 @@ func control_cut(shot:int,strength:float)->float:
 # Fit the launch speed along the chosen lane with the live flight model.
 # A steep diagonal can run out of carry. Give it a little more height
 # instead of driving the launch speed up to the smash limit.
-static func guided_slice(p:Vector3,goal:Vector3,strength:float)->Vector3:
+func guided_slice(p:Vector3,goal:Vector3,strength:float)->Vector3:
 	var yaw:=atan2(goal.x-p.x,p.z-goal.z)
 	var line:=Vector3(sin(yaw),0.,-cos(yaw))
 	var speed:=minf(F.MAX_KMH/3.6,F.launch_speed(F.SLICE,strength,p.z/cos(yaw)))
@@ -190,6 +190,13 @@ static func guided_slice(p:Vector3,goal:Vector3,strength:float)->Vector3:
 		if absf(probe.p.z-goal.z)<.006: break
 		gap+=.6*maxf(0.,probe.p.z-goal.z-.04)
 		speed=clampf(speed*pow(-goal.z/maxf(.1,-probe.p.z),.72),1.,F.MAX_KMH/3.6)
+	# Keep the two-point drill's lane, but do not let the target solver
+	# rescue an overhit cut. Fixed feeds still have to reach the coach.
+	if mode==DROPS:
+		var adjusted:=F.slice_clearance(p,strength,gap)
+		if adjusted<gap:
+			var pitch:=deg_to_rad(F.net_pitch(p,yaw,velocity.length(),adjusted,strength))
+			velocity=(line*cos(pitch)+Vector3.UP*sin(pitch))*velocity.length()
 	return velocity
 
 func control_velocity(p:Vector3,aim:float,strength:float,shot:int)->Vector3:

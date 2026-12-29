@@ -58,6 +58,13 @@ func slice_targets():
 				check(f.v.length()>previous_speed,"stronger guided slice lost speed")
 				previous_speed=f.v.length()
 				while not f.landed and not f.hit_net and f.elapsed<3.: f.step()
+				if mode==M.DROPS and q==1.:
+					check(f.hit_net,"guided lane erased overhit slice risk")
+					continue
+				if mode==M.DROPS and q==.75 and f.hit_net: continue
+				if mode==M.DROPS and q>.6:
+					check(f.landed and -f.p.z<previous_depth,"firm drill slice carried too far")
+					continue
 				check(f.landed and f.p.distance_to(target)<.05,"slice missed training marker")
 				check(Vector2(f.v.x,f.v.z).length()>-.20*f.v.y,"guided slice stalled before landing")
 				if mode==M.DROPS: check(-f.p.z<previous_depth,"heavy slice must finish closer to the net")

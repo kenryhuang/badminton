@@ -293,6 +293,7 @@ var china_entry:=-1.
 var china_speed:=0.
 var china_brake:=0.
 var defense:=false
+var smash_recovery:=0.
 var finishing_step:=false
 var impact_at:=0.
 var start_weight:=Vector3.ZERO
@@ -605,7 +606,7 @@ func push_at()->float:
 	plant=lerpf(plant,.145,1. if defense else smoothstep(.38,.96,impact_lunge))
 	if exchange: plant=support_at+.014
 	var balanced:=plant/clampf(balance_rate,.75,1.25)+brake_extra+balance_extra+(0. if defense else plant_delay)
-	return maxf(balanced,backhand_ready)
+	return maxf(balanced+smash_recovery,backhand_ready)
 
 func return_gain(t:float,ready:=0.)->float:
 	var start:=maxf(push_at(),ready)
@@ -1720,7 +1721,7 @@ const DRIVE_RAMP:=.040
 const DRIVE_TAPER:=.032
 const DRIVE_LOSS:=DRIVE_RAMP*.5+DRIVE_TAPER*.25
 
-func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:float,min_drive:=.10):
+func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:float,min_drive:=.10,smash:=false):
 	defense=true
 	begin_split(a,point)
 	origin=flat(a.position)
@@ -1735,6 +1736,11 @@ func begin_defense(a,point:Vector3,goal:Vector3,eta:float,opening:float,speed:fl
 	drive_start=maxf(opening,impact_at-maxf(minimum,.15+.13*length))
 	lead_time=impact_at-drive_start
 	land_at=impact_at+DEFENSE_PLANT
+	# A faster push costs time to unload the supporting leg after the
+	# heel plant. Keep the initial knee bend and weight transfer on time.
+	if smash:
+		var push:float=length/(a.stride_scale()*lead_time)
+		smash_recovery=.14*smoothstep(1.,4.,push)/a.braking_strength
 
 func defense_progress(dt:float)->float:
 	var t:=clampf(age+dt-drive_start,0.,lead_time)

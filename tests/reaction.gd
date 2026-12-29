@@ -133,6 +133,98 @@ func fast_read(team:int):
 	Receive.advance_to_read(g)
 	check(g.ai_choice.is_empty() and g.locked_hand==0 and not a.approaching,"committed a block during perception")
 
+# Aim through a known lane at the defender's depth, then let the match
+# pick the interception, play the return and recover in normal time.
+func smash_reply(z:float,power:float,lane:float,loaded:=false)->Dictionary:
+	g.random.seed=5
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=1
+	g.rally=3
+	var a=g.players[1]
+	a.position=-g.BASE_MARK
+	a.agility=84.
+	a.serving=false
+	a.pose(0.)
+	if loaded:
+		a.strike_age=.16
+		a.struck_kind=F.BLOCK
+		a.footwork.struck=true
+		a.footwork.balance_extra=.16
+	var steer:=rad_to_deg(atan(lane/(z+g.BASE_MARK.z)))/18.
+	g.ball=F.shot(Vector3(0.,2.65,z),F.SMASH,1,steer,0.,power)
+	g.plan(F.SMASH)
+	var read:float=g.reaction
+	for frame in 280:
+		g.tick(F.DT,F.DT)
+		if g.receiver==0:
+			var reply=F.new(g.ball.p,g.ball.v)
+			while not reply.hit_net and not reply.landed and reply.elapsed<4.: reply.step()
+			return {"hit":true,"read":read,"speed":g.ball.v.length(),"net":reply.net_height,
+				"landed":reply.landed,"ready":a.footwork.push_at(),"step":a.footwork.defense,
+				"side":absf(g.ball.v.x),"time":reply.elapsed}
+		if g.phase!=g.PLAY: break
+	return {"hit":false,"read":read}
+
+func smash_pressure():
+	var straight:=smash_reply(4.5,.60,.6)
+	var wide:=smash_reply(4.5,.60,1.35)
+	var late:=smash_reply(4.5,.60,.6,true)
+	check(straight.hit and not wide.hit,"no time cost to reaching across a fast smash")
+	check(late.read>straight.read and not late.hit,"unsettled defender read a smash like a planted player")
+	var body:=smash_reply(5.5,.60,.6)
+	var stretch:=smash_reply(5.5,.60,1.65)
+	var beyond:=smash_reply(5.5,.60,2.)
+	check(not beyond.hit,"ordinary route bypassed the explosive step budget")
+	check(body.hit and stretch.hit,"lost reachable smash")
+	if body.hit and stretch.hit:
+		check(stretch.step and stretch.ready>body.ready+.22,"explosive save recovered too soon")
+		check(stretch.net>2.12 and stretch.time>1.1,"rushed block stayed too tight for a follow-up")
+		check(stretch.landed and stretch.net>body.net+.12 and stretch.speed<body.speed and stretch.time>body.time,"stretch produced a clean fast block")
+	var slow:=smash_reply(6.3,.38,0.)
+	check(slow.hit and slow.side>1.,"settled defender lost the angle on a slow central attack")
+	# Hold the contact point and time fixed to isolate speed and angles.
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=1
+	g.players[1].position=-g.BASE_MARK
+	g.ball=F.shot(Vector3(0.,2.65,5.5),F.SMASH,1,.4,0.,.6)
+	g.plan(F.SMASH)
+	Receive.read_ball(g)
+	var p:=Vector3(1.,1.2,-2.6)
+	var line:=Vector3(0.,-.24,-1.).normalized()
+	var basic:Array=g.ai_stroke(p,line*11.)
+	for v in [line*14.,Vector3(0.,-.43,-1.).normalized()*11.,line.rotated(Vector3.UP,-.28)*11.]:
+		var hard:Array=g.ai_stroke(p,v)
+		check(hard[0]==F.BLOCK and hard[1]<basic[1]-.01 and hard[3]>basic[3]+.03,"block ignored speed or angle "+str(v))
+
+func smash_follow_up():
+	# Play the next stroke as well. A slower block that dies right at
+	# the tape still forces the attacker to pick up below net height.
+	g.reset()
+	g.random.seed=5
+	g.assist=true
+	g.phase=g.PLAY
+	g.receiver=0
+	g.rally=2
+	var a=g.players[0]
+	a.position=Vector3(-.38,0.,5.9)
+	a.serving=false
+	a.pose(0.)
+	g.players[1].position=-g.BASE_MARK
+	g.players[1].serving=false
+	g.players[1].pose(0.)
+	g.ball=F.new(Vector3(0.,2.60,5.5),Vector3.ZERO)
+	g.aim=rad_to_deg(atan(-1.65/(5.5+g.BASE_MARK.z)))/18.
+	g.fire(0,F.SMASH,1,.6)
+	for frame in 540:
+		g.tick(F.DT,F.DT)
+		if g.phase!=g.PLAY or g.rally==5: break
+		if g.rally==4 and g.slot<0:
+			g.begin_charge(4)
+			g.charging=false
+	check(g.rally==5 and a.struck_kind==F.KILL and g.start.y>=1.95,"could not put away a desperate block")
+
 func run():
 	g=load("res://main.tscn").instantiate()
 	g.settings.file_path=""
@@ -148,5 +240,7 @@ func run():
 	for team in 2:
 		fast_read(team)
 		transfer(team)
+	smash_pressure()
+	smash_follow_up()
 	print("Reaction tests failed: ",errors)
 	quit(int(errors>0))
