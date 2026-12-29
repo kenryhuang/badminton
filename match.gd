@@ -2656,6 +2656,25 @@ func jump_window()->Dictionary:
 		return window
 	window.reason="起跳过晚"
 	var w=a.footwork
+	if attack:
+		points=smash_target(points,0,JUMP_REACH+height_delta(0))
+	# The opening direction describes the original feed. Once the feet
+	# arrive, try the full vertical stroke from the new support first.
+	if attack and rear_chord and not overhead_drill() and locked_hand==FOREHAND and not points.is_empty():
+		var step=a.adjustment
+		var base:Vector3=a.position
+		var plant:=INF
+		if on_route() and w.rear_forehand and w.finish>=.8:
+			base=destination
+			plant=time_to_plant()
+		elif close_ball and step!=null and step.age>=.85*step.duration:
+			base=step.origin+step.offset
+			plant=maxf(0.,step.duration-step.age)
+		var high:Array=points.front()
+		if plant<INF and high[2]<meet and a.vertical_smash_reach(high[0],base):
+			var margin:=smash_margin(0,high[0],high[2],base,plant,-Athlete.LOAD_START)
+			if margin>=0.:
+				return {"sample":high,"remaining":margin,"reason":"","china":false,"vertical":true}
 	var delta:Vector3=landing-a.reach_center()
 	var split:Athlete.Footwork
 	if close_ball and rear_chord:
@@ -2685,7 +2704,6 @@ func jump_window()->Dictionary:
 	var stationary:=not on_route()
 	# Reserve the full countermovement for the best contact. Missing
 	# its deadline leaves the existing grounded stroke and feet intact.
-	if attack: points=smash_target(points,0,JUMP_REACH+height_delta(0))
 	var load_time:float=-Athlete.LOAD_START if attack else .145
 	var best:=INF
 	for sample in points:
@@ -2763,7 +2781,7 @@ func request_jump(rear_only:=false):
 	if receiver!=0 or slot<=0 or jump_order or waiting_to_land or wrong_step!=null: return
 	if not on_route() and not close_ball: return
 	var window:=jump_window()
-	if rear_only and not window.china and not window.get("malay",false): return
+	if rear_only and not window.china and not window.get("malay",false) and not window.get("vertical",false): return
 	var sample:Array=window.sample
 	if sample.is_empty():
 		jump_hint=window.reason

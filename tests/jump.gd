@@ -421,6 +421,63 @@ func check_smash_clocks():
 func bone_world(a,name:String)->Vector3:
 	return a.to_global(a.rig.get_bone_global_pose(a.bones[name]).origin)
 
+func check_prepared_smash(gap:Vector3):
+	g.assist=false
+	g.reset()
+	g.phase=g.PLAY
+	g.receiver=0
+	var a=g.players[0]
+	a.serving=false
+	var src:=Vector3(.15,2.48,-4.95)
+	g.ball=F.new(src,g.MultiBall.arc(src,Vector3(gap.x,0.,5.96),.14,true))
+	g.plan(F.CLEAR)
+	a.position=g.landing.slide(Vector3.UP)-gap
+	a.pose(0.)
+	g.plan(F.CLEAR)
+	Receive.read_ball(g)
+	var tag:=" prepared smash "+str(gap)
+	if gap.z>0.:
+		key(KEY_S)
+		key(KEY_S,false)
+		for i in 300:
+			if a.adjustment!=null and a.adjustment.age>=a.adjustment.duration: break
+			if g.on_route() and g.time_to_plant()<=.001: break
+			g.tick(F.DT,F.DT)
+		check(g.rear_direction,"missing rear approach"+tag)
+	var base:Vector3=a.position
+	key(KEY_I)
+	key(KEY_I,false)
+	key(KEY_SPACE)
+	key(KEY_SPACE,false)
+	check(g.jump_order and not a.footwork.china_jump and not a.footwork.malay_jump,"restarted moving jump"+tag)
+	var arch:=0.
+	var turn:=0.
+	var tilt:=0.
+	var separation:=0.
+	var drift:=0.
+	var landed:=false
+	for i in 650:
+		g.tick(F.DT,F.DT)
+		var trunk:=bone_world(a,"Neck")-bone_world(a,"Hip")
+		if a.launch_time<0. and a.launch_time>-.22:
+			turn=maxf(turn,(bone_world(a,"ArmR")-bone_world(a,"ArmL")).z)
+		if a.position.y>.1 and not g.rally: arch=maxf(arch,trunk.z)
+		if absf(a.stroke_time)<.05: tilt=maxf(tilt,rad_to_deg(trunk.angle_to(Vector3.UP)))
+		drift=maxf(drift,a.Footwork.flat(a.position-base).length())
+		if not g.rally: continue
+		if a.strike_age<=F.DT:
+			check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"missed strings"+tag)
+		var feet:=bone_world(a,"ShoeR")-bone_world(a,"ShoeL")
+		separation=maxf(separation,a.Footwork.flat(feet).length())
+		if a.position.y<=.001:
+			landed=true
+			check(absf(feet.y)<.025,"uneven landing"+tag)
+			break
+	check(landed and g.last_jump and g.start.y>2.9,"lost high contact"+tag)
+	check(turn>.24 and arch>.18,"missing side-on load or arch"+tag)
+	check(tilt<12.,"bent at impact %.1f"%tilt+tag)
+	check(drift<.01 and separation<.43,"drift %.2f, feet %.2f"%[drift,separation]+tag)
+
 # One feed, three starting depths. Let the normal movement, input and
 # racket solver run through the change of possession at the apex.
 func directional_jump(depth:float,direction:int,early_reply:=false,held_forward:=false)->float:
@@ -585,6 +642,8 @@ func run():
 	root.add_child(g)
 	g.set_physics_process(false)
 	g.set_process(false)
+	for gap in [Vector3(.47,0.,-.24),Vector3(.6,0.,.5),Vector3(-.6,0.,.5),Vector3(1.2,0.,1.1)]:
+		check_prepared_smash(gap)
 	var vertical:=directional_jump(4.25,0)
 	directional_jump(5.03,-1)
 	directional_jump(5.03,-1,true)

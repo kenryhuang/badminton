@@ -12,6 +12,7 @@ const FLOOR:=.11
 const HEEL_BACK:=.085
 const HEEL_PITCH:=.21
 const REAR_STANCE:=Vector3(.178,FLOOR,.204)
+const VERTICAL_LAND_DELAY:=.042
 const CLEAR_LAND:=Vector3(.18,FLOOR,-.115)
 const BALL_OF_FOOT:=Vector3(0.,-.069,-.116)
 const PIVOT_YAW:=-.58
@@ -2311,6 +2312,9 @@ static func clear_step(anchor:Vector3,t:float)->Vector3:
 	foot.y+=.05*sin(PI*u)
 	return foot
 
+static func vertical_ankle(side:int)->Vector3:
+	return Vector3(.17*side,FLOOR,-.072*side)
+
 func exchange_feet(a,t:float,clear:=0.):
 	var shift:Vector3=flat(a.position-strike_origin)*a.side
 	var land:=t-support_at
@@ -2319,7 +2323,10 @@ func exchange_feet(a,t:float,clear:=0.):
 		var u:=smoothstep(.016*i,support_at+delay*i,t)
 		var target:=Vector3(-.181,FLOOR,.187) if i==0 else Vector3(.182,FLOOR,-.198)
 		target+=Vector3(-.058,0.,.115)*rear_load if i==0 else Vector3(.058,0.,-.045)*rear_load
-		if malay_jump:
+		if a.vertical_smash:
+			target=vertical_ankle(2*i-1)
+			u=smoothstep(.012,support_at+VERTICAL_LAND_DELAY*i,t)
+		elif malay_jump:
 			var half_span:=minf(.55*a.stride_scale(),a.step_limit()*.36)
 			var catch:=Vector3(-half_span,FLOOR,.14) if i==0 else Vector3(half_span,FLOOR,-.14)
 			target=target.lerp(catch,scissor_width)
