@@ -16,6 +16,7 @@ const MUSCLES:=["UpperMuscle","Triceps","Forearm","Quad","Hamstring","Gastroc"]
 const Crossover=preload("res://crossover_pose.gd")
 ## Swing effort, knee drive and forefoot push. Independent of render rate.
 var activation:=Vector3.ZERO
+var leg_extension:=0.
 # Left/right sleeve tension and left/right hip compression.
 var drape:=Vector4.ZERO
 var clothing:MeshInstance3D
@@ -143,7 +144,12 @@ func fit_leg(side:String,hip:Vector3,pelvis:Basis):
 		var roll:=Basis(original[foot].basis.x,-.22*cross_pose.tuck[i])
 		shoe_turn=heading*roll
 	var bend:=cross_pose.chasse_flex if cross_pose!=null else 0.
-	var joint:=hinge(root,knee,ankle,start,plant,.42*leg_scale,.42*leg_scale,bend)
+	var scale_leg:=leg_scale
+	if leg_extension>0.:
+		# Match the source angle during the vertical smash. Scaling both
+		# segments by the hip-to-ankle ratio keeps short legs from locking.
+		scale_leg=lerpf(leg_scale,start.distance_to(plant)/root.distance_to(ankle),leg_extension)
+	var joint:=hinge(root,knee,ankle,start,plant,.42*scale_leg,.42*scale_leg,bend)
 	if cross_pose!=null:
 		var axis:=(plant-start).normalized()
 		var pole:=(joint-start).slide(axis)
@@ -284,8 +290,9 @@ func balanced_hip(hip:Vector3,old_hip:Vector3,pelvis:Basis)->Vector3:
 		correction+=delta.normalized()*yield_amount
 	return centre+correction*leg_scale*cross_pose.chasse_flex
 
-func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null,elbow_hold:=0.,effort:=Vector3.ZERO):
+func follow(pin_grip:=true,dive_mix:=0.,crossing:Crossover=null,elbow_hold:=0.,effort:=Vector3.ZERO,extension:=0.):
 	activation=effort
+	leg_extension=extension
 	cross_pose=crossing
 	floor_offset=source.global_position.y if source.is_inside_tree() else 0.
 	for i in motion_ids: original[i]=source.get_bone_global_pose(i)

@@ -421,6 +421,12 @@ func check_smash_clocks():
 func bone_world(a,name:String)->Vector3:
 	return a.to_global(a.rig.get_bone_global_pose(a.bones[name]).origin)
 
+func shown_flex(a,side:String)->float:
+	var thigh:Vector3=a.shape.get_bone_global_pose(a.bones["Thigh"+side]).origin
+	var knee:Vector3=a.shape.get_bone_global_pose(a.bones["Calf"+side]).origin
+	var ankle:Vector3=a.shape.get_bone_global_pose(a.bones["Shoe"+side]).origin
+	return rad_to_deg((knee-thigh).angle_to(ankle-knee))
+
 func check_prepared_smash(gap:Vector3):
 	g.assist=false
 	g.reset()
@@ -456,6 +462,13 @@ func check_prepared_smash(gap:Vector3):
 	var separation:=0.
 	var drift:=0.
 	var landed:=false
+	var left_at:=-1.
+	var right_at:=-1.
+	var knee_lead:=0.
+	var max_flex:=0.
+	var min_flex:=INF
+	var cushion:=0.
+	var descent
 	for i in 650:
 		g.tick(F.DT,F.DT)
 		var trunk:=bone_world(a,"Neck")-bone_world(a,"Hip")
@@ -468,15 +481,41 @@ func check_prepared_smash(gap:Vector3):
 		if a.strike_age<=F.DT:
 			check(a.to_global(a.sweet_spot).distance_to(g.start)<.003,"missed strings"+tag)
 		var feet:=bone_world(a,"ShoeR")-bone_world(a,"ShoeL")
-		separation=maxf(separation,a.Footwork.flat(feet).length())
-		if a.position.y<=.001:
+		if a.stroke_time>=a.Stroke.JUMP_SMASH_RELEASE:
+			if descent==null and a.stroke_time>=.20: descent=g.replay.frames.back().players[0]
+			for side in ["L","R"]:
+				var flex:=shown_flex(a,side)
+				if a.position.y>0.:
+					min_flex=minf(min_flex,flex)
+					max_flex=maxf(max_flex,flex)
+					check(bone_world(a,"Shoe"+side).y>.108,"foot below floor"+tag)
+				else:
+					cushion=maxf(cushion,flex)
+		if not landed: separation=maxf(separation,a.Footwork.flat(feet).length())
+		if a.position.y>0. and a.stroke_time>=a.landing_span-.035:
+			knee_lead=shown_flex(a,"R")-shown_flex(a,"L")
+		if not landed and a.position.y==0.:
 			landed=true
-			check(absf(feet.y)<.025,"uneven landing"+tag)
-			break
+			left_at=a.stroke_time
+			check(feet.y>.02 and absf(bone_world(a,"ShoeL").y-.11)<.004,"missing left support"+tag)
+		if landed and right_at<0. and bone_world(a,"ShoeR").y<=.113: right_at=a.stroke_time
+		if landed and a.stroke_time>a.landing_span+.065: break
+	check(knee_lead>2. and knee_lead<5.,"right knee bend"+tag)
+	check(right_at-left_at>=.035 and right_at-left_at<=.065,"right foot timing"+tag)
+	check(min_flex>1. and max_flex<=10.,"airborne knee flex %.1f to %.1f"%[min_flex,max_flex]+tag)
+	check(cushion>25.,"missing landing cushion"+tag)
 	check(landed and g.last_jump and g.start.y>2.9,"lost high contact"+tag)
 	check(turn>.24 and arch>.18,"missing side-on load or arch"+tag)
 	check(tilt<12.,"bent at impact %.1f"%tilt+tag)
 	check(drift<.01 and separation<.43,"drift %.2f, feet %.2f"%[drift,separation]+tag)
+	check(descent!=null,"missing descent frame"+tag)
+	if descent!=null:
+		# A short leg used to lock straight when fitting the recorded pose.
+		a.shape.configure(1.55,45.,1.59,.74)
+		descent.apply(a,descent,0.)
+		var flex:=shown_flex(a,"L")
+		check(flex>1. and flex<=10.,"replayed knee flex %.1f"%flex+tag)
+		a.fit_model()
 
 # One feed, three starting depths. Let the normal movement, input and
 # racket solver run through the change of possession at the apex.

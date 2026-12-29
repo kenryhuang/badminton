@@ -87,6 +87,75 @@ func right_step_chord():
 		game.tick(DT,DT)
 	check(game.receiver==1 and player.struck_hand==game.FOREHAND and player.around_head,"D+J reversed overhead hand")
 
+func heading(bone:String)->float:
+	var id:int=player.bones[bone]
+	var basis:Basis=player.rig.get_bone_global_pose(id).basis*player.rest[id].transposed()
+	return atan2(-basis.x.z,basis.x.x)
+
+func left_overhead_adjustment():
+	# Cross the one-metre boundary both from ready and after planting
+	# a high backhand. Selecting the shot must not flip the legs.
+	for planted in [false,true]:
+		for selection in [0,25,68]:
+			close_feed(-.85 if planted else -1.32)
+			if planted:
+				key(KEY_D)
+				key(KEY_D,false)
+				for i in 64: game.tick(DT,DT)
+				check(player.pivot>.99,"missing backhand setup")
+			check(game.planned_hand==game.BACKHAND,"expected initial left backhand")
+			var hip:=heading("Hip")
+			var chest:=heading("Chest")
+			var clearance:=INF
+			var rotation:=0.
+			var twist:=0.
+			var neck:=0.
+			var grip:Vector3=player.to_global(player.grip_position)
+			var swing:=0.
+			key(KEY_A)
+			key(KEY_A,false)
+			var step=player.adjustment
+			for i in 320:
+				if i==selection:
+					var shot:=KEY_L if i==25 else KEY_J
+					key(shot)
+					key(shot,false)
+					check(game.locked_hand==game.FOREHAND and game.round_head,"left adjustment lost overhead")
+				game.tick(DT,DT)
+				var left:Vector3=player.rig.get_bone_global_pose(player.bones.KneeL).origin
+				var right:Vector3=player.rig.get_bone_global_pose(player.bones.KneeR).origin
+				clearance=minf(clearance,minf(left.distance_to(right),shoe("L").distance_to(shoe("R"))))
+				rotation=maxf(rotation,maxf(absf(angle_difference(hip,heading("Hip"))),absf(angle_difference(chest,heading("Chest")))))
+				hip=heading("Hip")
+				chest=heading("Chest")
+				if planted and step.age<step.duration:
+					neck=maxf(neck,absf(angle_difference(chest,heading("Head"))))
+					var next_grip:Vector3=player.to_global(player.grip_position)
+					swing=maxf(swing,grip.distance_to(next_grip))
+					grip=next_grip
+					for foot in ["ShoeL","ShoeR"]:
+						twist=maxf(twist,absf(angle_difference(hip,heading(foot))))
+				if game.receiver!=0 or game.phase!=game.PLAY: break
+			check(clearance>.16 and rotation<.24,"legs crossed or torso snapped during left turn")
+			check(twist<.85,"shoe turned against the hips")
+			check(neck<1.3 and swing<.18,"head or racket snapped during turn %f %f"%[neck,swing])
+			check(game.receiver==1 and player.struck_hand==game.FOREHAND,"missed left forehand")
+			if selection==25: check(player.struck_kind==F.DRIVE,"lost mid-turn drive")
+			else: check(player.around_head,"missed left overhead")
+	# A second input just before contact cannot undo a full backhand turn.
+	close_feed(-.85)
+	key(KEY_D)
+	key(KEY_D,false)
+	for i in 200: game.tick(DT,DT)
+	key(KEY_A)
+	key(KEY_A,false)
+	key(KEY_J)
+	key(KEY_J,false)
+	for i in 90:
+		game.tick(DT,DT)
+		if game.receiver!=0: break
+	check(game.receiver==1 and player.struck_hand==game.BACKHAND,"late correction lost planted backhand")
+
 func shuffle_controls():
 	# A single diagonal input must be combined before lift-off, then
 	# stay planted until another key press, even at the reach boundary.
@@ -269,6 +338,7 @@ func exercise():
 	player=game.players[0]
 	close_adjustments()
 	right_step_chord()
+	left_overhead_adjustment()
 	shuffle_controls()
 	one_step()
 	moving_contact()

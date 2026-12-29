@@ -12,7 +12,7 @@ const FLOOR:=.11
 const HEEL_BACK:=.085
 const HEEL_PITCH:=.21
 const REAR_STANCE:=Vector3(.178,FLOOR,.204)
-const VERTICAL_LAND_DELAY:=.042
+const VERTICAL_LAND_DELAY:=.060
 const CLEAR_LAND:=Vector3(.18,FLOOR,-.115)
 const BALL_OF_FOOT:=Vector3(0.,-.069,-.116)
 const PIVOT_YAW:=-.58
@@ -39,6 +39,7 @@ class FootSwing:
 # One manual stride from the current support. The match clips its endpoint
 # to the court and landing circle before we plan the two contacts.
 class Adjustment:
+	const BACKHAND_RETURN:=.38
 	var origin:Vector3
 	var offset:=Vector3.ZERO
 	var lead:=0
@@ -111,7 +112,13 @@ class Adjustment:
 		right_step=request.x>0. and request.z==0. and offset.x>.04
 		malay=pivot and not quick
 		if malay:
-			path.begin_close_pivot(offset)
+			path.begin_close_pivot(offset,a.pivot>.5)
+			if path.from_backhand:
+				# A planted backhand has already turned away from the net.
+				# Resume the actual pose, not the previous step's counter-swing.
+				from_hip=body_heading(a,a.bones.Hip)
+				from_chest=body_heading(a,a.bones.Chest)
+				duration=minf(budget,maxf(duration,BACKHAND_RETURN))
 			lead=-1
 			return
 		if request.z<0. and request.x==0. and not quick:
@@ -132,6 +139,10 @@ class Adjustment:
 			var facing:float=-side*(.11 if pattern==CROSSOVER else .21)-axis.x*.13
 			if right_step: facing=path.parallel_heading(side,travel,travel,1.)
 			yaw_to.append(lerp_angle(yaw_from[i],facing,change))
+
+	func body_heading(a,id:int)->float:
+		var basis:Basis=a.rig.get_bone_global_pose(id).basis*a.rest[id].transposed()
+		return atan2(-basis.x.z,basis.x.x)
 
 	# Settle into the same footprints used by the high backhand so the
 	# swing can take over without dragging either ankle across the floor.
@@ -222,6 +233,7 @@ var side_pairs:=0
 var side_reach:=0.
 var side_load:=0.
 var left_pivot:=false
+var from_backhand:=false
 var fixed_left:=false
 var pad_end:=0.
 var pivot_end:=0.
@@ -475,6 +487,7 @@ func absorb(a,velocity:Vector3,contact:=Vector3.ZERO):
 		balance_shift=load_axis*(.085*stress)
 		turn_time=.062*stress/a.braking_strength
 		landing_ready=a.landing_span+cushion+balance_extra
+		if a.vertical_smash: landing_ready=maxf(landing_ready,a.landing_span+VERTICAL_LAND_DELAY)
 		if malay_jump: landing_ready=maxf(landing_ready,a.landing_span+scissor_delay+.012)
 		smash_drive=1.-stress
 		return
@@ -1348,11 +1361,13 @@ func pivot_ankle()->Vector3:
 
 # The close turn runs on the one-step clock, even when the player is
 # already in hitting range and only has to pivot about the forefoot.
-func begin_close_pivot(offset:Vector3):
+func begin_close_pivot(offset:Vector3,backhand:bool):
 	entry=MALAY
 	left_pivot=true
-	fixed_left=offset.length()<.12
-	pivot_toe=initial[0]+BALL_OF_FOOT.rotated(Vector3.UP,start_angle[0])
+	from_backhand=backhand
+	fixed_left=not backhand and offset.length()<.12
+	var support:=1 if backhand else 0
+	pivot_toe=initial[support]+BALL_OF_FOOT.rotated(Vector3.UP,start_angle[support])
 	shoes.assign(initial)
 	angles.assign(start_angle)
 
@@ -1365,7 +1380,12 @@ func advance_close_pivot(offset:Vector3,delta:Vector3,u:float):
 		var s:=2*i-1
 		var phase:=smoothstep(.0,.60,u) if i==0 else smoothstep(.30,.96,u)
 		if fixed_left: phase=hip_turn if i==0 else smoothstep(.12,.87,u)
-		angles[i]=lerp_angle(start_angle[i],-.64 if i==0 else -1.32,phase)
+		var target:=-.64 if i==0 else -1.32
+		angles[i]=lerp_angle(start_angle[i],target,phase)
+		if from_backhand:
+			# Both toes must follow the pelvis. The shortest arc for the
+			# left shoe alone would wind its knee in the opposite direction.
+			angles[i]=start_angle[i]+fposmod(target-start_angle[i],TAU)*hip_turn
 		if i==0 and fixed_left:
 			heel_lift[0]=.17*pivot_weight
 			var lever:=BALL_OF_FOOT.rotated(Vector3.RIGHT,-heel_lift[0])
@@ -1375,7 +1395,14 @@ func advance_close_pivot(offset:Vector3,delta:Vector3,u:float):
 		# as the leading leg takes the load, with no preliminary pad.
 		var goal:=offset+Vector3(.19*s,FLOOR,.205*s)
 		var lift:=(.054 if i==0 else .073)*smoothstep(.02,.36,initial[i].distance_to(goal))
-		shoes[i]=initial[i].lerp(goal,phase)-delta
+		var start:=initial[i]
+		if from_backhand and i==1:
+			# Pivot on the right forefoot until the left leg takes the load.
+			heel_lift[i]=.17*pivot_weight*(1.-phase)
+			var lever:=BALL_OF_FOOT.rotated(Vector3.RIGHT,-heel_lift[i])
+			start=pivot_toe-lever.rotated(Vector3.UP,angles[i])
+			lift=.073
+		shoes[i]=start.lerp(goal,phase)-delta
 		shoes[i].y+=lift*sin(PI*phase)
 
 func parallel_heading(s:int,d:float,span:float,reach:float)->float:
@@ -2325,7 +2352,7 @@ func exchange_feet(a,t:float,clear:=0.):
 		target+=Vector3(-.058,0.,.115)*rear_load if i==0 else Vector3(.058,0.,-.045)*rear_load
 		if a.vertical_smash:
 			target=vertical_ankle(2*i-1)
-			u=smoothstep(.012,support_at+VERTICAL_LAND_DELAY*i,t)
+			u=smoothstep(.012,support_at,t)
 		elif malay_jump:
 			var half_span:=minf(.55*a.stride_scale(),a.step_limit()*.36)
 			var catch:=Vector3(-half_span,FLOOR,.14) if i==0 else Vector3(half_span,FLOOR,-.14)
@@ -2335,6 +2362,10 @@ func exchange_feet(a,t:float,clear:=0.):
 			u=smoothstep(.012,support_at+.35*delay*i,t)
 		shoes[i]=anchors[i].lerp(target-shift,u)
 		if not malay_jump: shoes[i].y+=sin(PI*u)*(.075 if i==0 else .112)
+		if a.vertical_smash and i==1:
+			# Finish the horizontal exchange before the left foot lands,
+			# then lower the right shoe as the left knee takes the weight.
+			shoes[i].y+=.030*u*(1.-smoothstep(0.,VERTICAL_LAND_DELAY,land))
 		if malay_jump and i==1:
 			shoes[i].y+=lerpf(.052,.185,scissor_width)*smoothstep(-.18,-.025,land)*(1.-smoothstep(0.,delay,land))
 		angles[i]=lerp_angle(base_angle[i],.48 if i==0 else -.19,u)

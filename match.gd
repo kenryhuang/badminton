@@ -1941,6 +1941,8 @@ func fire(index:int,kind:int,h:int,force_ratio:float,steer:=0.,depth:=0.):
 	plan(kind)
 
 func stance_for(a)->int:
+	var travel:=Vector3.ZERO
+	var center:Vector3=a.reach_center()
 	# Judge a right adjustment from the original plant. Crossing under a
 	# high shuttle by a few centimetres must not reverse the preparation.
 	if a.side>0 and not assist and close_ball and a.adjustment!=null:
@@ -1950,13 +1952,19 @@ func stance_for(a)->int:
 			if meet<9. and intercept.y>1.80 and defense_samples.is_empty(): return FOREHAND
 		if step.right_step and landing.x<step.origin.x+step.offset.x-.08:
 			return BACKHAND
-	var dx:float=(landing.x-a.reach_center().x)*a.side
+		# Choose the turn from the same support as manual_intercept.
+		# Otherwise a left step can start a backhand, then cross the
+		# overhead boundary while the feet are still turning away.
+		if step.malay:
+			center=step.origin+step.offset
+			travel=center-a.position
+	var dx:float=(landing.x-center.x)*a.side
 	if dx>=0.: return FOREHAND
 	if dx < -ROUND_HEAD_LIMIT: return BACKHAND
 	# Test the remaining incoming path, not its apex on the opponent's side.
 	# A low left drive still needs the backhand. Once locked, never reclassify.
 	var first:=maxf(reaction+.05,ball.elapsed+delay+(FORWARD_SWING if slot>=0 else F.DT))
-	var dz:float=(landing.z-a.reach_center().z)*a.side
+	var dz:float=(landing.z-center.z)*a.side
 	var left_rear:=dz>0. and not Athlete.Footwork.is_lateral(dx,dz)
 	if a.side<0 and not left_rear: return BACKHAND
 	for sample in candidates:
@@ -1965,20 +1973,20 @@ func stance_for(a)->int:
 		# A left rear overhead needs time to pad, turn and get under the shuttle.
 		# The last reachable high sample is the deadline, not the landing time.
 		if left_rear:
-			var travel:=Vector2(p.x-a.position.x,p.z-a.position.z).length()
-			var run_time:=maxf(0.,travel-.62)/run_speed(receiver)
+			var distance:=Athlete.Footwork.flat(p-a.position-travel).length()
+			var run_time:=maxf(0.,distance-.62)/run_speed(receiver)
 			var available:float=sample[2]-ball.elapsed-delay
 			var setup:float=Athlete.Footwork.split_duration(available,run_time)*a.reaction_scale()+.085
 			if available<setup+run_time: continue
 		# The player can still run until shot selection freezes manual travel.
-		if a.side>0 and not on_route() and (not assist or close_ball) and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed): continue
+		if a.side>0 and not on_route() and (not assist or close_ball) and (slot>=0 or not left_rear) and not a.can_intercept(p,landing,sample[2]-ball.elapsed,travel): continue
 		return FOREHAND
 	return BACKHAND
 
 func wants_round_head(a,h:int)->bool:
 	if h==FOREHAND and a.side>0 and not assist and close_ball and a.adjustment!=null:
 		var step=a.adjustment
-		if step.right_step and step.overhead_hand==FOREHAND:
+		if (step.right_step or step.malay) and step.overhead_hand==FOREHAND:
 			return landing.x<step.origin.x+step.offset.x
 	return h==FOREHAND and (landing.x-a.reach_center().x)*a.side<0.
 
@@ -2244,6 +2252,9 @@ func adjust_close(a,from_brake:bool):
 	var right:=direction.x>0. and direction.z==0.
 	if step.is_zero_approx() and not from_brake and not high: return
 	var budget:float=meet-ball.elapsed-delay-.08
+	# Keep the planted backhand if there is no time to turn back and
+	# release the overhead. Do not start a turn that the swing cuts off.
+	if pivot and a.pivot>.5 and budget<Athlete.Footwork.Adjustment.BACKHAND_RETURN: return
 	# A short block and the receiving step can happen together. The
 	# forward swing already sets a lower bound on time to contact.
 	var quick:=not defense_samples.is_empty() and (budget<.15 or meet>=9.)

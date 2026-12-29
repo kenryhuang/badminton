@@ -11,6 +11,7 @@ class Pose:
 	var dive_mix:=0.
 	var elbow_hold:=0.
 	var activation:Vector3
+	var leg_extension:float
 	var cross_pose
 	var rotations:Array[Quaternion]=[]
 
@@ -23,6 +24,7 @@ class Pose:
 		cross_pose=a.shape.cross_pose
 		# Only three effort curves are needed alongside the motion bones.
 		activation=a.shape.activation
+		leg_extension=a.shape.leg_extension
 		for i in a.shape.motion_ids:
 			rotations.append(a.rig.get_bone_pose_rotation(i))
 
@@ -38,7 +40,7 @@ class Pose:
 			var neutral=a.shape.Crossover.new()
 			cross=(cross_pose if cross_pose!=null else neutral).blend(other.cross_pose if other.cross_pose!=null else neutral,t)
 		a.shape.follow(true,lerpf(dive_mix,other.dive_mix,t),cross,lerpf(elbow_hold,other.elbow_hold,t),
-				activation.lerp(other.activation,t))
+				activation.lerp(other.activation,t),lerpf(leg_extension,other.leg_extension,t))
 
 class Timing:
 	var start:float
